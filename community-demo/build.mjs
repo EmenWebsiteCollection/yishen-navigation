@@ -19,7 +19,7 @@ const html = `<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>依门社区 · 跨校交流</title><meta name="description" content="跨校聊课程、升学、科研和就业。">
 <link rel="icon" href="data:,"><link rel="stylesheet" href="${urls.css}">
-</head><body style="margin:0"><div id="root"></div><script type="module" src="${urls.js}"></script></body></html>`;
+</head><body><div id="root"></div><script type="module" src="${urls.js}"></script></body></html>`;
 
 await build({ entryPoints:["server/worker.js"],outfile:"dist/server/index.js",bundle:true,format:"esm",
   platform:"browser",target:"es2022",plugins:[{

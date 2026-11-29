@@ -25,7 +25,7 @@ export function moderate(...fields) {
   const texts = fields.map(text => text.normalize("NFKC"));
   for (const field of texts) {
     const value = compact(field);
-    if (idNumber.test(value) || phone.test(value)) return revise("请先遮盖证件号码或他人的私人电话号码，再发布。");
+    if (idNumber.test(value) || phone.test(value)) return revise("请先遮盖证件号码或手机号码，再提交。");
     if (privateMedia.test(field)) return revise("请移除可以访问私密影像的链接，再发布求助或投诉。");
   }
   const seekingHelp = texts.some(text => help.test(text.replace(quotation, " ")));

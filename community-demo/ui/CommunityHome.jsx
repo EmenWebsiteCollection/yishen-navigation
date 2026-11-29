@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { feedOrders, orderPosts, replyCount } from "./feedSort.js";
+import { ResourceLink } from "./PilotDialogs.jsx";
 
 const sections = [
   { id: "all", label: "社区首页", icon: "⌂", description: "聊选课、升学、科研和就业中的亲身经历。" },
@@ -9,7 +10,6 @@ const sections = [
   { id: "knowledge", label: "经验与资源", icon: "▤" },
 ];
 export const navigation = [...sections, { id: "saved", label: "我的收藏", icon: "☆" }];
-const roleNames = { member: "普通成员", mentor: "宗主", dev: "开发组" };
 
 function currentSection(view) {
   return navigation.find(item => item.id === (view === "question-unanswered" ? "question" : view));
@@ -27,21 +27,23 @@ function ResourceShortcut({ resource, onResource }) {
 }
 
 export function CommunityShell({
-  state, view, query, order, onView, onQuery, onOrder, onRole, onCompose, onResource,
-  onLogin, onLogout, children, detail = false,
+  state, view, query, order, onView, onQuery, onOrder, onCompose, onResource,
+  onLogin, onLogout, onVerify, children, detail = false,
 }) {
   const { role, profiles, user, circles, resources } = state;
-  const hosted = state.authMode === "sites";
   const profile = profiles[role];
-  const name = hosted && !user ? "访客" : role === "member" && user ? user.name : profile.name;
+  const name = user?.name || "访客";
   const circle = circles.find(entry => view === "circle-" + entry.id);
   const projectCircle = circles.find(entry => entry.id === "ai");
+  const recommendation = resources.find(entry => entry.id === "recommendation");
   const section = currentSection(view);
-  const heading = section?.id === "all" ? "跨校交流" : section?.label;
+  const home = section?.id === "all";
+  const search = <input type="search" aria-label="搜索社区" placeholder={home ? "搜课程、推免或科研经历" : "搜索社区"}
+    value={query} maxLength={100} onChange={event => onQuery(event.target.value)} />;
 
   return <div className={"ym-co ym-co-standalone" + (detail ? " ym-co-detail-shell" : "")}>
     <header className="ym-co-top">
-      <div><span className="ym-co-logo">依</span><strong>依门导航</strong><span className="ym-co-top-label">{hosted ? "社区" : "社区预览"}</span></div>
+      <div><span className="ym-co-logo">依</span><strong>依门导航</strong><span className="ym-co-top-label">社区</span></div>
       <a href="https://yishennav.raicco.cn/" target="_blank" rel="noreferrer">原导航站</a>
     </header>
     <div className={"ym-co-layout" + (detail ? " ym-co-detail-layout" : "")}>
@@ -61,16 +63,37 @@ export function CommunityShell({
       </aside>
       <section className="ym-co-content" aria-label="社区内容">
         {!detail && <>
-          <header className="ym-co-hero">
+          {home ? <header className="ym-co-hero ym-co-home">
+            <div>
+              <h1>跨校经验交流</h1>
+              <p>向各校同学提问，分享选课、升学、科研和就业经历。</p>
+            </div>
+            <form className="ym-co-home-search" role="search" onSubmit={event => {
+              event.preventDefault();
+              document.getElementById("ym-co-results").focus();
+            }}>
+              {search}
+              <button type="submit" className="ym-co-primary">找经验</button>
+            </form>
+            <div className="ym-co-hero-actions">
+              <button className="ym-co-primary" onClick={() => onCompose("question")}>提个问题</button>
+              <button className="ym-co-secondary" onClick={() => onCompose("discussion")}>发起讨论</button>
+            </div>
+            <p className="ym-co-participation">公开浏览 · 受邀并核验手机号后发言 · 审核通过后公开</p>
+            {recommendation && <div className="ym-co-mobile-source">
+              <ResourceLink resource={recommendation} label="研招网推免 ↗"/>
+              <button type="button" className="ym-co-quiet" onClick={() => onResource(recommendation.id)}>相关讨论</button>
+            </div>}
+          </header> : <header className="ym-co-hero">
             <div>
               <span>{circle ? "依门社区 / 圈子" : "依门导航 / 社区"}</span>
-              <h1>{circle?.name ?? heading}</h1>
+              <h1>{circle?.name ?? section?.label}</h1>
               <p>{circle ? "圈内讨论与共享资料" : section?.description ?? "依门通讯、学习经验与项目协作"}</p>
             </div>
-            <button className="ym-co-primary" onClick={onCompose}>＋ {section?.action ?? "发布内容"}</button>
-          </header>
-          <div className="ym-co-panel ym-co-tools">
-            <input type="search" aria-label="搜索社区" placeholder="搜索社区" value={query} onChange={e => onQuery(e.target.value)} />
+            <button className="ym-co-primary" onClick={() => onCompose(section?.postType)}>＋ {section?.action ?? "发布内容"}</button>
+          </header>}
+          <div id="ym-co-results" tabIndex={-1} className="ym-co-panel ym-co-tools">
+            {!home && search}
             <select aria-label="帖子排序" value={order} onChange={e => onOrder(e.target.value)}>
               {Object.entries(feedOrders).map(([id,item]) => <option key={id} value={id}>
                 {id === "replies" && section?.id === "question" ? "回答最多" : item.label}
@@ -86,21 +109,28 @@ export function CommunityShell({
       </section>
       <aside className="ym-co-right" aria-label="预览设置与导航资源">
         <section className="ym-co-panel ym-co-aside">
-          <h2>{hosted ? "社区身份" : "演示身份"}</h2>
+          <h2>社区身份</h2>
           <div className="ym-co-profile">
             <Avatar name={name} tone={profile.tone} />
-            <div><strong>{name}</strong><small>{hosted && !user ? "公开浏览" : profile.label}</small></div>
+            <div><strong>{name}</strong><small>{user ? profile.label : "公开浏览"}</small>
+              {user?.phoneVerified && <small>手机号已核验</small>}</div>
           </div>
-          {!hosted && <label>切换身份<select value={role} onChange={e => onRole(e.target.value)}>
-            {Object.entries(roleNames).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select></label>}
           <p className="ym-co-note ym-community-session">{user
-            ? <button className="ym-co-quiet" onClick={onLogout}>退出登录</button>
+            ? <>{!user.phoneVerified && <button className="ym-co-resource-link" onClick={onVerify}>手机号核验</button>}
+                <button className="ym-co-quiet" onClick={onLogout}>退出登录</button></>
             : <button className="ym-co-quiet" onClick={onLogin}>登录</button>}</p>
         </section>
         <section className="ym-co-panel ym-co-aside ym-co-links">
-          <h2>关联导航资源</h2>
-          {resources.map(item => <button key={item.id} onClick={() => onResource(item.id)}>
+          <h2>公开导航资源</h2>
+          {recommendation && <div className="ym-co-source">
+            <strong>{recommendation.name}</strong>
+            <p>核对推免流程，查看同学整理的查找方法。</p>
+            <div className="ym-co-hero-actions">
+              <ResourceLink resource={recommendation}/>
+              <button className="ym-co-quiet" onClick={() => onResource(recommendation.id)}>相关讨论</button>
+            </div>
+          </div>}
+          {resources.filter(item => item.id !== recommendation?.id).map(item => <button key={item.id} onClick={() => onResource(item.id)}>
             <span className="ym-co-icon" data-tone={item.tone}>{item.symbol}</span>
             <span><strong>{item.name}</strong><small>{item.kind}</small></span>
           </button>)}
@@ -166,7 +196,8 @@ export function CommunityFeed({ state, view, query, order, onPost, onSave, onRes
     const author = post.authorName || state.profiles[post.author]?.name;
     const resource = state.resources.find(item => item.id === post.resource);
     const circle = state.circles.find(item => item.id === post.circle);
-    if (matches([post.title, post.body, author, state.types[post.type]?.label, circle?.name, resource?.name])) return true;
+    if (matches([post.title, post.body, author, state.types[post.type]?.label, circle?.name, resource?.name,
+      post.policy?.school, post.policy?.department, post.policy?.cohort])) return true;
     const reply = post.replies?.find(item => matches([item.body, item.authorName || state.profiles[item.author]?.name]));
     if (reply) replyMatches.set(post.id, reply);
     return Boolean(reply);
@@ -180,17 +211,23 @@ export function CommunityFeed({ state, view, query, order, onPost, onSave, onRes
   </>;
 }
 
-export function ComposeDialog({ state, view, onClose, onSubmit }) {
+export function ComposeDialog({ state, view, postType, initial, onClose, onSubmit }) {
   const dialog = useRef(null);
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const allowed = Object.entries(state.types).filter(([, item]) => !item.role || item.role === state.role);
-  const defaultType = currentSection(view)?.postType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
+  const defaultType = postType ?? currentSection(view)?.postType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
     ?? (view === "knowledge" ? "experience" : "question");
-  const draftKey = ["ym-co-draft", state.user?.id || "guest", state.role, view].join(":");
+  const draftKey = ["ym-co-draft", state.user.id, state.role, view, initial?.id || postType || ""].join(":");
+  const policyBlank = { school:"", department:"", cohort:"", source:"" };
   const [fields, setFields] = useState(() => {
-    const blank = { type: defaultType, title: "", body: "", circle: view.startsWith("circle-") ? view.slice(7) : "", resource: "", token: "" };
+    const blank = { type: defaultType, title: "", body: "", circle: view.startsWith("circle-") ? view.slice(7) : "",
+      resource: "", token: "", policy:null };
+    if (initial) Object.assign(blank,{
+      type:allowed.some(([key]) => key === initial.type) ? initial.type : defaultType,
+      title:initial.title, body:initial.body, circle:initial.circle || "", resource:initial.resource || "", policy:initial.policy,
+    });
     try {
       const saved = JSON.parse(sessionStorage.getItem(draftKey));
       if (!saved || typeof saved.title !== "string" || typeof saved.body !== "string") return blank;
@@ -199,6 +236,8 @@ export function ComposeDialog({ state, view, onClose, onSubmit }) {
         type: allowed.some(([key]) => key === saved.type) ? saved.type : blank.type,
         circle: state.circles.some(item => item.id === saved.circle) ? saved.circle : blank.circle,
         resource: state.resources.some(item => item.id === saved.resource) ? saved.resource : "",
+        policy: saved.policy ? Object.fromEntries(Object.entries(policyBlank).map(([key]) =>
+          [key,typeof saved.policy[key] === "string" ? saved.policy[key] : ""])) : null,
       };
     } catch { return blank; }
   });
@@ -240,9 +279,9 @@ export function ComposeDialog({ state, view, onClose, onSubmit }) {
     submitting.current = true;
     try {
       const token = fields.token || crypto.randomUUID();
-      const { type, circle, resource } = fields;
+      const { type, circle, resource, policy } = fields;
       saveDraft({ ...fields, token });
-      await onSubmit({ type, circle, resource, title, body }, token);
+      await onSubmit({ type, circle, resource, title, body, policy }, token);
       try { sessionStorage.removeItem(draftKey); } catch { /* 草稿存储不可用。 */ }
     } catch (err) {
       setError(err.message || "暂时无法发布，请重试。");
@@ -252,11 +291,12 @@ export function ComposeDialog({ state, view, onClose, onSubmit }) {
     }
   }
 
+  const heading = initial ? "修改发言" : postType === "question" ? "提个问题" : postType === "discussion" ? "发起讨论" : "发布内容";
   return <dialog ref={dialog} className="ym-co-dialog" aria-labelledby="ym-co-compose-title"
     onCancel={event => { event.preventDefault(); if (!submitting.current) onClose(); }}>
     <button className="ym-co-close" type="button" aria-label="关闭" disabled={pending} onClick={onClose}>×</button>
-    <h2 id="ym-co-compose-title">发布内容</h2>
-    <p className="ym-co-muted">当前身份 · {state.role === "member" && state.user ? state.user.name : state.profiles[state.role].name}</p>
+    <h2 id="ym-co-compose-title">{heading}</h2>
+    <p className="ym-co-muted">提交后由审核员确认，通过后公开。</p>
     <form className="ym-co-form" onSubmit={publish} aria-busy={pending}>
       <label>内容类型<select name="type" value={fields.type} onChange={change} disabled={pending}>
         {allowed.map(([key, type]) => <option key={key} value={key}>{type.label}</option>)}
@@ -264,7 +304,18 @@ export function ComposeDialog({ state, view, onClose, onSubmit }) {
       <label>标题<input name="title" required maxLength={90} value={fields.title} onChange={change} disabled={pending} /></label>
       <label>正文<textarea name="body" required maxLength={4000} rows={5} value={fields.body} onChange={change} disabled={pending}
         aria-describedby={showPolicyHint ? "ym-co-policy-hint" : undefined} /></label>
-      {showPolicyHint && <small id="ym-co-policy-hint" className="ym-co-muted">涉及保研政策，可以注明适用院系、届别，并附通知出处。</small>}
+      {showPolicyHint && <small id="ym-co-policy-hint" className="ym-co-muted">分享保研政策时请注明适用条件，并附校方出处。</small>}
+      <label className="ym-co-check ym-co-policy-toggle">
+        <input type="checkbox" checked={Boolean(fields.policy)} disabled={pending}
+          onChange={event => saveDraft({...fields,policy:event.target.checked ? policyBlank : null,token:""})} />补充政策出处
+      </label>
+      {fields.policy && <div className="ym-co-form-row">
+        {[["school","适用学校",60],["department","适用院系",60],["cohort","适用届别",20],["source","出处链接",512]].map(([key,label,max]) =>
+          <label key={key}>{label}<input type={key === "source" ? "url" : "text"} value={fields.policy[key]} maxLength={max}
+            required disabled={pending} onChange={event => saveDraft({
+              ...fields,policy:{...fields.policy,[key]:event.target.value},token:"",
+            })}/></label>)}
+      </div>}
       <div className="ym-co-form-row">
         <label>发布位置<select name="circle" value={fields.circle} onChange={change} disabled={pending}>
           <option value="">全体社区</option>
@@ -276,7 +327,7 @@ export function ComposeDialog({ state, view, onClose, onSubmit }) {
         </select></label>
       </div>
       {error && <p role="alert" className="ym-co-notice">{error}</p>}
-      <button type="submit" className="ym-co-primary" disabled={pending}>{pending ? "发布中…" : "发布"}</button>
+      <button type="submit" className="ym-co-primary" disabled={pending}>{pending ? "提交中…" : "提交审核"}</button>
     </form>
   </dialog>;
 }

@@ -8,6 +8,13 @@
       "when": 1795889915999,
       "tag": "0000_campus",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795934166278,
+      "tag": "0001_community_pilot",
+      "breakpoints": true
     }
   ]
 }

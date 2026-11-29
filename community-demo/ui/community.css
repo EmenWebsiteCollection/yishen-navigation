@@ -1,4 +1,5 @@
-/* 依门社区公开 Demo 的原版样式，供本机试玩。 */
+body { margin: 0; }
+
 .ym-co {
   --co-accent: #b83765;
   --co-tint: #fcebf2;
@@ -183,6 +184,63 @@
   color: #675463;
   font-size: 14px;
 }
+.ym-co-home {
+  display: grid;
+  gap: 15px;
+  align-items: start;
+}
+.ym-co-home h1 { margin-top: 0; }
+.ym-co-home-search,.ym-co-hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ym-co-home-search input {
+  min-width: 0;
+  flex: 1 1 135px;
+  max-width: 420px;
+  min-height: 42px;
+  border: 1px solid #dfc7d5;
+  border-radius: 9px;
+  padding: 8px 11px;
+  background: #fff;
+  color: #302432;
+}
+.ym-co-home .ym-co-participation { font-size: 12px; }
+.ym-co-secondary {
+  min-height: 42px;
+  border: 1px solid #dfc7d5;
+  border-radius: 9px;
+  padding: 7px 14px;
+  color: #8e294e;
+  background: #fff;
+  font-weight: 700 !important;
+}
+.ym-co-source {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--ym-border);
+  overflow-wrap: anywhere;
+}
+.ym-co-source p { margin: 4px 0; font-size: 13px; color: var(--ym-text-secondary); }
+.ym-co-source a,.ym-co-policy a,.ym-co-dialog a,.ym-co-mobile-source a { color: var(--co-accent); }
+.ym-co-mobile-source { display: none; }
+.ym-co-policy {
+  margin-block: 12px !important;
+  border-left: 2px solid #edcddb;
+  padding: 4px 9px;
+  color: var(--ym-text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ym-co-links .ym-co-source button {
+  width: auto;
+  padding: 3px 5px;
+  background: var(--ym-bg-subtle);
+  border: 0;
+  text-align: center;
+}
+.ym-co-source .ym-co-hero-actions { font-size: 13px; }
 .ym-co-primary {
   min-height: 42px;
   padding: 7px 14px;
@@ -447,6 +505,41 @@
 .ym-co-form textarea {
   resize: vertical;
 }
+.ym-co-form fieldset,.ym-co-queue {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.ym-co-form .ym-co-policy-toggle { display: flex; padding: 0; justify-self: start; }
+.ym-co-form .ym-co-policy-toggle input { width: auto; min-height: 0; }
+.ym-co-code {
+  display: grid;
+  gap: 5px;
+  margin-block: 7px;
+  font-size: 13px;
+}
+.ym-co-code input {
+  min-width: 0;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--ym-border);
+  border-radius: 7px;
+  color: var(--ym-text-primary);
+  background: var(--ym-bg-card);
+}
+.ym-co-invite,.ym-co-queue-item {
+  border: 1px solid var(--ym-border);
+  border-radius: 9px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.ym-co-invite summary { cursor: pointer; color: var(--co-accent); }
+.ym-co-dialog > h3 { margin-top: 14px; }
+.ym-co-queue-item h4 { margin: 0 0 4px; }
+.ym-co-queue-item .ym-co-queue-text { margin: 6px 0; white-space: pre-wrap; }
 .ym-co-thread {
   margin-top: 13px!important;
   white-space: pre-wrap;
@@ -539,15 +632,15 @@
     display: block;
     order: 1;
   }
-  .ym-co-right .ym-co-links,.ym-co-right .ym-co-project {
-    display: none;
-  }
   .ym-co-right .ym-co-aside {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     padding: 8px 10px;
+  }
+  .ym-co-right .ym-co-links,.ym-co-right .ym-co-project {
+    display: none;
   }
   .ym-co-right .ym-co-aside h2,.ym-co-note {
     display: none;
@@ -558,6 +651,13 @@
   .ym-co-profile {
     margin: 0;
   }
+  .ym-co-right .ym-community-session {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0 0 0 auto !important;
+  }
+  .ym-community-session button { margin-top: 0; }
   .ym-co-content {
     order: 2;
   }
@@ -569,6 +669,8 @@
   .ym-co-hero h1 {
     font-size: clamp(22px,6vw,29px);
   }
+  .ym-co-home { align-items: start; gap: 10px; }
+  .ym-co-mobile-source { display: flex; gap: 5px; align-items: center; font-size: 13px; }
   .ym-co-post {
     padding: 12px 10px 7px;
   }

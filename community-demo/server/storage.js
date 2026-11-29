@@ -32,7 +32,15 @@ export class Problem extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-const visibleFields = "id, author, author_name AS authorName, owner, date, body, resource";
+// Attach a reply only when its post and every ancestor are visible.
+export const publicReplies = `WITH RECURSIVE public_replies(id,post) AS (
+  SELECT r.id,r.post FROM replies r JOIN posts p ON p.id=r.post
+    WHERE p.decision='allow' AND r.decision='allow' AND r.parent IS NULL
+  UNION ALL
+  SELECT r.id,r.post FROM public_replies v JOIN replies r ON r.post=v.post AND r.parent=v.id
+    WHERE r.decision='allow'
+)`;
+const visibleFields = "id, author, author_name AS authorName, owner, COALESCE(published,date) AS date, body, resource";
 function eventMillis(value) {
   const legacy = /^(\d+)月(\d+)日$/.exec(value);
   if (!legacy) return Date.parse(value);
@@ -47,34 +55,43 @@ function publicItem(item, actor) {
   return item;
 }
 
-export async function snapshot(db, actor) {
+export async function snapshot(db, actor, access) {
   const reads = [
-    db.prepare(`SELECT ${visibleFields},type,title,circle,accepted,pinned FROM posts WHERE decision='allow' ORDER BY rowid DESC`),
-    db.prepare(`SELECT ${visibleFields},post,parent FROM replies WHERE decision='allow' ORDER BY rowid`),
+    db.prepare(`SELECT ${visibleFields},type,title,circle,policy,accepted,pinned FROM posts WHERE decision='allow' ORDER BY rowid DESC`),
+    db.prepare(`${publicReplies} SELECT ${visibleFields},post,parent FROM replies
+      WHERE id IN (SELECT id FROM public_replies) ORDER BY rowid`),
   ];
   if (actor) reads.push(
     db.prepare("SELECT post FROM saves WHERE owner=?").bind(actor.id),
-    db.prepare(`SELECT id,decision,reason FROM posts WHERE owner=? AND (decision!='allow' OR reviewed=1)
-      UNION ALL SELECT id,decision,reason FROM replies WHERE owner=? AND (decision!='allow' OR reviewed=1)`).bind(actor.id,actor.id)
+    db.prepare(`${publicReplies}
+      SELECT id,id AS post,title,body,type,circle,resource,policy,NULL AS parent,decision,reason,date FROM posts
+      WHERE owner=? AND (decision!='allow' OR reviewed=1)
+      UNION ALL
+      SELECT r.id,r.post,CASE WHEN p.decision='allow' THEN p.title ELSE '帖子不可查看' END,
+        r.body,'reply',NULL,r.resource,NULL,r.parent,
+        CASE WHEN r.decision IN ('review','allow') AND (p.decision!='allow' OR
+          (r.parent IS NOT NULL AND r.parent NOT IN (SELECT id FROM public_replies))) THEN 'closed'
+          ELSE r.decision END,r.reason,r.date
+      FROM replies r JOIN posts p ON r.post=p.id
+      WHERE r.owner=? AND (r.decision!='allow' OR r.reviewed=1)
+      ORDER BY date DESC LIMIT 100`).bind(actor.id,actor.id)
   );
   const [posts,replies,saved,notices] = (await db.batch(reads)).map(query => query.results);
-  const byId = new Map(), visible = new Set(), answerIds = new Set();
+  const byId = new Map(), answerIds = new Set();
   const now = Date.now(), cutoff = now - 7 * 86400000;
   const participants = new Map();
   for (const p of posts) {
     p.publishedAt=eventMillis(p.date); p.lastActivityAt=p.publishedAt;
-    publicItem(p,actor); p.pinned=Boolean(p.pinned); p.replies=[]; byId.set(p.id,p);
+    publicItem(p,actor); p.policy=parsePolicy(p.policy); p.pinned=Boolean(p.pinned); p.replies=[]; byId.set(p.id,p);
   }
   for (const reply of replies) {
     const post = byId.get(reply.post);
-    if (!post || (reply.parent && !visible.has(reply.parent))) continue;
     const occurred=eventMillis(reply.date);
     post.lastActivityAt=Math.max(post.lastActivityAt,occurred);
     if (occurred>=cutoff && occurred<=now) {
       if (!participants.has(post.id)) participants.set(post.id,new Set());
       participants.get(post.id).add(reply.owner ?? "seed:"+reply.author);
     }
-    visible.add(reply.id);
     if (!reply.parent) answerIds.add(reply.id);
     delete reply.post; post.replies.push(publicItem(reply,actor));
   }
@@ -83,8 +100,14 @@ export async function snapshot(db, actor) {
     p.recentParticipants=participants.get(p.id)?.size ?? 0;
   }
   return {profiles:seed.profiles,types:seed.types,resources:seed.resources,circles:seed.circles,posts,
-    user:actor ? {id:actor.id,name:actor.name} : null,role:actor?.role ?? "member", authMode:"sites",
-    canActForSeed:false,canReview:actor?.reviewer ?? false,saved:(saved ?? []).map(x=>x.post).filter(id=>byId.has(id)),notices:notices ?? []};
+    user:actor ? {id:actor.id,name:actor.name,phoneVerified:Boolean(access)} : null,role:actor?.role ?? "member",
+    authMode:"sites",canReview:actor?.reviewer ?? false,saved:(saved ?? []).map(x=>x.post).filter(id=>byId.has(id)),
+    notices:(notices ?? []).map(item=>({...item,policy:parsePolicy(item.policy)}))};
+}
+
+export function parsePolicy(value) {
+  if (!value) return null;
+  try { return JSON.parse(value); } catch { return null; }
 }
 
 export function textField(input, key, max) {
