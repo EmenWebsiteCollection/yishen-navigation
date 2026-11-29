@@ -16,7 +16,7 @@
 
 ## 本机运行
 
-检出 `feat/community-pilot`，使用 **Node.js 24**，在仓库根目录运行以下命令。
+检出主仓库的 `feat/community-pilot-d9`，使用 **Node.js 24**，在仓库根目录运行以下命令。
 
 ```powershell
 cd community-demo

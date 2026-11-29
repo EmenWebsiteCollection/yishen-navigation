@@ -6,12 +6,12 @@
 2. 当前为 D9 邀请试点，从已上线的第 1 版 `9a4b632` 延伸。界面入口和权限以本包为准。[D9 原站接入导读](docs/03-learning/milestone-D9-source-guide.md) · [D8 发布与附件导读](docs/03-learning/milestone-D8-source-guide.md) · [D7 个人主页导读](docs/03-learning/milestone-D7-source-guide.md)
 3. 正式接入的目标是依神网站汇总。先确认官方 Issue 和负责人，再按下方流程进入接入分支。[依神网站汇总](https://github.com/EmenWebsiteCollection/yishen-navigation)
 
-源码可以先放在个人 Fork 的预览分支供协作者阅读和本机运行。开始接入主站后，按下方流程执行。
+D9 以主仓库的 `feat/community-pilot-d9` 接入分支交接，背景和测试环境分工见 [Issue #196](https://github.com/EmenWebsiteCollection/yishen-navigation/issues/196)。
 
 ## 按原仓库流程接入
 
 1. 在主仓库提出需求并创建或关联 Issue，将 Issue 加入对应项目看板，由项目管理组分配负责人。架构变更先在项目管理组讨论。
-2. 负责人从主仓库最新 `main` 创建接入分支。新功能用 `feat/xxx`，修复用 `fix/xxx`。当前 Fork 中的 `feat/community-pilot` 用于交接和试点验证。
+2. 负责人从主仓库最新 `main` 创建接入分支。新功能用 `feat/xxx`，修复用 `fix/xxx`。D9 的主仓库接入分支为 `feat/community-pilot-d9`。
 3. 在分支实现并验证。提交主站改动前，运行 `npm run build:pages` 和 `npm test`。主站 CI 当前使用 Node.js 22，独立试玩包使用 Node.js 24。数据库改动提供迁移脚本并交数据库组审核。
 4. 向主仓库 `main` 提 PR。用中文或英文写清 Issue 和 PR，将两者关联项目看板，在 PR 正文写 `Closes #实际编号`。代码审阅和测试验证通过后由维护者合并，`main` 自动部署。
 
