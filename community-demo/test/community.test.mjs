@@ -70,7 +70,8 @@ test("受邀成员直接发帖互回，支持重试、采纳、收藏和旧审�
   assert.equal((await b(post+"/save",{saved:true})).status,200);
   assert.ok((await b()).data.saved.includes(created.data.id));assert.deepEqual((await a()).data.saved,[]);
   const visible=(await b()).data.posts.find(p=>p.id===created.data.id);
-  assert.equal(visible.replies[1].parent,answer.data.id);assert.equal(visible.accepted,answer.data.id);
+  assert.equal(visible.replies.find(item=>item.id===reply.data.id).parent,answer.data.id);
+  assert.equal(visible.accepted,answer.data.id);
   assert.equal(visible.owner,null);assert.ok(!JSON.stringify(visible).includes("example.test"));
   assert.equal(visible.example,false);
   assert.equal((await a(post+"/replies",{body:"交钱锁定保研名额，先付定金。",token:"sale"})).status,422);
