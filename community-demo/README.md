@@ -34,6 +34,8 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 
 ## 公开试玩构建
 
+[直接打开 D9 公开试玩](https://yimen-community-d9-preview.vjx2b5tp5x.chatgpt.site)
+
 从 `community-demo/` 运行 `npm run build -- --public-preview` 生成 `dist/client/`。静态托管这个目录即可。D9 页面在浏览器内使用模拟账号和短期内存数据。切换角色保留当前页的数据，刷新恢复示例。正式试点构建继续使用下文的 Supabase Worker。
 
 ## 源码入口
