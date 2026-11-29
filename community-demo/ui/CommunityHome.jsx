@@ -4,6 +4,7 @@ import { AttachmentField } from "./AttachmentField.jsx";
 import { feedOrders, orderPosts, replyCount } from "./feedSort.js";
 import { ResourceLink } from "./PilotDialogs.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
+import { pageUrl } from "./pageUrl.js";
 
 const sections = [
   { id: "all", label: "社区首页", icon: "⌂", description: "聊选课、升学、科研和就业中的亲身经历。" },
@@ -38,7 +39,7 @@ function ResourceShortcut({ resource, onResource }) {
 
 function PostLink({ post, anchor = "", onPost, tabIndex }) {
   const href = "/forum/" + encodeURIComponent(post.id) + (anchor ? "#" + encodeURIComponent(anchor) : "");
-  return <a href={href} tabIndex={tabIndex} onClick={event => {
+  return <a href={pageUrl(href)} tabIndex={tabIndex} onClick={event => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
     onPost(post.id,anchor);

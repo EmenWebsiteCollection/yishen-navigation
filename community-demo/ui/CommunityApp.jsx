@@ -7,6 +7,9 @@ import { CommunityThread } from './CommunityThread.jsx';
 import { feedOrders, homeHighlights } from './feedSort.js';
 import { ActivityDialog, CircleDialog, ContentDialog, Dialog, NavigationLogin, ResourceLink, ReviewDialog, VerificationDialog } from './PilotDialogs.jsx';
 import { ProfilePage, profilePath } from './ProfilePage.jsx';
+import { isPublicPreview, pageUrl } from './pageUrl.js';
+
+const demo = __YIMEN_PUBLIC_PREVIEW__ ? await import('../dev/public-preview.js') : null;
 
 const labels = Object.fromEntries(navigation.map(item => [item.id, item.label]));
 labels['question-unanswered'] = '待回答';
@@ -27,10 +30,11 @@ function authLink(mode, signOut = false, intent) {
 
 function locationState() {
   const url = new URL(window.location.href);
-  const match = /^\/forum\/([\w-]+)\/?$/.exec(url.pathname);
-  const profile = /^\/u\/([a-f0-9-]{36})\/?$/.exec(url.pathname);
+  const path = isPublicPreview ? url.searchParams.get('screen') || url.pathname : url.pathname;
+  const match = /^\/forum\/([\w-]+)\/?$/.exec(path);
+  const profile = /^\/u\/([a-f0-9-]{36})\/?$/.exec(path);
   const requested = url.searchParams.get('sort');
-  return {postId:match?.[1], profileId:profile?.[1], ownProfile:/^\/profile\/?$/.test(url.pathname),
+  return {postId:match?.[1], profileId:profile?.[1], ownProfile:/^\/profile\/?$/.test(path),
     view:url.searchParams.get('view') || 'all', query:url.searchParams.get('q') || '', topic:url.searchParams.get('topic') || '',
     order:Object.hasOwn(feedOrders,requested) ? requested : 'active', anchor:url.hash.slice(1), entry:window.history.state};
 }
@@ -51,13 +55,26 @@ async function request(path, fields, signal) {
     method:'POST', headers:form ? undefined : {'Content-Type':image ? fields.type : 'application/json'},
     body:form || image ? fields : JSON.stringify(fields)
   };
-  const response = await fetch(path, {...options,signal});
+  const response = await (demo?.fetchPreview ?? fetch)(path, {...options,signal});
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || '暂时无法完成，请重试。');
   return data;
 }
 
 const readProfile = (id,signal) => request('/api/community/profiles/'+encodeURIComponent(id),undefined,signal);
+
+async function downloadPreviewFile(path, name) {
+  const response = await demo.fetchPreview(path);
+  if (!response.ok) throw new Error('当前身份无法下载这份附件。');
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function publicationPayload(fields,token,file) {
   const content = {...fields,token};
@@ -187,6 +204,7 @@ function App() {
     ? homeHighlights(state.posts) : [];
 
   function go(url, info, replace = false) {
+    url = pageUrl(url);
     const currentEntry = {...window.history.state,scrollY:window.scrollY};
     window.history.replaceState(currentEntry,'');
     if (replace) window.history.replaceState({...currentEntry,...info},'',url);
@@ -215,6 +233,12 @@ function App() {
     go(listUrl('all',query,route.order),{scrollY:0});
   }
   function signIn(intent) {setOverlay({kind:'account',intent});}
+  async function selectDemo(name) {
+    demo.selectPreviewAccount(name);
+    const current = await sync();
+    go('/',{},true);
+    if (current.user && !current.user.admitted && !current.canReview) setOverlay({kind:'verify'});
+  }
   async function loginWithNavigation(fields) {
     const intent = overlay.intent;
     await request('/api/community/login',fields);
@@ -224,6 +248,7 @@ function App() {
     else setOverlay({kind:'verify',intent});
   }
   async function logout() {
+    if (demo) return selectDemo('guest');
     if (state.authMode !== 'supabase') {
       window.open(authLink(state.authMode,true),'_top');
       return;
@@ -347,6 +372,10 @@ function App() {
   const resource = overlay?.kind === 'resource' && state.resources.find(r => r.id === overlay.id);
   const related = resource ? postsForResource(state.posts, resource.id) : [];
   return <>
+    {demo && <div className="ym-co ym-co-demo-bar">
+      <span><strong>D9 公开试玩</strong>　使用模拟身份，刷新恢复示例。</span>
+      <button className="ym-co-secondary" type="button" onClick={() => signIn()}>切换模拟身份</button>
+    </div>}
     <CommunityShell state={state} view={view} query={route.query} order={route.order} postId={route.postId} highlights={highlights}
       profileScreen={profileScreen} ownProfile={route.ownProfile}
       onView={(v, q = route.query) => go(listUrl(v,q,route.order,v === view ? route.topic : ''),{})}
@@ -369,7 +398,8 @@ function App() {
         current ? <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
         onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept}
         onContent={contentAction} onVerify={() => setOverlay({kind:'verify'})} onProfile={openProfile}
-        onLogin={target => signIn({kind:'reply',target})}/> :
+        onLogin={target => signIn({kind:'reply',target})}
+        onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/> :
         route.postId ? <section className="ym-co-panel ym-co-aside"><p>这条帖子暂时不可查看。</p><button className="ym-co-quiet" onClick={backToSource}>返回社区</button></section> :
           <CommunityFeed state={state} view={view} query={route.query} topic={route.topic} order={route.order} highlights={highlights}
             onTopic={value => go(listUrl(view,route.query,route.order,value),{})}
@@ -377,8 +407,11 @@ function App() {
             onProfile={openProfile} onResource={id => setOverlay({kind:'resource',id})}/>}
     </CommunityShell>
     {overlay?.kind === 'account' &&
-      <Dialog title="登录社区" close={close}>
-        {state.authMode === 'preview' ? <a className="ym-co-resource-link" href={authLink(state.authMode,false,overlay.intent)} target="_top" onClick={() => {
+      <Dialog title={demo ? "选择模拟身份" : "登录社区"} close={close}>
+        {demo ? <div className="ym-co-hero-actions">
+          {Object.entries(demo.previewAccounts).map(([name,label]) =>
+            <button type="button" key={name} className="ym-co-secondary" onClick={() => perform(() => selectDemo(name))}>{label}</button>)}
+        </div> : state.authMode === 'preview' ? <a className="ym-co-resource-link" href={authLink(state.authMode,false,overlay.intent)} target="_top" onClick={() => {
             if (overlay.intent?.kind==='save') {
               try {sessionStorage.setItem('ym-site-save',JSON.stringify({id:overlay.intent.id,until:Date.now()+900000}));} catch {}
             }

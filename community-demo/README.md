@@ -32,6 +32,10 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 
 预览只监听本机，SQLite 数据、头像和附件都在内存里。重启后恢复四条示例帖子、两个升学示例圈子和模拟账号。端口占用时可设置 `YIMEN_PREVIEW_PORT`。
 
+## 公开试玩构建
+
+从 `community-demo/` 运行 `npm run build -- --public-preview` 生成 `dist/client/`。静态托管这个目录即可。D9 页面在浏览器内使用模拟账号和短期内存数据。切换角色保留当前页的数据，刷新恢复示例。正式试点构建继续使用下文的 Supabase Worker。
+
 ## 源码入口
 
 | 要改的内容 | 从这里读起 |

@@ -23,6 +23,7 @@ D9 以主仓库的 `feat/community-pilot-d9` 接入分支交接，背景和测�
 - `GET /api/community` 由 `server/storage.js` 装配快照，取得有效资格后才能获得社区内容。前端用 `ui/feedSort.js` 生成四种排序，回答数按顶层回答计算。
 - 邀请、建圈、发帖和回复走 `server/api.js`。发帖和回复通过规则后直接发布，附件经成员接口下载。旧待审、举报和下架由 `server/review.js` 处理。[D8 源码导读](docs/03-learning/milestone-D8-source-guide.md)
 - 本机预览和测试共用 `dev/local-db.mjs` 的内存库，按 `drizzle/meta/_journal.json` 应用迁移。新增表结构时同步 `db/schema.ts`、生成的迁移和相关验证。
+- 公开试玩由 `npm run build -- --public-preview` 单独构建。页面请求走 `dev/public-preview.js`，在浏览器内用 PGlite 和示例身份复用 D9 API。部署正式试点时使用 `dist/supabase/index.js`。
 
 ## 继续开发时的边界
 

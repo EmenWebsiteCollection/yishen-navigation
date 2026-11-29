@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { pageUrl } from "./pageUrl.js";
 
 export const profilePath = id => id ? "/u/" + encodeURIComponent(id) : "/profile";
 
@@ -11,7 +12,7 @@ export function Avatar({ name, tone = "teal", src }) {
 
 export function ProfileLink({ id, onOpen, children }) {
   if (!id) return <strong>{children}</strong>;
-  return <a className="ym-co-author-link" href={profilePath(id)} onClick={event => {
+  return <a className="ym-co-author-link" href={pageUrl(profilePath(id))} onClick={event => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
     onOpen(id);

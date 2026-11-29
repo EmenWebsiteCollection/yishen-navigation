@@ -18,6 +18,17 @@ body { margin: 0; }
 .ym-co button {
   cursor: pointer;
 }
+.ym-co-demo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 12px;
+  padding: 6px max(12px,calc((100% - 1260px)/2));
+  background: var(--co-tint);
+  color: var(--ym-text-secondary);
+  font-size: 13px;
+}
 .ym-co button:focus-visible,.ym-co a:focus-visible,.ym-co input:focus-visible,.ym-co select:focus-visible,.ym-co textarea:focus-visible {
   outline: 2px solid var(--co-accent);
   outline-offset: 3px;

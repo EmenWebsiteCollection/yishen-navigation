@@ -75,11 +75,15 @@ function Resource({ item, posts, postId, open, onToggle, onRelated }) {
   </div>;
 }
 
-function AttachmentLink({ attachment, postId, replyId }) {
+function AttachmentLink({ attachment, postId, replyId, onDownload }) {
   if (!attachment) return null;
   const thread = "/api/community/posts/" + encodeURIComponent(postId);
   const path = replyId ? thread + "/replies/" + encodeURIComponent(replyId) : thread;
-  return <a className="ym-thread-attachment" href={path + "/attachment"} download={attachment.name}>下载附件 · {attachment.name}</a>;
+  const href = path + "/attachment";
+  return <a className="ym-thread-attachment" href={href} download={attachment.name} onClick={onDownload && (event => {
+    event.preventDefault();
+    onDownload(href, attachment.name);
+  })}>下载附件 · {attachment.name}</a>;
 }
 
 export function CommunityThread(props) {
@@ -88,7 +92,7 @@ export function CommunityThread(props) {
 }
 
 function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onContent, onProfile,
-  anchor, originLabel, revision }) {
+  onDownload, anchor, originLabel, revision }) {
   const { user, profiles, types, resources, circles } = state;
   const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
   const [drafts, setDrafts] = useState(() => {
@@ -299,7 +303,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       {accepted && <span className="ym-co-badge" data-tone="teal">提问者已采纳</span>}
       <p>{recipient && <span className="ym-thread-recipient">回复 {authorName(recipient, profiles)}　</span>}<BodyText text={reply.body}/></p>
       {resourceFor(reply, reply.id)}
-      <AttachmentLink attachment={reply.attachment} postId={post.id} replyId={reply.id}/>
+      <AttachmentLink attachment={reply.attachment} postId={post.id} replyId={reply.id} onDownload={onDownload}/>
       <div className="ym-thread-reply-actions">
         <button type="button" className="ym-co-quiet" disabled={busy} onClick={() => selectTarget(reply.id)}>
           {question && !nested ? "追问" : "回复"}
@@ -326,7 +330,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       <p className="ym-co-thread"><BodyText text={post.body}/></p>
       <PolicyContext policy={post.policy}/>
       {resourceFor(post, "post")}
-      <AttachmentLink attachment={post.attachment} postId={post.id}/>
+      <AttachmentLink attachment={post.attachment} postId={post.id} onDownload={onDownload}/>
       <button className="ym-co-quiet ym-thread-save" aria-pressed={saved} type="button"
         onClick={() => action(onSave, post.id)}>{saved ? "已收藏" : "收藏"}</button>
       <button type="button" className="ym-co-quiet" onClick={copyLink}>复制链接</button>
