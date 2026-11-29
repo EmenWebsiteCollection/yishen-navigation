@@ -1,6 +1,6 @@
 # D5 · 试点版源码导读
 
-首页提供搜索、提问、讨论和研招网实际入口。发言经手机号核验、预筛和人工审核后公开。作者可重提或撤回，其他合格成员可举报，审核员可下架。
+顶栏提供搜索和个人账号入口，重点帖子在首页轮播，右侧显示社区身份与圈子。资料入口在「经验与资源」。发言经手机号核验、预筛和人工审核后公开。作者可重提或撤回，其他合格成员可举报，审核员可下架。
 
 ## Architecture Map
 
@@ -19,7 +19,8 @@
 | 文件 | 关键入口 |
 | --- | --- |
 | [CommunityApp.jsx](../../ui/CommunityApp.jsx) | `sync`、`compose`、`revise`，把路由、弹窗与 API 接起来 |
-| [CommunityHome.jsx](../../ui/CommunityHome.jsx) · [CommunityThread.jsx](../../ui/CommunityThread.jsx) | 首页搜索、发帖表单、独立帖子和追问 |
+| [CommunityHome.jsx](../../ui/CommunityHome.jsx) · [CommunityThread.jsx](../../ui/CommunityThread.jsx) | `CommunitySearch`、`HomeHighlights`、发帖表单、独立帖子和追问 |
+| [PilotDialogs.jsx](../../ui/PilotDialogs.jsx) | `ProfileDialog` 展示本人账号状态。`InboxDialog` 从已可见的帖子、回复和本人归属中找出直接回复，调用原帖子路由的回复锚点 |
 | [membership.js](../../server/membership.js) | `identity`、`issueCode`、`confirmCode` |
 | [review.js](../../server/review.js) | `reviewItem`、`handleContent`、`changeDecision` |
 | [storage.js](../../server/storage.js) | `publicReplies`、`snapshot` |

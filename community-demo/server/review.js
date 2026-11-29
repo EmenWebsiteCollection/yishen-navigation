@@ -1,6 +1,6 @@
 import { reportReasons } from "../shared/content.js";
 import { requireMember, requireReviewer } from "./membership.js";
-import { parsePolicy, Problem, publicReplies, textField } from "./storage.js";
+import { parseStoredJson, Problem, publicReplies, textField } from "./storage.js";
 
 const parentIsPublic = `EXISTS (SELECT 1 FROM posts p WHERE p.id=replies.post AND p.decision='allow')
   AND (parent IS NULL OR parent IN (SELECT id FROM public_replies))`;
@@ -11,17 +11,17 @@ export async function reviewQueue(db, actor) {
   requireReviewer(actor);
   const [pending, reports] = await db.batch([
     db.prepare(`${publicReplies}
-      SELECT id,id AS post,title,body,policy,reason,date FROM posts WHERE decision='review' AND owner IS NOT ?
+      SELECT id,id AS post,title,body,policy,reason,date FROM posts WHERE decision='review' AND owner IS DISTINCT FROM ?
       UNION ALL
       SELECT replies.id,replies.post,p.title,replies.body,NULL,replies.reason,replies.date FROM replies
-      JOIN posts p ON p.id=replies.post WHERE replies.decision='review' AND replies.owner IS NOT ? AND ${parentIsPublic}
+      JOIN posts p ON p.id=replies.post WHERE replies.decision='review' AND replies.owner IS DISTINCT FROM ? AND ${parentIsPublic}
       ORDER BY date LIMIT 100`).bind(actor.id,actor.id),
     db.prepare(`${publicReplies}
       SELECT f.id,f.post,f.reply,f.reason,p.title,COALESCE(r.body,p.body) AS body FROM reports f
       JOIN posts p ON p.id=f.post LEFT JOIN replies r ON r.id=f.reply AND r.post=f.post
       WHERE f.closed=0 AND ${reportIsPublic} ORDER BY f.date LIMIT 100`),
   ]);
-  return {pending:pending.results.map(item=>({...item,policy:parsePolicy(item.policy)})),reports:reports.results};
+  return {pending:pending.results.map(item=>({...item,policy:parseStoredJson(item.policy)})),reports:reports.results};
 }
 
 async function changeDecision(db, actor, table, predicate, keys, decision, reason) {
@@ -46,7 +46,7 @@ export async function reviewItem(db, actor, id, data) {
   const reason = data.verdict === "allow" ? "审核通过，已公开。" : textField(data,"reason",180);
   const guard = data.verdict === "allow" && reply ? " AND " + parentIsPublic : "";
   return changeDecision(db,actor,reply ? "replies" : "posts",
-    "id=? AND decision='review' AND owner IS NOT ?" + guard,[id,actor.id],data.verdict,reason);
+    "id=? AND decision='review' AND owner IS DISTINCT FROM ?" + guard,[id,actor.id],data.verdict,reason);
 }
 
 export async function handleContent(db, actor, post, action, data) {
@@ -68,7 +68,7 @@ export async function handleContent(db, actor, post, action, data) {
   if (typeof data.reason!=="string" || !Object.hasOwn(reportReasons,data.reason)) throw new Problem(400,"请选择举报原因。");
   const result = await db.prepare(`${publicReplies}
     INSERT INTO reports(id,post,reply,reporter,reason,date)
-    SELECT ?,?,?,?,?,? FROM ${table} WHERE ${match} AND ${visibility} AND owner IS NOT ?
+    SELECT ?,?,?,?,?,? FROM ${table} WHERE ${match} AND ${visibility} AND owner IS DISTINCT FROM ?
     ON CONFLICT(reporter,post,reply) DO NOTHING`)
     .bind(crypto.randomUUID(),post,reply,actor.id,data.reason,new Date().toISOString(),...keys,actor.id).run();
   if (!result.meta.changes) {

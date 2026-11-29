@@ -8,6 +8,7 @@ const authorFields = () => ({
   published: text("published"),
   body: text("body").notNull(),
   resource: text("resource"),
+  attachment: text("attachment"),
   decision: text("decision").notNull().default("allow"),
   reason: text("reason").notNull().default(""),
   reviewed: integer("reviewed").notNull().default(0),
@@ -53,6 +54,23 @@ export const pilotMembers = sqliteTable("pilot_members", {
   codeExpires: integer("code_expires").notNull(),
   attempts: integer("attempts").notNull().default(0),
   verifiedAt: integer("verified_at"),
+  mentorGranted: integer("mentor_granted").notNull().default(0),
+});
+
+export const circles = sqliteTable("circles", {
+  id: text("id").primaryKey().notNull(),
+  name: text("name").notNull(),
+  nameKey: text("name_key").notNull().unique(),
+  description: text("description").notNull().default(""),
+  owner: text("owner"),
+});
+
+export const communityProfiles = sqliteTable("community_profiles", {
+  owner: text("owner").primaryKey().notNull(),
+  publicId: text("public_id").notNull().unique(),
+  handle: text("handle").notNull().unique(),
+  displayName: text("display_name").notNull(),
+  avatarKey: text("avatar_key").unique(),
 });
 
 export const reports = sqliteTable("reports", {

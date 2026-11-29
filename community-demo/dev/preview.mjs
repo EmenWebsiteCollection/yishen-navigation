@@ -1,21 +1,36 @@
 import { createServer } from "node:http";
 import worker from "../dist/server/index.js";
 import { createLocalDatabase } from "./local-db.mjs";
+import { createObjectStore } from "./object-store.mjs";
+import { identity } from "../server/membership.js";
 
 const host = "127.0.0.1";
 const port = Number(process.env.YIMEN_PREVIEW_PORT ?? "8789");
 if (!Number.isInteger(port) || port < 0 || port > 65535) {
   throw new Error("YIMEN_PREVIEW_PORT 须为 0 到 65535 之间的整数。");
 }
-const env = { DB: createLocalDatabase() };
+const env = { DB: createLocalDatabase(), AVATARS: createObjectStore(), ATTACHMENTS: createObjectStore() };
 const simulate = process.env.YIMEN_PREVIEW_ACCOUNTS === "1";
-const accounts = {a:"模拟同学 A",b:"模拟同学 B",reviewer:"模拟审核员",mentor:"模拟宗主",dev:"模拟开发组"};
-const signIn = "/signin-with-chatgpt", signOut = "/signout-with-chatgpt";
-if (simulate) Object.assign(env,{
-  COMMUNITY_REVIEWERS:"reviewer@example.test",
-  COMMUNITY_MENTORS:"mentor@example.test",
-  COMMUNITY_DEVELOPERS:"dev@example.test",
-});
+const accounts = {a:"模拟同学 A（已受邀）",b:"模拟同学 B（待邀请）",reviewer:"模拟审核员",mentor:"模拟宗主",dev:"模拟开发组"};
+const signIn = "/trial-signin", signOut = "/trial-signout";
+function assignPreviewIdentity(headers,account) {
+  headers.set("oai-authenticated-user-id","local-preview/" + account);
+  headers.set("oai-authenticated-user-email",account + "@example.test");
+}
+if (simulate) {
+  Object.assign(env,{
+    YIMEN_PREVIEW_ACCOUNTS:"1",
+    COMMUNITY_REVIEWERS:"reviewer@example.test",
+    COMMUNITY_MENTORS:"mentor@example.test",
+    COMMUNITY_PREVIEW_MENTOR_ID:"local-preview/mentor",
+    COMMUNITY_DEVELOPERS:"dev@example.test",
+  });
+  const headers = new Headers();
+  assignPreviewIdentity(headers,"a");
+  const admitted = await identity(new Request("http://127.0.0.1",{headers}),env);
+  env.DB.prepare("INSERT INTO pilot_members(owner,verifier,code_expires,verified_at) VALUES(?,?,0,?)")
+    .bind(admitted.id,"local-preview",Date.now()).run();
+}
 
 function sessionRedirect(url, outgoing, value, age) {
   const requested = url.searchParams.get("return_to");
@@ -67,10 +82,7 @@ const server = createServer(async (incoming, outgoing) => {
     if (simulate) {
       // 仅由本机测试登录选择固定的虚构账号。线上构建不会打包此文件。
       const cookie = /(?:^|;\s*)preview_account=([a-z]+)(?:;|$)/.exec(headers.get("cookie") || "");
-      if (cookie && Object.hasOwn(accounts,cookie[1])) {
-        headers.set("oai-authenticated-user-id","local-preview/" + cookie[1]);
-        headers.set("oai-authenticated-user-email",cookie[1] + "@example.test");
-      }
+      if (cookie && Object.hasOwn(accounts,cookie[1])) assignPreviewIdentity(headers,cookie[1]);
     }
     const options = { method: incoming.method, headers };
     if (incoming.method !== "GET" && incoming.method !== "HEAD") {

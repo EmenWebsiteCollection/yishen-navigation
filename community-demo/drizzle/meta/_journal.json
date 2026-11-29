@@ -15,6 +15,41 @@
       "when": 1795934166278,
       "tag": "0001_community_pilot",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795955049959,
+      "tag": "0002_trial_circles",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795957449633,
+      "tag": "0003_community_profiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1795959102958,
+      "tag": "0004_post_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1795960043908,
+      "tag": "0005_reply_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1795968422937,
+      "tag": "0006_mentor_pilot_access",
+      "breakpoints": true
     }
   ]
 }

@@ -21,8 +21,8 @@ const html = `<!doctype html>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="${urls.css}">
 </head><body><div id="root"></div><script type="module" src="${urls.js}"></script></body></html>`;
 
-await build({ entryPoints:["server/worker.js"],outfile:"dist/server/index.js",bundle:true,format:"esm",
-  platform:"browser",target:"es2022",plugins:[{
+const backend = {
+  bundle:true, format:"esm", target:"es2022", plugins:[{
     name:"community-assets",setup(build) {
       build.onResolve({filter:/^site:assets$/},()=>({path:"assets",namespace:"embedded"}));
       build.onLoad({filter:/.*/,namespace:"embedded"},()=>({
@@ -30,6 +30,10 @@ await build({ entryPoints:["server/worker.js"],outfile:"dist/server/index.js",bu
         loader:"js"
       }));
     }
-  }] });
+  }],
+};
+await build({...backend,entryPoints:["server/worker.js"],outfile:"dist/server/index.js",platform:"browser"});
+await build({...backend,entryPoints:["server/supabase-worker.js"],outfile:"dist/supabase/index.js",
+  platform:"node",conditions:["workerd"],external:["cloudflare:*"]});
 await mkdir("dist/.openai",{recursive:true});
 await copyFile(".openai/hosting.json","dist/.openai/hosting.json");

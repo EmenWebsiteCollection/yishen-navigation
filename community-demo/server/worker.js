@@ -13,7 +13,8 @@ export default {
     if (path.startsWith("/api/")) return api(request,env);
     if (!["GET","HEAD"].includes(request.method)) return new Response(null,{status:405});
     const asset=Object.hasOwn(assets,path) ? assets[path] : null;
-    if (!asset && path!=="/" && !/^\/forum(?:\/[\w-]+)?\/?$/.test(path)) return new Response(null,{status:404});
+    const page = path==="/" || /^\/(?:forum(?:\/[\w-]+)?|profile|u\/[a-f0-9-]{36})\/?$/.test(path);
+    if (!asset && !page) return new Response(null,{status:404});
     return new Response(request.method==="HEAD" ? null : asset?.body ?? html,{headers:{
       "Content-Type":(asset?.type ?? "text/html")+"; charset=utf-8",
       "Cache-Control":asset ? "public, max-age=31536000, immutable" : "no-cache",

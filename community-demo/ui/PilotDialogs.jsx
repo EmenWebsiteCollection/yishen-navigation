@@ -33,12 +33,19 @@ export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   return href ? <a href={href} target="_blank" rel="noopener noreferrer">{label}</a> : null;
 }
 
-function Form({ run, label, children }) {
+export function NavigationLogin({ signIn }) {
+  return <Form label="登录" run={signIn}>
+    <label>依门账号<input name="account" required maxLength={254} autoComplete="username"/></label>
+    <label>密码<input name="password" type="password" required maxLength={512} autoComplete="current-password"/></label>
+  </Form>;
+}
+
+function Form({ run, label, inviteActions, children }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
-    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    const fields = Object.fromEntries(new FormData(event.currentTarget, event.nativeEvent.submitter));
     setBusy(true);
     setError("");
     try { await run(fields); }
@@ -48,57 +55,150 @@ function Form({ run, label, children }) {
   return <form className="ym-co-form" onSubmit={submit} aria-busy={busy}>
     <fieldset disabled={busy}>{children}
       {error && <p className="ym-co-notice" role="alert">{error}</p>}
-      <button className="ym-co-primary" type="submit">{busy ? "处理中…" : label}</button>
+      <div className="ym-co-form-actions">
+        <button className="ym-co-primary" type="submit">{busy ? "处理中…" : label}</button>
+        {inviteActions && <>
+          <button className="ym-co-quiet" type="submit" name="action" value="revoke">撤销未用邀请</button>
+          <button className="ym-co-quiet" type="submit" name="action" value="suspend">停用成员</button>
+        </>}
+      </div>
     </fieldset>
   </form>;
 }
 
-export function VerificationDialog({ user, close, verify }) {
-  return <Dialog title="手机号核验" close={close}>
-    <p>把核验编号发给审核员，填写对方发到受邀手机号的核验码。</p>
-    <label className="ym-co-code">我的核验编号
-      <input value={user.id} readOnly onFocus={event => event.currentTarget.select()} />
+function RepliesToMe({ state, openPost }) {
+  const owner = state.user.id;
+  const threads = state.posts.flatMap(post => {
+    const ownReplies = new Set(post.replies.filter(reply => reply.owner === owner).map(reply => reply.id));
+    const incoming = post.replies.filter(reply => reply.owner !== owner &&
+      (reply.parent ? ownReplies.has(reply.parent) : post.owner === owner));
+    return incoming.length ? [{ post, incoming: incoming.reverse() }] : [];
+  }).sort((a,b) => b.post.lastActivityAt - a.post.lastActivityAt);
+
+  return threads.length ? <div className="ym-co-queue">
+        {threads.map(({ post, incoming }) => <section className="ym-co-queue-item" key={post.id}>
+          <h3>{post.title}</h3>
+          {incoming.map(reply => <button type="button" className="ym-co-related" key={reply.id}
+            onClick={() => openPost(post.id, "reply-" + reply.id)}>
+            <strong>{reply.authorName || state.profiles[reply.author]?.name || "社区成员"} 回复了你</strong>
+            <small>{reply.date}</small>
+            <span className="ym-co-excerpt">{reply.body}</span>
+          </button>)}
+        </section>)}
+  </div> : <p className="ym-co-muted">有同学回复你时，会显示在这里。</p>;
+}
+
+export function VerificationDialog({ user, code, close, verify }) {
+  const number = useRef(null);
+  const [copyStatus,setCopyStatus] = useState("");
+  async function copyNumber() {
+    try {
+      await navigator.clipboard.writeText(user.id);
+      setCopyStatus("已复制加入编号。");
+    } catch {
+      number.current.focus();
+      number.current.select();
+      setCopyStatus("已选中编号，可以手动复制。");
+    }
+  }
+  return <Dialog title="加入试点" close={close}>
+    <p>{code ? "确认加入后即可读帖和发言。" : "把加入编号发给邀请人，再填写对方发给你的邀请码。"}</p>
+    <label className="ym-co-code">我的加入编号
+      <input ref={number} value={user.id} readOnly onFocus={event => event.currentTarget.select()} />
     </label>
-    <Form run={verify} label="确认核验">
-      <label>手机号核验码<input name="code" autoComplete="one-time-code" autoCapitalize="characters" required maxLength={24}/></label>
+    <button type="button" className="ym-co-quiet" onClick={copyNumber}>复制编号</button>
+    {copyStatus && <span role="status">{copyStatus}</span>}
+    <Form run={verify} label="确认加入">
+      <label>邀请码<input name="code" defaultValue={code || ""} autoComplete="one-time-code" autoCapitalize="characters" required maxLength={24}/></label>
     </Form>
   </Dialog>;
 }
 
 const stateLabels = {
-  allow:"已公开", review:"待审核", revise:"需修改", withdrawn:"已撤回", hidden:"已下架", closed:"原帖或上级回复已撤下",
+  allow:"已发布", review:"待审核", revise:"需修改", withdrawn:"已撤回", hidden:"已下架", closed:"原帖或上级回复已撤下",
 };
 
-export function NoticeDialog({ notices, verified, close, revise, withdraw, openPost }) {
-  return <Dialog title="我的发言记录" close={close}>
-    <div className="ym-co-queue">
+function MyPosts({ notices, revise, withdraw, openPost }) {
+  if (!notices.length) return <p className="ym-co-muted">你还没有发过帖子或回复。</p>;
+  return <div className="ym-co-queue">
       {notices.map(item => <section className="ym-co-queue-item" key={item.id}>
         <h3>{item.title}{item.type === "reply" ? " · 回复" : ""}</h3>
-        <p><strong>{stateLabels[item.decision]}</strong>{item.decision !== "closed" && <>　{item.reason}</>}</p>
+        <p><strong>{stateLabels[item.decision]}</strong>{item.decision === "revise" && <>　{item.reason}</>}</p>
+        <small>{item.date?.split("T")[0]}</small>
         {["review","revise"].includes(item.decision) && <p className="ym-co-queue-text">{item.body}</p>}
         {item.decision === "allow" && <button type="button" className="ym-co-quiet"
           onClick={() => openPost(item.post,item.type === "reply" ? "reply-" + item.id : "")}>查看发言</button>}
-        {item.decision === "revise" && verified && <button type="button" className="ym-co-quiet"
+        {item.decision === "revise" && <button type="button" className="ym-co-quiet"
           onClick={() => revise(item)}>修改后重提</button>}
         {item.decision === "review" && <button type="button" className="ym-co-quiet"
           onClick={() => withdraw(item)}>撤回</button>}
       </section>)}
+    </div>;
+}
+
+export function ActivityDialog({ state, close, openPost, revise, withdraw }) {
+  const [view, setView] = useState("replies");
+  return <Dialog title="我的动态" close={close}>
+    <div className="ym-co-activity-switch" role="group" aria-label="动态类型">
+      <button type="button" className="ym-co-secondary" aria-pressed={view === "replies"} onClick={() => setView("replies")}>回复我的</button>
+      <button type="button" className="ym-co-secondary" aria-pressed={view === "posts"} onClick={() => setView("posts")}>我的发言</button>
     </div>
+    <div className="ym-co-activity-content">
+      {view === "replies" ? <RepliesToMe state={state} openPost={openPost}/> :
+        <MyPosts notices={state.notices} openPost={openPost} revise={revise} withdraw={withdraw}/>}
+    </div>
+  </Dialog>;
+}
+
+export function CircleDialog({ close, create }) {
+  return <Dialog title="创建圈子" close={close}>
+    <p className="ym-co-muted">可以按课程、科研方向或项目建圈。所有试点成员都能看到，发帖时可选择发布到这个圈子。</p>
+    <Form label="创建圈子" run={create}>
+      <label>圈子名称<input name="name" required minLength={2} maxLength={30}/></label>
+      <label>简介（选填）<textarea name="description" rows={3} maxLength={120}/></label>
+    </Form>
   </Dialog>;
 }
 
 export function ReviewDialog({ items, close, invite, review, dismiss, hide, error }) {
   const [issued, setIssued] = useState(null);
+  const [copyStatus, setCopyStatus] = useState("");
+  const inviteUrl = issued?.code ? new URL("/#invite=" + issued.code, window.location.origin).href : "";
+  async function copyInvite() {
+    try {
+      await navigator.clipboard.writeText([
+        "依门社区内部试点",inviteUrl,
+        "用提供加入编号时的依门账号登录，再确认加入。邀请 7 天内有效，可用一次。",
+      ].join("\n"));
+      setCopyStatus("邀请函已复制。");
+    } catch {
+      setCopyStatus("点邀请链接输入框可选中并复制。");
+    }
+  }
   return <Dialog title="审核台" close={close}>
     <details className="ym-co-invite">
-      <summary>给受邀同学发手机号核验码</summary>
-      <Form label="生成核验码" run={async fields => {
+      <summary>邀请与成员</summary>
+      {items.mentorAccess != null && <section className="ym-co-mentor-access" aria-labelledby="ym-co-mentor-access-title">
+        <h3 id="ym-co-mentor-access-title">宗主试点资格</h3>
+        <p role="status">{items.mentorAccess ? "已开通。宗主可用原依门账号直接进入，直至停用。" : "预开通后，宗主用原依门账号登录即可加入试点。"}</p>
+        <Form label={items.mentorAccess ? "停用宗主资格" : "预开通宗主"} run={() =>
+          invite({action:items.mentorAccess ? "stop-mentor" : "open-mentor"})}/>
+      </section>}
+      <Form label="生成邀请链接" inviteActions run={async fields => {
         setIssued(null);
+        setCopyStatus("");
         setIssued(await invite(fields));
       }}>
-        <label>对方的核验编号<input name="account" required minLength={64} maxLength={64} autoComplete="off" /></label>
+        <label>对方的加入编号<input name="account" required minLength={64} maxLength={64} autoComplete="off" /></label>
       </Form>
-      {issued && <p role="status">发送到受邀人的手机号。10 分钟内有效。<br/><code>{issued.code}</code></p>}
+      {inviteUrl && <>
+        <label className="ym-co-code">邀请链接<input value={inviteUrl} readOnly onFocus={event => event.currentTarget.select()}/></label>
+        <p>请私发给对方。打开链接，用提供编号的依门账号登录后确认加入。7 天内可用一次。</p>
+        <button type="button" className="ym-co-quiet" onClick={copyInvite}>复制邀请函</button>
+        {copyStatus && <p role="status">{copyStatus}</p>}
+      </>}
+      {issued?.revoked && <p role="status">未用邀请已撤销。</p>}
+      {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
     </details>
     {error && <p className="ym-co-notice" role="alert">{error}</p>}
     <h3>待审核发言</h3>

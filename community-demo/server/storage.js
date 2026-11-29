@@ -2,13 +2,19 @@ import seed from "./seed.json" with { type: "json" };
 
 export { seed };
 const initialized = new WeakMap();
+export const circleNameKey = name => name.normalize("NFKC").toLowerCase().replace(/[\s\p{Cf}]/gu, "");
 
-// The complete public sample set is inserted in one transaction, independently of schema migrations.
-async function seedIfEmpty(db) {
-  const sample = seed.posts.at(-1).id;
-  if (await db.prepare("SELECT id FROM posts WHERE id=?").bind(sample).first()) return;
-  const statements = [];
-  for (const p of [...seed.posts].reverse()) {
+export function circleView(circle, examples = false) {
+  const preset = (examples ? seed.previewCircles : seed.circles).find(item=>item.id===circle.id);
+  return {...circle,symbol:preset?.symbol ?? Array.from(circle.name)[0],tone:preset?.tone ?? "teal",example:examples && Boolean(preset)};
+}
+
+// Seed the circle directory for both fresh databases and existing pilot databases.
+async function initialize(db, examples) {
+  const presets = examples ? seed.previewCircles : seed.circles;
+  const statements = presets.map(circle => db.prepare(`INSERT INTO circles(id,name,name_key)
+    VALUES(?,?,?) ON CONFLICT(id) DO NOTHING`).bind(circle.id,circle.name,circleNameKey(circle.name)));
+  for (const p of examples ? [...seed.posts].reverse() : []) {
     statements.push(db.prepare(`INSERT INTO posts(id,type,author,author_name,date,pinned,title,body,circle,resource,accepted)
       VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(p.id,p.type,p.author,seed.profiles[p.author].name,
         p.date,Number(Boolean(p.pinned)),p.title,p.body,p.circle ?? null,p.resource ?? null,p.accepted ?? null));
@@ -21,8 +27,8 @@ async function seedIfEmpty(db) {
   await db.batch(statements);
 }
 
-export async function ready(db) {
-  if (!initialized.has(db)) initialized.set(db,seedIfEmpty(db).catch(error => {
+export async function ready(db, examples) {
+  if (!initialized.has(db)) initialized.set(db,initialize(db,examples).catch(error => {
     initialized.delete(db); throw error;
   }));
   await initialized.get(db);
@@ -40,7 +46,32 @@ export const publicReplies = `WITH RECURSIVE public_replies(id,post) AS (
   SELECT r.id,r.post FROM public_replies v JOIN replies r ON r.post=v.post AND r.parent=v.id
     WHERE r.decision='allow'
 )`;
-const visibleFields = "id, author, author_name AS authorName, owner, COALESCE(published,date) AS date, body, resource";
+export const profileColumns = 'public_id AS id,handle,display_name AS name,avatar_key AS "avatarKey"';
+
+const avatarPath = key => key ? "/api/community/avatars/" + key : null;
+
+export function profileView(record) {
+  const {id,handle,name,avatarKey} = record;
+  return {id,handle,name,avatarUrl:avatarPath(avatarKey)};
+}
+
+export async function ownProfile(db,actor) {
+  const find = db.prepare(`SELECT ${profileColumns} FROM community_profiles WHERE owner=?`).bind(actor.id);
+  const current = await find.first();
+  if (current) return current;
+  const id = crypto.randomUUID();
+  const handle = "u_" + id.replace(/-/g,"").slice(0,20);
+  const inserted = await db.prepare(`INSERT INTO community_profiles(owner,public_id,handle,display_name)
+    VALUES(?,?,?,?) ON CONFLICT(owner) DO NOTHING RETURNING ${profileColumns}`)
+    .bind(actor.id,id,handle,actor.name).first();
+  return inserted ?? await find.first();
+}
+
+function visibleFields(alias) {
+  return `${alias}.id,${alias}.author,COALESCE(a.display_name,${alias}.author_name) AS "authorName",
+    ${alias}.owner,COALESCE(${alias}.published,${alias}.date) AS date,${alias}.body,${alias}.resource,
+    a.public_id AS "profileId",a.avatar_key AS "avatarKey"`;
+}
 function eventMillis(value) {
   const legacy = /^(\d+)月(\d+)日$/.exec(value);
   if (!legacy) return Date.parse(value);
@@ -48,24 +79,41 @@ function eventMillis(value) {
 }
 
 function publicItem(item, actor) {
+  item.example = item.owner == null;
   if (item.owner) item.date = new Intl.DateTimeFormat("zh-CN",{
     timeZone:"Asia/Shanghai",month:"long",day:"numeric"
   }).format(new Date(item.date));
   item.owner = actor && actor.id === item.owner ? actor.id : null;
+  item.avatarUrl = avatarPath(item.avatarKey);
+  delete item.avatarKey;
   return item;
 }
 
-export async function snapshot(db, actor, access) {
+export async function snapshot(db, actor, access, authMode) {
+  const session = {
+    profiles: seed.profiles,
+    types: seed.types,
+    user: actor ? {id:actor.id,name:actor.name,admitted:Boolean(access)} : null,
+    role: actor?.role ?? "member",
+    authMode,
+    canReview: actor?.reviewer ?? false,
+  };
+  if (!access) return {...session, resources:[], circles:[], posts:[], saved:[], notices:[]};
+  const profile = profileView(await ownProfile(db,actor));
+  session.user = {...session.user,name:profile.name,profile};
+
   const reads = [
-    db.prepare(`SELECT ${visibleFields},type,title,circle,policy,accepted,pinned FROM posts WHERE decision='allow' ORDER BY rowid DESC`),
-    db.prepare(`${publicReplies} SELECT ${visibleFields},post,parent FROM replies
-      WHERE id IN (SELECT id FROM public_replies) ORDER BY rowid`),
-  ];
-  if (actor) reads.push(
+    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.pinned,p.attachment
+      FROM posts p LEFT JOIN community_profiles a ON a.owner=p.owner
+      WHERE p.decision='allow' ORDER BY p.date DESC,p.id`),
+    db.prepare(`${publicReplies} SELECT ${visibleFields("r")},r.post,r.parent,r.attachment
+      FROM replies r LEFT JOIN community_profiles a ON a.owner=r.owner
+      WHERE r.id IN (SELECT id FROM public_replies) ORDER BY r.date,r.id`),
+    db.prepare("SELECT id,name,description FROM circles ORDER BY owner IS NOT NULL,id"),
     db.prepare("SELECT post FROM saves WHERE owner=?").bind(actor.id),
     db.prepare(`${publicReplies}
       SELECT id,id AS post,title,body,type,circle,resource,policy,NULL AS parent,decision,reason,date FROM posts
-      WHERE owner=? AND (decision!='allow' OR reviewed=1)
+      WHERE owner=?
       UNION ALL
       SELECT r.id,r.post,CASE WHEN p.decision='allow' THEN p.title ELSE '帖子不可查看' END,
         r.body,'reply',NULL,r.resource,NULL,r.parent,
@@ -73,16 +121,17 @@ export async function snapshot(db, actor, access) {
           (r.parent IS NOT NULL AND r.parent NOT IN (SELECT id FROM public_replies))) THEN 'closed'
           ELSE r.decision END,r.reason,r.date
       FROM replies r JOIN posts p ON r.post=p.id
-      WHERE r.owner=? AND (r.decision!='allow' OR r.reviewed=1)
+      WHERE r.owner=?
       ORDER BY date DESC LIMIT 100`).bind(actor.id,actor.id)
-  );
-  const [posts,replies,saved,notices] = (await db.batch(reads)).map(query => query.results);
+  ];
+  const [posts,replies,storedCircles,saved,notices] = (await db.batch(reads)).map(query => query.results);
   const byId = new Map(), answerIds = new Set();
   const now = Date.now(), cutoff = now - 7 * 86400000;
   const participants = new Map();
   for (const p of posts) {
     p.publishedAt=eventMillis(p.date); p.lastActivityAt=p.publishedAt;
-    publicItem(p,actor); p.policy=parsePolicy(p.policy); p.pinned=Boolean(p.pinned); p.replies=[]; byId.set(p.id,p);
+    publicItem(p,actor); p.policy=parseStoredJson(p.policy); p.attachment=parseStoredJson(p.attachment);
+    p.pinned=Boolean(p.pinned); p.replies=[]; byId.set(p.id,p);
   }
   for (const reply of replies) {
     const post = byId.get(reply.post);
@@ -93,19 +142,21 @@ export async function snapshot(db, actor, access) {
       participants.get(post.id).add(reply.owner ?? "seed:"+reply.author);
     }
     if (!reply.parent) answerIds.add(reply.id);
-    delete reply.post; post.replies.push(publicItem(reply,actor));
+    delete reply.post;
+    reply.attachment=parseStoredJson(reply.attachment);
+    post.replies.push(publicItem(reply,actor));
   }
   for (const p of posts) {
     if (!answerIds.has(p.accepted)) p.accepted=null;
     p.recentParticipants=participants.get(p.id)?.size ?? 0;
   }
-  return {profiles:seed.profiles,types:seed.types,resources:seed.resources,circles:seed.circles,posts,
-    user:actor ? {id:actor.id,name:actor.name,phoneVerified:Boolean(access)} : null,role:actor?.role ?? "member",
-    authMode:"sites",canReview:actor?.reviewer ?? false,saved:(saved ?? []).map(x=>x.post).filter(id=>byId.has(id)),
-    notices:(notices ?? []).map(item=>({...item,policy:parsePolicy(item.policy)}))};
+  const circles = storedCircles.map(circle => circleView(circle, authMode === "preview"));
+  return {...session,resources:seed.resources,circles,posts,
+    saved:saved.map(item=>item.post).filter(id=>byId.has(id)),
+    notices:notices.map(item=>({...item,policy:parseStoredJson(item.policy)}))};
 }
 
-export function parsePolicy(value) {
+export function parseStoredJson(value) {
   if (!value) return null;
   try { return JSON.parse(value); } catch { return null; }
 }
