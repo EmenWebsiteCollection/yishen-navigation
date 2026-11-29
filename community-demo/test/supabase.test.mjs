@@ -94,6 +94,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(`INSERT INTO yimen_community.pilot_members(owner,verifier,code_expires,verified_at)
     VALUES ('legacy-fixture','operator',0,42)`);
   await pg.exec(await readFile(mentorMigration,"utf8"));
+  assert.deepEqual((await pg.query("SELECT id FROM yimen_community.circles")).rows,[]);
   const oldMember = await pg.query("SELECT verified_at,mentor_granted FROM yimen_community.pilot_members WHERE owner='legacy-fixture'");
   assert.deepEqual(oldMember.rows,[{verified_at:42,mentor_granted:0}]);
   await pg.exec(`INSERT INTO storage.objects VALUES ('old-object','work-media'),('protected','yimen-community-private');

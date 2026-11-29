@@ -105,9 +105,6 @@ CREATE TABLE yimen_community.moderation_events (
   date text NOT NULL
 );
 
-INSERT INTO yimen_community.circles(id, name, name_key)
-VALUES ('ai', 'AI 实践与项目共创', 'ai实践与项目共创'), ('research', '本科科研交流', '本科科研交流');
-
 REVOKE ALL ON ALL TABLES IN SCHEMA yimen_community FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA yimen_community TO yimen_community_runtime;
 
