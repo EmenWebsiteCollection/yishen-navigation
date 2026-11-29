@@ -1,0 +1,17 @@
+import {assets,html} from "site:assets";
+import {api} from "./api.js";
+
+export default {
+  async fetch(request,env) {
+    const path=new URL(request.url).pathname;
+    if (path.startsWith("/api/")) return api(request,env);
+    if (!["GET","HEAD"].includes(request.method)) return new Response(null,{status:405});
+    const asset=Object.hasOwn(assets,path) ? assets[path] : null;
+    if (!asset && path!=="/" && !/^\/forum(?:\/[\w-]+)?\/?$/.test(path)) return new Response(null,{status:404});
+    return new Response(request.method==="HEAD" ? null : asset?.body ?? html,{headers:{
+      "Content-Type":(asset?.type ?? "text/html")+"; charset=utf-8",
+      "Cache-Control":asset ? "public, max-age=31536000, immutable" : "no-cache",
+      "Referrer-Policy":"strict-origin-when-cross-origin","X-Content-Type-Options":"nosniff"
+    }});
+  }
+};

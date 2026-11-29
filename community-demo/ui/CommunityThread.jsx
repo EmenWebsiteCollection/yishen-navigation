@@ -1,0 +1,317 @@
+import React, { useLayoutEffect, useRef, useState } from "react";
+import "./thread.css";
+
+const emptyDraft = { body: "", resource: "", token: "" };
+
+function BodyText({text}) {
+  return text.split(/(https?:\/\/[^\s<>"'，。！？、；（）【】]+)/giu).map((part, index) => {
+    if (index % 2 === 0) return part;
+    try {
+      const url = new URL(part);
+      if (!url.username && !url.password) return <a key={index} href={url.href} target="_blank" rel="noopener noreferrer">{part}</a>;
+    } catch { /* 不完整的网址按原文显示。 */ }
+    return part;
+  });
+}
+
+function readDrafts(key) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    if (saved && typeof saved.entries === "object" && saved.entries) return saved;
+  } catch { /* 当前窗口仍可继续输入。 */ }
+  return { target: "", entries: {} };
+}
+
+function authorName(item, profiles) {
+  return item.authorName || profiles[item.author]?.name || "社区成员";
+}
+
+function Byline({ item, profiles }) {
+  const profile = profiles[item.author];
+  const name = authorName(item, profiles);
+  return <div className="ym-co-meta">
+    <span className="ym-co-avatar" data-tone={profile?.tone || "teal"} aria-hidden="true">{Array.from(name)[0]}</span>
+    <strong>{name}</strong>
+    {item.school && <span>{item.school}</span>}
+    {item.date && <span>{item.date}</span>}
+  </div>;
+}
+
+// 找到所属的首层回答，保留实际回复对象和原有时间顺序。
+function groupReplies(replies) {
+  const byId = new Map(replies.map(reply => [reply.id, reply]));
+  const groups = new Map();
+  for (const reply of replies) {
+    let root = reply;
+    const seen = new Set([root.id]);
+    while (byId.has(root.parent) && !seen.has(root.parent)) {
+      root = byId.get(root.parent);
+      seen.add(root.id);
+    }
+    if (!groups.has(root.id)) groups.set(root.id, { root, followups: [] });
+    if (root.id !== reply.id) groups.get(root.id).followups.push(reply);
+  }
+  return { groups: Array.from(groups.values()), byId };
+}
+
+function Resource({ item, posts, postId, open, onToggle, onRelated }) {
+  const panelId = React.useId();
+  if (!item) return null;
+  const related = open ? posts.filter(p => p.id !== postId &&
+    (p.resource === item.id || p.replies?.some(r => r.resource === item.id))) : [];
+  return <div className="ym-thread-resource">
+    <button type="button" className="ym-co-resource-link" aria-expanded={open} aria-controls={panelId}
+      onClick={onToggle}>{item.name} <span aria-hidden="true">{open ? "−" : "＋"}</span></button>
+    <div id={panelId} className="ym-thread-document" hidden={!open}>
+      {item.body && <p>{item.body}</p>}
+      {/^https?:\/\//i.test(item.url || "") && <a href={item.url} target="_blank" rel="noopener noreferrer">查看原文 ↗</a>}
+      {related.length > 0 && <div><strong>相关帖子</strong>{related.map(p => {
+        const nextAnchor = p.resource === item.id ? "" : "reply-" + p.replies.find(r => r.resource === item.id).id;
+        return <button key={p.id} type="button" className="ym-co-related"
+          onClick={e => onRelated(p.id, nextAnchor, e.currentTarget)}>{p.title}</button>;
+      })}</div>}
+    </div>
+  </div>;
+}
+
+export function CommunityThread(props) {
+  const { state, post } = props;
+  return <Thread key={JSON.stringify([post.id, state.user?.id, state.role])} {...props}/>;
+}
+
+function Thread({ state, post, onBack, onPost, onSave, onLogin, onReply, onAccept, anchor, originLabel }) {
+  const { user, profiles, types, resources, circles } = state;
+  const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
+  const [drafts, setDrafts] = useState(() => {
+    const draft = readDrafts(draftKey);
+    const intent = window.history.state?.communityThreadIntent;
+    return user && intent?.post === post.id ? { ...draft, target: intent.target } : draft;
+  });
+  const [message, setMessage] = useState("");
+  const [linkNotice, setLinkNotice] = useState("");
+  const [error, setError] = useState("");
+  const [replyError, setReplyError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
+  const workspace = useRef(null);
+  const textarea = useRef(null);
+  const focusDraft = useRef(false);
+  const returnPoint = useRef(window.history.state?.communityThreadReturn);
+  const savedView = returnPoint.current?.post === post.id ? returnPoint.current : null;
+  const [expanded, setExpanded] = useState(() => savedView?.expanded || []);
+  const { groups, byId } = groupReplies(post.replies || []);
+  const target = byId.get(drafts.target);
+  const targetKey = target?.id || "";
+  const draft = drafts.entries[targetKey] || emptyDraft;
+  const question = post.type === "question";
+  const type = types[post.type];
+  const circle = circles.find(c => c.id === post.circle);
+  const saved = state.saved.includes(post.id);
+  const owns = item => Boolean(user && (item.owner ? item.owner === user.id :
+    state.canActForSeed && item.author === state.role));
+
+  function store(next) {
+    setDrafts(next);
+    try {
+      if (next.target || Object.keys(next.entries).length) sessionStorage.setItem(draftKey, JSON.stringify(next));
+      else sessionStorage.removeItem(draftKey);
+    } catch { /* 停用存储时，本页输入保留在内存中。 */ }
+  }
+
+  function selectTarget(id) {
+    if (writing.current) return;
+    focusDraft.current = true;
+    setMessage("");
+    setError("");
+    setReplyError("");
+    store({ ...drafts, target: id });
+    if (id === targetKey) textarea.current?.focus();
+  }
+
+  function editDraft(changes) {
+    const next = { ...draft, ...changes, token: "" };
+    store({ ...drafts, entries: { ...drafts.entries, [targetKey]: next } });
+    setError("");
+    setReplyError("");
+    setMessage("");
+  }
+
+  useLayoutEffect(() => {
+    if (focusDraft.current) {
+      textarea.current?.focus();
+      focusDraft.current = false;
+    }
+  }, [targetKey]);
+
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      if (user && window.history.state?.communityThreadIntent?.post === post.id) {
+        window.history.replaceState({ ...window.history.state, communityThreadIntent: null }, "");
+        textarea.current?.focus();
+        return;
+      }
+      const previous = returnPoint.current;
+      if (previous?.post === post.id) {
+        const links = workspace.current?.querySelectorAll(".ym-co-related");
+        links?.[previous.index]?.focus({ preventScroll: true });
+        window.scrollTo(0, previous.scrollY);
+        returnPoint.current = null;
+        window.history.replaceState({ ...window.history.state, communityThreadReturn: null }, "");
+        return;
+      }
+      if (anchor === "compose") {
+        focusDraft.current = false;
+        textarea.current?.focus({ preventScroll: true });
+      }
+      if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: "start" });
+      else window.scrollTo(0, 0);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [post.id, anchor]);
+
+  function goRelated(id, nextAnchor, button) {
+    const position = Array.from(workspace.current.querySelectorAll(".ym-co-related")).indexOf(button);
+    window.history.replaceState({ ...window.history.state, communityThreadReturn: {
+      post: post.id, expanded, scrollY: window.scrollY, index: position
+    } }, "");
+    onPost(id, nextAnchor);
+  }
+
+  function resourceFor(item, location) {
+    return <Resource item={resources.find(r => r.id === item.resource)} posts={state.posts} postId={post.id}
+      open={expanded.includes(location)} onToggle={() => setExpanded(current =>
+        current.includes(location) ? current.filter(key => key !== location) : [...current, location])}
+      onRelated={goRelated}/>;
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!user) { onLogin(); return; }
+    if (writing.current) return;
+    const body = draft.body.trim();
+    if (!body) { setReplyError("请先写下内容。"); textarea.current?.focus(); return; }
+    writing.current = true;
+    setBusy(true);
+    setError("");
+    setReplyError("");
+    setMessage("");
+    const token = draft.token || crypto.randomUUID();
+    store({ ...drafts, entries: { ...drafts.entries, [targetKey]: { ...draft, token } } });
+    try {
+      const result = await onReply({ body, parent: targetKey || null, resource: draft.resource || null }, token);
+      const remaining = { ...drafts.entries };
+      delete remaining[targetKey];
+      store({ target: "", entries: remaining });
+      if (result.decision === "review") setMessage(result.reason || "已提交复核，通过后显示。");
+      else {
+        setMessage(targetKey ? "跟帖已发布" : question ? "回答已发布" : "回复已发布");
+        requestAnimationFrame(() => document.getElementById("reply-" + result.id)?.focus());
+      }
+    } catch (cause) {
+      setReplyError(cause.message || "发布失败，请重试。");
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function action(callback, id) {
+    setError("");
+    setMessage("");
+    try { await callback(id); }
+    catch (cause) { setError(cause.message || "操作失败，请重试。"); }
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setLinkNotice("链接已复制");
+    } catch {
+      setLinkNotice("可从浏览器地址栏复制链接");
+    }
+  }
+
+  function editor() {
+    const title = target ? "回复 " + authorName(target, profiles) : question ? "写回答" : "参与讨论";
+    const submitLabel = target ? "发送回复" : question ? "发送回答" : "发送回复";
+    if (!user) return <div id="compose" className="ym-thread-compose">
+      <button type="button" className="ym-co-primary" onClick={() => loginForReply(targetKey)}>登录后{target ? "回复" : title}</button>
+    </div>;
+    return <form id="compose" className="ym-co-form ym-thread-compose" onSubmit={submit}>
+      <fieldset disabled={busy}>
+        <label>{title}<textarea ref={textarea} name="reply" value={draft.body} rows={3} maxLength={1200}
+          required onChange={e => editDraft({ body: e.target.value })}/></label>
+        {replyError && <p className="ym-thread-error" role="alert">{replyError}</p>}
+        <div className="ym-thread-editor-actions">
+          <label className="ym-thread-attach">关联资料
+            <select value={draft.resource} onChange={e => editDraft({ resource: e.target.value })}>
+              <option value="">无</option>{resources.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+          </label>
+          {target && <button type="button" className="ym-co-quiet" onClick={() => selectTarget("")}>取消回复</button>}
+          <button type="submit" className="ym-co-primary">{busy ? "正在发送…" : submitLabel}</button>
+        </div>
+      </fieldset>
+    </form>;
+  }
+
+  function loginForReply(id) {
+    window.history.replaceState({ ...window.history.state, communityThreadIntent: { post: post.id, target: id } }, "");
+    onLogin(id);
+  }
+
+  function replyCard(reply, nested) {
+    const recipient = byId.get(reply.parent);
+    const accepted = question && post.accepted === reply.id;
+    const canAccept = question && !nested && !accepted && owns(post) && !owns(reply);
+    return <article id={"reply-" + reply.id} key={reply.id} tabIndex={-1}
+      className={nested ? "ym-thread-followup" : "ym-co-reply ym-thread-answer"}>
+      <Byline item={reply} profiles={profiles}/>
+      {accepted && <span className="ym-co-badge" data-tone="teal">提问者已采纳</span>}
+      <p>{recipient && <span className="ym-thread-recipient">回复 {authorName(recipient, profiles)}　</span>}<BodyText text={reply.body}/></p>
+      {resourceFor(reply, reply.id)}
+      <div className="ym-thread-reply-actions">
+        <button type="button" className="ym-co-quiet" disabled={busy} onClick={() => selectTarget(reply.id)}>
+          {question && !nested ? "追问" : "回复"}
+        </button>
+        {canAccept && <button type="button" className="ym-co-quiet"
+          onClick={() => action(onAccept, reply.id)}>采纳回答</button>}
+      </div>
+      {targetKey === reply.id && editor()}
+    </article>;
+  }
+
+  return <main ref={workspace} className="ym-co ym-thread-page" aria-labelledby="community-thread-title">
+    <button className="ym-co-quiet ym-thread-back" type="button" onClick={onBack}>← 返回{originLabel || circle?.name || "社区首页"}</button>
+    <article className="ym-co-panel ym-thread-post">
+      <div className="ym-thread-crumb">
+        {type && <span className="ym-co-badge" data-tone={type.tone}>{type.label}</span>}
+        {circle && <span>{circle.name}</span>}
+        {post.pinned && <span>置顶</span>}
+      </div>
+      <h1 id="community-thread-title">{post.title}</h1>
+      <Byline item={post} profiles={profiles}/>
+      <p className="ym-co-thread"><BodyText text={post.body}/></p>
+      {resourceFor(post, "post")}
+      <button className="ym-co-quiet ym-thread-save" aria-pressed={saved} type="button"
+        onClick={() => action(onSave, post.id)}>{saved ? "已收藏" : "收藏"}</button>
+      <button type="button" className="ym-co-quiet" onClick={copyLink}>复制链接</button>
+      {linkNotice && <small role="status" className="ym-co-muted">{linkNotice}</small>}
+    </article>
+    <section id="answers" tabIndex={-1} className="ym-co-panel ym-thread-conversation" aria-labelledby="community-reply-title">
+      <div className="ym-co-discuss"><h2 id="community-reply-title">{question ? "回答" : "讨论"} · {question ? groups.length : byId.size}</h2>
+        <button className="ym-co-quiet" type="button" disabled={busy} onClick={() => {
+          if (!user) loginForReply("");
+          else { selectTarget(""); if (targetKey === "") textarea.current?.scrollIntoView({ block: "center" }); }
+        }}>{question ? "写回答" : "参与讨论"}</button>
+      </div>
+      {groups.map(({ root, followups }) => <div key={root.id} className="ym-thread-group">
+        {replyCard(root, false)}
+        {followups.length > 0 && <div className="ym-thread-followups">{followups.map(r => replyCard(r, true))}</div>}
+      </div>)}
+      {!targetKey && editor()}
+      {message && <p className="ym-co-notice" role="status">{message}</p>}
+      {error && <p className="ym-thread-error" role="alert">{error}</p>}
+    </section>
+  </main>;
+}
