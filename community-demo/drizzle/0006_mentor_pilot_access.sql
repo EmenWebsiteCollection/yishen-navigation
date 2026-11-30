@@ -1,0 +1,1 @@
+ALTER TABLE `pilot_members` ADD `mentor_granted` integer DEFAULT 0 NOT NULL;

@@ -1,17 +1,28 @@
 import {assets,html} from "site:assets";
 import {api} from "./api.js";
 
+const pagePolicy = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:",
+  "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
+  "frame-ancestors 'self' https://chatgpt.com",
+].join("; ");
+
 export default {
   async fetch(request,env) {
     const path=new URL(request.url).pathname;
     if (path.startsWith("/api/")) return api(request,env);
     if (!["GET","HEAD"].includes(request.method)) return new Response(null,{status:405});
     const asset=Object.hasOwn(assets,path) ? assets[path] : null;
-    if (!asset && path!=="/" && !/^\/forum(?:\/[\w-]+)?\/?$/.test(path)) return new Response(null,{status:404});
+    const page = path==="/" || /^\/(?:forum(?:\/[\w-]+)?|profile|u\/[a-f0-9-]{36})\/?$/.test(path);
+    if (!asset && !page) return new Response(null,{status:404});
     return new Response(request.method==="HEAD" ? null : asset?.body ?? html,{headers:{
       "Content-Type":(asset?.type ?? "text/html")+"; charset=utf-8",
       "Cache-Control":asset ? "public, max-age=31536000, immutable" : "no-cache",
-      "Referrer-Policy":"strict-origin-when-cross-origin","X-Content-Type-Options":"nosniff"
+      "Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff",
+      ...(asset ? {} : {
+        "Content-Security-Policy":pagePolicy,
+        "Permissions-Policy":"camera=(), microphone=(), geolocation=()",
+      }),
     }});
   }
 };

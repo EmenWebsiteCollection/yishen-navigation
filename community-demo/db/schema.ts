@@ -1,12 +1,14 @@
-import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 const authorFields = () => ({
   owner: text("owner"),
   author: text("author").notNull(),
   authorName: text("author_name").notNull(),
   date: text("date").notNull(),
+  published: text("published"),
   body: text("body").notNull(),
   resource: text("resource"),
+  attachment: text("attachment"),
   decision: text("decision").notNull().default("allow"),
   reason: text("reason").notNull().default(""),
   reviewed: integer("reviewed").notNull().default(0),
@@ -20,6 +22,7 @@ export const posts = sqliteTable("posts", {
   pinned: integer("pinned").notNull().default(0),
   circle: text("circle"),
   accepted: text("accepted"),
+  policy: text("policy"),
   ...authorFields(),
 }, table => [uniqueIndex("post_token").on(table.owner, table.token)]);
 
@@ -28,7 +31,10 @@ export const replies = sqliteTable("replies", {
   post: text("post").notNull().references(() => posts.id),
   parent: text("parent"),
   ...authorFields(),
-}, table => [uniqueIndex("reply_token").on(table.owner, table.post, table.token)]);
+}, table => [
+  uniqueIndex("reply_token").on(table.owner, table.post, table.token),
+  index("reply_visibility").on(table.post, table.parent, table.decision),
+]);
 
 export const saves = sqliteTable("saves", {
   owner: text("owner").notNull(),
@@ -39,4 +45,49 @@ export const limits = sqliteTable("limits", {
   owner: text("owner").primaryKey(),
   window: integer("window").notNull(),
   count: integer("count").notNull(),
+});
+
+export const pilotMembers = sqliteTable("pilot_members", {
+  owner: text("owner").primaryKey().notNull(),
+  verifier: text("verifier").notNull(),
+  codeHash: text("code_hash"),
+  codeExpires: integer("code_expires").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  verifiedAt: integer("verified_at"),
+  mentorGranted: integer("mentor_granted").notNull().default(0),
+});
+
+export const circles = sqliteTable("circles", {
+  id: text("id").primaryKey().notNull(),
+  name: text("name").notNull(),
+  nameKey: text("name_key").notNull().unique(),
+  description: text("description").notNull().default(""),
+  owner: text("owner"),
+});
+
+export const communityProfiles = sqliteTable("community_profiles", {
+  owner: text("owner").primaryKey().notNull(),
+  publicId: text("public_id").notNull().unique(),
+  handle: text("handle").notNull().unique(),
+  displayName: text("display_name").notNull(),
+  avatarKey: text("avatar_key").unique(),
+});
+
+export const reports = sqliteTable("reports", {
+  id: text("id").primaryKey().notNull(),
+  post: text("post").notNull().references(() => posts.id),
+  reply: text("reply").notNull().default(""),
+  reporter: text("reporter").notNull(),
+  reason: text("reason").notNull(),
+  date: text("date").notNull(),
+  closed: integer("closed").notNull().default(0),
+}, table => [uniqueIndex("report_once").on(table.reporter, table.post, table.reply)]);
+
+export const moderationEvents = sqliteTable("moderation_events", {
+  id: text("id").primaryKey().notNull(),
+  target: text("target").notNull(),
+  actor: text("actor").notNull(),
+  action: text("action").notNull(),
+  reason: text("reason").notNull(),
+  date: text("date").notNull(),
 });

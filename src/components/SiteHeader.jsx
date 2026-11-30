@@ -5,6 +5,7 @@ import { SearchBar } from './SearchBar.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { logout } from '../services/auth.js';
 import { getProfile } from '../services/users.js';
+import { getDisplayName } from '../services/display-name.js';
 
 const NAV_LINKS = [
   { to: '/', label: '首页' },
@@ -27,6 +28,7 @@ export function SiteHeader({ onLogin }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState('');
+  const [nickname, setNickname] = useState('');
   const [scrolled, setScrolled] = useState(false);
   const [indicator, setIndicator] = useState({ x: 0, width: 0, visible: false });
   const scrolledRef = useRef(false);
@@ -35,25 +37,28 @@ export function SiteHeader({ onLogin }) {
   const linkRefs = useRef(new Map());
   const isLoggedIn = Boolean(user && !isAnonymous);
 
-  const loadAvatar = useCallback(async () => {
+  const loadProfileSummary = useCallback(async () => {
     if (!isLoggedIn || !user) {
       setAvatarUrl('');
+      setNickname('');
       return;
     }
     try {
       const profile = await getProfile(user.id);
       setAvatarUrl(profile?.avatar_url || '');
+      setNickname(profile?.username || '');
     } catch (err) {
-      console.warn('加载头像失败:', err);
+      console.warn('加载头像和昵称失败:', err);
       setAvatarUrl('');
+      setNickname('');
     }
   }, [isLoggedIn, user]);
 
   useEffect(() => {
-    loadAvatar();
-    window.addEventListener('ym-profile-updated', loadAvatar);
-    return () => window.removeEventListener('ym-profile-updated', loadAvatar);
-  }, [loadAvatar]);
+    loadProfileSummary();
+    window.addEventListener('ym-profile-updated', loadProfileSummary);
+    return () => window.removeEventListener('ym-profile-updated', loadProfileSummary);
+  }, [loadProfileSummary]);
 
   useEffect(() => {
     const onPointerDown = (event) => {
@@ -110,7 +115,7 @@ export function SiteHeader({ onLogin }) {
     }
   };
 
-  const displayName = user?.email?.replace('@nav.local', '') || user?.email || '';
+  const displayName = getDisplayName({ username: nickname }, user);
   const openLogin = () => {
     setMobileMenuOpen(false);
     onLogin?.();

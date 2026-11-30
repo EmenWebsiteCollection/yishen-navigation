@@ -10,11 +10,20 @@ export const feedOrders = {
   hot: { label: "近 7 天热门", score: post => post.recentParticipants },
 };
 
-export function orderPosts(posts, order) {
+export function orderPosts(posts, order, pinnedFirst = true) {
   const { score } = feedOrders[Object.hasOwn(feedOrders, order) ? order : "active"];
   return posts.map(post => ({post, rank:score(post) ?? 0})).sort((a,b) =>
-    Number(Boolean(b.post.pinned)) - Number(Boolean(a.post.pinned)) ||
+    (pinnedFirst ? Number(Boolean(b.post.pinned)) - Number(Boolean(a.post.pinned)) : 0) ||
     b.rank - a.rank || b.post.lastActivityAt - a.post.lastActivityAt ||
     b.post.publishedAt - a.post.publishedAt
   ).map(item => item.post);
+}
+
+export function homeHighlights(posts) {
+  const letters = orderPosts(posts.filter(post => post.type === "letter" && post.author === "mentor"), "newest");
+  const topics = orderPosts(posts.filter(post => post.type === "discussion"), "hot", false);
+  const teacher = letters.find(post => !post.example) ?? letters[0];
+  const popular = topics.find(post => !post.example && post.recentParticipants > 0)
+    ?? topics.find(post => post.example);
+  return [teacher, popular].filter(Boolean);
 }

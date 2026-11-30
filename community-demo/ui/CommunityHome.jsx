@@ -1,22 +1,33 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { postsForResource, safeWebUrl } from "../shared/content.js";
+import { AttachmentField } from "./AttachmentField.jsx";
 import { feedOrders, orderPosts, replyCount } from "./feedSort.js";
+import { ResourceLink } from "./PilotDialogs.jsx";
+import { Avatar, ProfileLink } from "./ProfilePage.jsx";
+import { pageUrl } from "./pageUrl.js";
 
 const sections = [
   { id: "all", label: "社区首页", icon: "⌂", description: "聊选课、升学、科研和就业中的亲身经历。" },
   { id: "official", label: "官方发布", icon: "◎" },
   { id: "question", label: "跨校问答", icon: "?", postType: "question", action: "提个问题", description: "遇到具体问题，问问其他学校的同学。" },
-  { id: "discussion", label: "自由讨论", icon: "…", postType: "discussion", action: "发起讨论", description: "聊聊课程体验、课题组日常或求职见闻。" },
-  { id: "knowledge", label: "经验与资源", icon: "▤" },
+  { id: "discussion", label: "话题征集", icon: "…", postType: "discussion", action: "发起话题", description: "提一个希望老师讲的话题，也可以补充你遇到的困惑。" },
+  { id: "knowledge", label: "经验与资源", icon: "▤", description: "看同学的亲身经验，找到可直接打开的资料。" },
 ];
 export const navigation = [...sections, { id: "saved", label: "我的收藏", icon: "☆" }];
-const roleNames = { member: "普通成员", mentor: "宗主", dev: "开发组" };
+export const materialsView = "knowledge-materials";
+const officialTypes = ["letter", "release"];
 
-function currentSection(view) {
-  return navigation.find(item => item.id === (view === "question-unanswered" ? "question" : view));
+function normalizeSearch(text) {
+  return text.normalize("NFKC").toLowerCase().replace(/保研|推荐免试/gu, "推免");
 }
 
-function Avatar({ name, tone }) {
-  return <span className="ym-co-avatar" data-tone={tone} aria-hidden="true">{Array.from(name)[0]}</span>;
+function searchText(fields) {
+  return fields.map(value => normalizeSearch(value ?? "").replace(/\s+/gu, "")).join("\n");
+}
+
+function currentSection(view) {
+  if (view === materialsView) return navigation.find(item => item.id === "knowledge");
+  return navigation.find(item => item.id === (view === "question-unanswered" ? "question" : view));
 }
 
 function ResourceShortcut({ resource, onResource }) {
@@ -26,25 +37,132 @@ function ResourceShortcut({ resource, onResource }) {
   </button>;
 }
 
-export function CommunityShell({
-  state, view, query, order, onView, onQuery, onOrder, onRole, onCompose, onResource,
-  onLogin, onLogout, children, detail = false,
-}) {
-  const { role, profiles, user, circles, resources } = state;
-  const hosted = state.authMode === "sites";
-  const profile = profiles[role];
-  const name = hosted && !user ? "访客" : role === "member" && user ? user.name : profile.name;
-  const circle = circles.find(entry => view === "circle-" + entry.id);
-  const projectCircle = circles.find(entry => entry.id === "ai");
-  const section = currentSection(view);
-  const heading = section?.id === "all" ? "跨校交流" : section?.label;
+function PostLink({ post, anchor = "", onPost, tabIndex }) {
+  const href = "/forum/" + encodeURIComponent(post.id) + (anchor ? "#" + encodeURIComponent(anchor) : "");
+  return <a href={pageUrl(href)} tabIndex={tabIndex} onClick={event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    onPost(post.id,anchor);
+  }}>{post.title}</a>;
+}
 
+function HomeHighlights({ posts, onPost }) {
+  const track = useRef(null);
+  const titleId = React.useId();
+  const [position, setPosition] = useState(0);
+  const [playing, setPlaying] = useState(() => !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [hovered, setHovered] = useState(false);
+  const count = posts.length;
+  const active = Math.min(position, count - 1);
+  const trackId = titleId + "-track";
+  const move = useCallback(direction => {
+    const viewport = track.current;
+    if (!viewport) return;
+    const next = (active + direction + count) % count;
+    viewport.scrollTo({ left: next * viewport.clientWidth });
+  }, [active, count]);
+
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const pauseForReducedMotion = event => { if (event.matches) setPlaying(false); };
+    preference.addEventListener("change", pauseForReducedMotion);
+    return () => preference.removeEventListener("change", pauseForReducedMotion);
+  }, []);
+
+  useEffect(() => {
+    if (!playing || hovered || count < 2) return;
+    const timer = window.setInterval(() => { if (!document.hidden) move(1); }, 7000);
+    return () => window.clearInterval(timer);
+  }, [playing, hovered, count, move]);
+
+  if (!count) return null;
+  const playbackAction = playing ? "暂停重点帖子" : "播放重点帖子";
+  function moveManually(direction) {
+    setPlaying(false);
+    move(direction);
+  }
+
+  return <section className="ym-co-highlights" aria-labelledby={titleId} aria-roledescription="轮播"
+    onPointerEnter={event => { if (event.pointerType === "mouse") setHovered(true); }}
+    onPointerLeave={event => { if (event.pointerType === "mouse") setHovered(false); }}
+    onFocus={event => { if (event.target.matches(":focus-visible")) setPlaying(false); }}>
+    <div className="ym-co-highlights-bar">
+      <h2 id={titleId}>重点帖子</h2>
+      {count > 1 && <div className="ym-co-highlights-controls">
+        <button type="button" className="ym-co-highlight-toggle" aria-label={playbackAction} title={playbackAction}
+          aria-controls={trackId} onClick={() => setPlaying(value => !value)}>{playing ? "❚❚" : "▶"}</button>
+        <button type="button" aria-label="上一条重点帖子" aria-controls={trackId} onClick={() => moveManually(-1)}>‹</button>
+        <button type="button" aria-label="下一条重点帖子" aria-controls={trackId} onClick={() => moveManually(1)}>›</button>
+      </div>}
+    </div>
+    <div className="ym-co-highlights-track" ref={track} id={trackId} aria-live={playing ? "off" : "polite"}
+      onPointerDown={event => { if (event.pointerType !== "mouse") setPlaying(false); }} onScroll={event => {
+      const {scrollLeft,clientWidth} = event.currentTarget;
+      if (clientWidth) setPosition(Math.round(scrollLeft / clientWidth));
+    }}>
+      {posts.map((post,index) => <article className="ym-co-highlight-post" key={post.id} aria-hidden={index !== active || undefined}>
+        <div className="ym-co-highlight-tags">
+          <span className="ym-co-badge" data-tone={post.type === "letter" ? "pink" : "teal"}>
+            {post.type === "letter" ? "依力老师" : "热门选题"}
+          </span>
+          {post.example && <span className="ym-co-badge">示例</span>}
+        </div>
+        <PostLink post={post} onPost={onPost} tabIndex={index === active ? undefined : -1}/>
+        <p>{post.body}</p>
+      </article>)}
+    </div>
+  </section>;
+}
+
+function CommunitySearch({ query, detail, inSection, onQuery, onSearch }) {
+  const [draft, setDraft] = useState("");
+  const value = detail ? draft : query;
+  const update = detail ? setDraft : onQuery;
+  return <form className="ym-co-search" role="search" onSubmit={event => {
+    event.preventDefault();
+    onSearch(value);
+  }}>
+    <input type="search" aria-label="搜索社区" placeholder={inSection ? "搜索本栏目" : "搜索社区内容"}
+      value={value} maxLength={100} onChange={event => update(event.target.value)}/>
+    <button type="submit" className="ym-co-secondary">搜索</button>
+  </form>;
+}
+
+export function CommunityShell({
+  state, view, query, order, highlights, onView, onQuery, onSearch, onOrder, onCompose,
+  onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview, children, postId, profileScreen, ownProfile,
+}) {
+  const { role, profiles, user, circles } = state;
+  const admitted = Boolean(user?.admitted);
+  const detail = Boolean(postId || profileScreen);
+  const profile = profiles[role];
+  const name = user ? user.name || "社区成员" : "访客";
+  const circle = circles.find(entry => view === "circle-" + entry.id);
+  const section = currentSection(view);
+  const home = section?.id === "all";
+  const official = view === "official";
+  const officialType = officialTypes.find(key => state.types[key]?.role === role);
   return <div className={"ym-co ym-co-standalone" + (detail ? " ym-co-detail-shell" : "")}>
-    <header className="ym-co-top">
-      <div><span className="ym-co-logo">依</span><strong>依门导航</strong><span className="ym-co-top-label">{hosted ? "社区" : "社区预览"}</span></div>
-      <a href="https://yishennav.raicco.cn/" target="_blank" rel="noreferrer">原导航站</a>
+    <header className={"ym-co-top" + (admitted ? "" : " ym-co-top-welcome")}>
+      <div className="ym-co-brand">
+        <span className="ym-co-logo" aria-hidden="true">依</span>
+        <div><strong>依门社区</strong>
+          <a href="https://yishennav.raicco.cn/" target="_blank" rel="noreferrer">原导航站 ↗</a></div>
+      </div>
+      {admitted && <CommunitySearch key={postId ?? "list"} query={query} detail={detail} inSection={!home && !detail}
+        onQuery={onQuery} onSearch={onSearch}/>}
+      <div className="ym-co-account" role="group" aria-label="账号入口">
+        {user ? <>
+          {admitted && <button type="button" className="ym-co-secondary ym-co-activity-button" onClick={onActivity}
+            aria-haspopup="dialog">我的动态</button>}
+          <button type="button" className="ym-co-secondary ym-co-account-button" onClick={onAccount}
+            aria-label={"个人主页 · " + name} title="个人主页">
+            <Avatar name={name} tone={profile.tone} src={user.profile?.avatarUrl}/><span className="ym-co-account-name">{name}</span><span aria-hidden="true">›</span>
+          </button>
+        </> : <button type="button" className="ym-co-secondary" onClick={onLogin}>登录</button>}
+      </div>
     </header>
-    <div className={"ym-co-layout" + (detail ? " ym-co-detail-layout" : "")}>
+    {admitted ? <div className={"ym-co-layout" + (detail ? " ym-co-detail-layout" : "")}>
       <aside className="ym-co-left" aria-label="社区入口">
         <nav className="ym-co-panel ym-co-nav" aria-label="社区导航">
           <h2>依门社区</h2>
@@ -52,68 +170,88 @@ export function CommunityShell({
             <span className="ym-co-nav-icon" aria-hidden="true">{item.icon}</span>{item.label}
           </button>)}
         </nav>
-        <nav className="ym-co-panel ym-co-nav" aria-label="圈子">
-          <h2>圈子</h2>
+      </aside>
+      <aside className="ym-co-right" aria-label="社区身份与圈子">
+        <section className="ym-co-panel ym-co-aside ym-co-identity" aria-labelledby="ym-co-identity-title">
+          <h2 id="ym-co-identity-title">社区身份</h2>
+          <div className="ym-co-profile">
+            <Avatar name={name} tone={profile.tone} src={user.profile?.avatarUrl}/>
+            <div><strong>{name}</strong><small>{profile.label}</small><small>已加入试点</small></div>
+          </div>
+        </section>
+        <nav className="ym-co-panel ym-co-nav ym-co-circles" aria-label="圈子">
+          <div className="ym-co-circle-heading">
+            <h2>圈子</h2>
+            <button type="button" className="ym-co-circle-create" onClick={onCreateCircle} aria-haspopup="dialog">创建圈子</button>
+          </div>
           {circles.map(item => <button key={item.id} aria-current={item.id === circle?.id && !detail ? "page" : undefined} onClick={() => onView("circle-" + item.id, "")}>
-            <span className="ym-co-icon" data-tone={item.tone}>{item.symbol}</span>{item.name}
+            <span className="ym-co-icon" data-tone={item.tone} aria-hidden="true">{item.symbol}</span><span className="ym-co-circle-name">{item.name}</span>
+            {item.example && <span className="ym-co-badge ym-co-circle-example">示例</span>}
           </button>)}
         </nav>
       </aside>
       <section className="ym-co-content" aria-label="社区内容">
         {!detail && <>
-          <header className="ym-co-hero">
+          {home ? <header className="ym-co-hero ym-co-home">
+            <div className="ym-co-home-intro">
+              <h1>跨校经验交流</h1>
+              <p>各校大学生在这里交流选课、教师评价、保研、课题组和实习就业经验。</p>
+              <p>先搜帖子。有具体问题就提问，想请老师讲的话题发到「话题征集」。</p>
+            </div>
+            <button className="ym-co-primary" onClick={() => onCompose("question")}>提个问题</button>
+            <p className="ym-co-participation">试点成员可浏览和发言</p>
+          </header> : <header className="ym-co-hero">
             <div>
               <span>{circle ? "依门社区 / 圈子" : "依门导航 / 社区"}</span>
-              <h1>{circle?.name ?? heading}</h1>
-              <p>{circle ? "圈内讨论与共享资料" : section?.description ?? "依门通讯、学习经验与项目协作"}</p>
+              <h1>{circle?.name ?? section?.label}</h1>
+              {!official && <p>{circle ? circle.description || "圈内讨论与共享资料" : section?.description ?? "依门通讯、学习经验与项目协作"}</p>}
             </div>
-            <button className="ym-co-primary" onClick={onCompose}>＋ {section?.action ?? "发布内容"}</button>
-          </header>
-          <div className="ym-co-panel ym-co-tools">
-            <input type="search" aria-label="搜索社区" placeholder="搜索社区" value={query} onChange={e => onQuery(e.target.value)} />
+            {official ? officialType && <button className="ym-co-primary" onClick={() => onCompose(officialType)}>
+              发布{state.types[officialType].label}
+            </button> : <button className="ym-co-primary" onClick={() => onCompose(view === materialsView ? "resource" : section?.postType)}>
+              {view === materialsView ? "分享资料" : section?.action ?? "发布内容"}
+            </button>}
+          </header>}
+          {home && <HomeHighlights posts={highlights} onPost={onPost}/>}
+          <div id="ym-co-results" tabIndex={-1} className="ym-co-tools" role="group" aria-label="帖子列表选项">
+            {section?.id === "knowledge" && <div className="ym-co-knowledge-views" role="group" aria-label="经验与资源视图">
+              <button type="button" className="ym-co-secondary" aria-pressed={view === "knowledge"}
+                onClick={() => onView("knowledge")}>帖子</button>
+              <button type="button" className="ym-co-secondary" aria-pressed={view === materialsView}
+                onClick={() => onView(materialsView)}>资料</button>
+            </div>}
+            {section?.id === "question" && <label className="ym-co-check">
+              <input type="checkbox" checked={view === "question-unanswered"}
+                onChange={e => onView(e.target.checked ? "question-unanswered" : "question")} />还没人回答
+            </label>}
             <select aria-label="帖子排序" value={order} onChange={e => onOrder(e.target.value)}>
               {Object.entries(feedOrders).map(([id,item]) => <option key={id} value={id}>
                 {id === "replies" && section?.id === "question" ? "回答最多" : item.label}
               </option>)}
             </select>
-            {section?.id === "question" && <label className="ym-co-check">
-              <input type="checkbox" checked={view === "question-unanswered"}
-                onChange={e => onView(e.target.checked ? "question-unanswered" : "question")} />还没人回答
-            </label>}
           </div>
         </>}
         {children}
       </section>
-      <aside className="ym-co-right" aria-label="预览设置与导航资源">
-        <section className="ym-co-panel ym-co-aside">
-          <h2>{hosted ? "社区身份" : "演示身份"}</h2>
-          <div className="ym-co-profile">
-            <Avatar name={name} tone={profile.tone} />
-            <div><strong>{name}</strong><small>{hosted && !user ? "公开浏览" : profile.label}</small></div>
-          </div>
-          {!hosted && <label>切换身份<select value={role} onChange={e => onRole(e.target.value)}>
-            {Object.entries(roleNames).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select></label>}
-          <p className="ym-co-note ym-community-session">{user
-            ? <button className="ym-co-quiet" onClick={onLogout}>退出登录</button>
-            : <button className="ym-co-quiet" onClick={onLogin}>登录</button>}</p>
-        </section>
-        <section className="ym-co-panel ym-co-aside ym-co-links">
-          <h2>关联导航资源</h2>
-          {resources.map(item => <button key={item.id} onClick={() => onResource(item.id)}>
-            <span className="ym-co-icon" data-tone={item.tone}>{item.symbol}</span>
-            <span><strong>{item.name}</strong><small>{item.kind}</small></span>
-          </button>)}
-        </section>
-        {projectCircle && <button className="ym-co-project ym-co-panel ym-co-aside" onClick={() => onView("circle-" + projectCircle.id)}>
-          <span>项目共创</span><strong>{projectCircle.name}</strong><small>查看圈内经验与项目资料</small>
-        </button>}
-      </aside>
-    </div>
+    </div> : ownProfile && user ? <div className="ym-co-admission">{children}</div> : <main className="ym-co-admission">
+      <header className="ym-co-hero">
+        <div><h1>跨校经验交流</h1>
+          <p>各校大学生在这里交流选课、保研、科研和实习就业经验。</p></div>
+      </header>
+      <section className="ym-co-panel ym-co-aside">
+        <h2>加入内部试点</h2>
+        <p>{user ? "打开邀请链接或填写邀请码。还没收到时，把加入编号发给邀请人。" :
+          "用依门账号登录，再打开收到的邀请链接或填写邀请码。没收到邀请，请联系邀请人。"}</p>
+        <div className="ym-co-hero-actions">
+          <button type="button" className="ym-co-primary" onClick={user ? onVerify : onLogin}>{user ? "填写邀请码" : "登录加入"}</button>
+          {state.canReview && <button type="button" className="ym-co-quiet" onClick={onReview}>审核台</button>}
+        </div>
+      </section>
+    </main>}
   </div>;
 }
 
-function PostCard({ post, matchedReply, state, onPost, onSave, onResource }) {
+function PostCard({ post, matchedReply, state, onPost, onSave, onResource, onProfile, showType }) {
   const type = state.types[post.type];
   const profile = state.profiles[post.author];
   const authorName = post.authorName || profile?.name || "社区成员";
@@ -124,22 +262,19 @@ function PostCard({ post, matchedReply, state, onPost, onSave, onResource }) {
   const anchor = matchedReply ? "reply-" + matchedReply.id : "";
   return <article className={"ym-co-post" + (post.pinned ? " ym-co-pinned" : "")}>
     <div className="ym-co-badges">
-      <span className="ym-co-badge" data-tone={type?.tone}>{type?.label || "自由讨论"}</span>
+      {showType && <span className="ym-co-badge" data-tone={type?.tone}>{type?.label || "话题征集"}</span>}
+      {post.example && <span className="ym-co-badge">示例</span>}
       {post.pinned && <span>置顶</span>}
       {post.accepted && <span className="ym-co-badge" data-tone="teal">已采纳</span>}
       {circle && <span>{circle.name}</span>}
     </div>
-    <h3><a href={"/forum/"+encodeURIComponent(post.id)+(anchor ? "#"+encodeURIComponent(anchor) : "")}
-      onClick={event => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-        event.preventDefault(); onPost(post.id,anchor);
-      }}>{post.title}</a></h3>
+    <h3><PostLink post={post} anchor={anchor} onPost={onPost}/></h3>
     <p className="ym-co-excerpt">{matchedReply ? "回复 · " + matchedReply.body : post.body}</p>
     <ResourceShortcut resource={resource} onResource={onResource} />
     <div className="ym-co-post-end">
       <div className="ym-co-meta">
-        <Avatar name={authorName} tone={profile?.tone || "teal"} />
-        <strong>{authorName}</strong><span>{post.date}</span>
+        <Avatar name={authorName} tone={profile?.tone} src={post.avatarUrl}/>
+        <ProfileLink id={post.profileId} onOpen={onProfile}>{authorName}</ProfileLink><span>{post.date}</span>
       </div>
       <div className="ym-co-post-actions">
         <button onClick={() => onPost(post.id, count ? "answers" : "compose")}>{count} {post.type === "question" ? "个回答" : "条回复"}</button>
@@ -149,63 +284,162 @@ function PostCard({ post, matchedReply, state, onPost, onSave, onResource }) {
   </article>;
 }
 
-export function CommunityFeed({ state, view, query, order, onPost, onSave, onResource }) {
+function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource, onSearchAll, replyMatches }) {
+  const official = state.resources.filter(item => safeWebUrl(item.url) &&
+    keywords.every(keyword => searchText([item.name,item.body]).includes(keyword)));
+  const circleIds = new Set(state.posts.filter(post => post.type === "resource").map(post => post.circle || "community"));
+  const circles = state.circles.filter(circle => circle.id === topic || circleIds.has(circle.id));
+
+  return <>
+    {official.length > 0 && <section className="ym-co-panel ym-co-aside" aria-labelledby="ym-co-resources-title">
+      <h2 id="ym-co-resources-title">官方入口</h2>
+      {official.map(item => <div className="ym-co-source" key={item.id}>
+        <div className="ym-co-hero-actions">
+          <strong><ResourceLink resource={item} label={`${item.name} ↗`}/></strong>
+          {postsForResource(state.posts, item.id).length > 0 &&
+            <button type="button" className="ym-co-quiet" onClick={() => onResource(item.id)}>相关讨论</button>}
+        </div>
+        <p>{item.body}</p>
+      </div>)}
+    </section>}
+    <section className="ym-co-panel ym-co-aside ym-co-materials" aria-labelledby="ym-co-materials-title">
+      <div className="ym-co-materials-heading">
+        <h2 id="ym-co-materials-title">成员资料</h2>
+        {(circles.length > 0 || circleIds.has("community") || topic === "community") &&
+          <select aria-label="资料主题" value={topic} onChange={event => onTopic(event.target.value)}>
+            <option value="">全部主题</option>
+            {(circleIds.has("community") || topic === "community") && <option value="community">全社区</option>}
+            {circles.map(circle => <option key={circle.id} value={circle.id}>{circle.name}</option>)}
+          </select>}
+      </div>
+      {posts.map(post => {
+        const circle = state.circles.find(item => item.id === post.circle);
+        const names = [post,...(post.replies ?? [])].map(item => item.attachment?.name).filter(Boolean);
+        const reply = replyMatches.get(post.id);
+        return <article className="ym-co-source" key={post.id}>
+          <h3><PostLink post={post} anchor={reply ? "reply-" + reply.id : ""} onPost={onPost}/></h3>
+          <div className="ym-co-badges">
+            {post.example && <span className="ym-co-badge">示例</span>}
+            <span>{circle?.name ?? "全社区"}</span>
+            {names.length > 0 && <span>{names[0]}{names.length > 1 ? ` 等 ${names.length} 个附件` : ""}</span>}
+          </div>
+          <p className="ym-co-excerpt">{reply ? "回复 · " + reply.body : post.body}</p>
+        </article>;
+      })}
+      {!posts.length && <p className="ym-co-muted">{keywords.length || topic ? "没有找到相关成员资料。" : "还没有成员分享资料。"}</p>}
+      {!posts.length && !official.length && keywords.length > 0 &&
+        <button type="button" className="ym-co-quiet" onClick={onSearchAll}>搜索全社区</button>}
+    </section>
+  </>;
+}
+
+export function CommunityFeed({ state, view, query, topic, order, highlights, onTopic, onPost, onSave, onResource, onProfile, onSearchAll }) {
   const unanswered = view === "question-unanswered";
   const postType = currentSection(view)?.postType;
-  const term = query.trim().toLocaleLowerCase();
+  const materials = view === materialsView;
+  const selectedTopic = materials && (topic === "community" || state.circles.some(circle => circle.id === topic)) ? topic : "";
+  const keywords = [...new Set(normalizeSearch(query).split(/[\s,、]+/u).filter(Boolean))];
   const replyMatches = new Map();
-  const matches = values => values.some(value => value?.toLocaleLowerCase().includes(term));
+  const resourceNames = new Map(state.resources.map(item => [item.id,item.name]));
+  const highlightedIds = new Set(highlights.map(post => post.id));
   const posts = state.posts.filter(post => {
-    if (view === "official" && !["letter", "release"].includes(post.type)) return false;
+    if (highlightedIds.has(post.id)) return false;
+    if (view === "official" && !officialTypes.includes(post.type)) return false;
     if (view === "knowledge" && !["experience", "resource"].includes(post.type)) return false;
+    if (materials && (post.type !== "resource" || (selectedTopic && (post.circle || "community") !== selectedTopic))) return false;
     if (postType && post.type !== postType) return false;
     if (unanswered && replyCount(post)) return false;
     if (view === "saved" && !state.saved.includes(post.id)) return false;
     if (view.startsWith("circle-") && view !== "circle-" + post.circle) return false;
-    if (!term) return true;
+    if (!keywords.length) return true;
     const author = post.authorName || state.profiles[post.author]?.name;
-    const resource = state.resources.find(item => item.id === post.resource);
     const circle = state.circles.find(item => item.id === post.circle);
-    if (matches([post.title, post.body, author, state.types[post.type]?.label, circle?.name, resource?.name])) return true;
-    const reply = post.replies?.find(item => matches([item.body, item.authorName || state.profiles[item.author]?.name]));
+    const text = searchText([post.title, post.body, author, state.types[post.type]?.label, circle?.name,
+      resourceNames.get(post.resource), post.attachment?.name, post.policy?.school, post.policy?.department, post.policy?.cohort]);
+    const missing = keywords.filter(keyword => !text.includes(keyword));
+    if (!missing.length) return true;
+    const reply = post.replies?.find(item => {
+      const replyText = searchText([item.body,item.authorName || state.profiles[item.author]?.name,
+        resourceNames.get(item.resource),item.attachment?.name]);
+      return missing.every(keyword => replyText.includes(keyword));
+    });
     if (reply) replyMatches.set(post.id, reply);
     return Boolean(reply);
   });
+  const ordered = orderPosts(posts, order);
+  if (materials) return <Materials state={state} posts={ordered} keywords={keywords} topic={selectedTopic} replyMatches={replyMatches}
+    onTopic={onTopic} onPost={onPost} onResource={onResource} onSearchAll={onSearchAll}/>;
+  const renderCard = (post, showType = true) => <PostCard key={post.id} post={post}
+    matchedReply={replyMatches.get(post.id)} state={state} showType={showType}
+    onPost={onPost} onSave={onSave} onResource={onResource} onProfile={onProfile}/>;
+
+  if (view === "official" && (ordered.length || !keywords.length)) return officialTypes.map(key => {
+    const type = state.types[key];
+    const group = ordered.filter(post => post.type === key);
+    const titleId = `ym-co-official-${key}`;
+    return <section key={key} className="ym-co-official-group" aria-labelledby={titleId}>
+      <header className="ym-co-official-heading">
+        <h2 id={titleId}>{type.label}</h2>
+        <span className="ym-co-badge" data-tone={type.tone}>{state.profiles[type.role].name}发布</span>
+      </header>
+      {group.length ? group.map(post => renderCard(post, false)) : <p className="ym-co-muted">暂无{type.label}。</p>}
+    </section>;
+  });
+
   return <>
-    {orderPosts(posts, order).map(post => <PostCard key={post.id} post={post} matchedReply={replyMatches.get(post.id)} state={state}
-      onPost={onPost} onSave={onSave} onResource={onResource} />)}
-    {!posts.length && <div className="ym-co-panel ym-co-empty">
-      {term || unanswered ? "没有找到符合条件的帖子。" : "这里还没有内容。"}
+    {ordered.map(post => renderCard(post))}
+    {!ordered.length && !highlights.length && <div className="ym-co-panel ym-co-empty">
+      <p>{keywords.length ? (view === "all" ? "没有找到相关内容，试试更短的关键词。" : "当前栏目没有匹配内容。") :
+        unanswered ? "没有找到符合条件的帖子。" : "这里还没有内容。"}</p>
+      {keywords.length > 0 && view !== "all" && <button type="button" className="ym-co-quiet" onClick={onSearchAll}>搜索全社区</button>}
     </div>}
   </>;
 }
 
-export function ComposeDialog({ state, view, onClose, onSubmit }) {
+export function ComposeDialog({ state, view, postType, initial, onClose, onSubmit }) {
   const dialog = useRef(null);
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const allowed = Object.entries(state.types).filter(([, item]) => !item.role || item.role === state.role);
-  const defaultType = currentSection(view)?.postType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
+  const [file, setFile] = useState(null);
+  const requestedType = postType ?? initial?.type ?? currentSection(view)?.postType;
+  const entry = sections.find(item => item.postType && item.postType === requestedType);
+  const sharingMaterial = view === materialsView && requestedType === "resource";
+  const officialEntry = officialTypes.includes(requestedType) && state.types[requestedType]?.role === state.role
+    ? state.types[requestedType] : null;
+  const fixedType = entry?.postType ?? (officialEntry || sharingMaterial ? requestedType : undefined);
+  const allowed = Object.entries(state.types).filter(([key, item]) =>
+    (!item.role || item.role === state.role) && (key !== "discussion" || fixedType === "discussion"));
+  const defaultType = fixedType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
     ?? (view === "knowledge" ? "experience" : "question");
-  const draftKey = ["ym-co-draft", state.user?.id || "guest", state.role, view].join(":");
+  const draftKey = ["ym-co-draft", state.user.id, state.role, view, initial?.id || postType || ""].join(":");
+  const policyBlank = { school:"", department:"", cohort:"", source:"" };
   const [fields, setFields] = useState(() => {
-    const blank = { type: defaultType, title: "", body: "", circle: view.startsWith("circle-") ? view.slice(7) : "", resource: "", token: "" };
+    const blank = { type: defaultType, title: "", body: "", circle: view.startsWith("circle-") ? view.slice(7) : "",
+      resource: "", token: "", policy:null };
+    if (initial) Object.assign(blank,{
+      type:allowed.some(([key]) => key === initial.type) ? initial.type : defaultType,
+      title:initial.title, body:initial.body, circle:initial.circle || "", resource:initial.resource || "", policy:initial.policy,
+    });
     try {
       const saved = JSON.parse(sessionStorage.getItem(draftKey));
       if (!saved || typeof saved.title !== "string" || typeof saved.body !== "string") return blank;
+      const type = fixedType ?? (allowed.some(([key]) => key === saved.type) ? saved.type : blank.type);
       return {
-        title: saved.title, body: saved.body, token: typeof saved.token === "string" ? saved.token : "",
-        type: allowed.some(([key]) => key === saved.type) ? saved.type : blank.type,
+        title: saved.title, body: saved.body, type,
+        token: saved.type === type && typeof saved.token === "string" ? saved.token : "",
         circle: state.circles.some(item => item.id === saved.circle) ? saved.circle : blank.circle,
         resource: state.resources.some(item => item.id === saved.resource) ? saved.resource : "",
+        policy: saved.policy ? Object.fromEntries(Object.entries(policyBlank).map(([key]) =>
+          [key,typeof saved.policy[key] === "string" ? saved.policy[key] : ""])) : null,
       };
     } catch { return blank; }
   });
   const postText = fields.title + "\n" + fields.body;
-  const showPolicyHint = fields.resource === "recommendation" ||
-    (/保研|推免|推荐免试|保送研究生/.test(postText) &&
-      /政策|规则|办法|细则|规定|通知|方案|简章|公示|名额|指标|资格|排名|成绩|绩点|学分|加分|比例|条件|认定|口径|要求|材料|流程|截止/.test(postText));
+  const policyEnabled = !state.types[fields.type]?.role;
+  const showPolicyHint = policyEnabled && (["recommendation", "postgrad-exam"].includes(fields.resource) ||
+    (/保研|推免|推荐免试|保送研究生|考研|研究生统考|硕士研究生招生考试/.test(postText) &&
+      /政策|规则|办法|细则|规定|通知|方案|简章|公示|名额|指标|资格|排名|成绩|绩点|学分|加分|比例|条件|认定|口径|要求|材料|流程|截止/.test(postText)));
   useEffect(() => {
     const element = dialog.current;
     const opener = document.activeElement;
@@ -226,6 +460,12 @@ export function ComposeDialog({ state, view, onClose, onSubmit }) {
     saveDraft({ ...fields, [name]: value, token: "" });
   }
 
+  function selectAttachment(selected) {
+    setFile(selected);
+    setError("");
+    saveDraft({ ...fields, token: "" });
+  }
+
   async function publish(event) {
     event.preventDefault();
     if (submitting.current) return;
@@ -240,9 +480,9 @@ export function ComposeDialog({ state, view, onClose, onSubmit }) {
     submitting.current = true;
     try {
       const token = fields.token || crypto.randomUUID();
-      const { type, circle, resource } = fields;
+      const { type, circle, resource, policy } = fields;
       saveDraft({ ...fields, token });
-      await onSubmit({ type, circle, resource, title, body }, token);
+      await onSubmit({ type, circle, resource, title, body, policy: policyEnabled ? policy : initial?.policy ?? null }, token, file);
       try { sessionStorage.removeItem(draftKey); } catch { /* 草稿存储不可用。 */ }
     } catch (err) {
       setError(err.message || "暂时无法发布，请重试。");
@@ -252,29 +492,36 @@ export function ComposeDialog({ state, view, onClose, onSubmit }) {
     }
   }
 
+  const heading = initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
   return <dialog ref={dialog} className="ym-co-dialog" aria-labelledby="ym-co-compose-title"
     onCancel={event => { event.preventDefault(); if (!submitting.current) onClose(); }}>
     <button className="ym-co-close" type="button" aria-label="关闭" disabled={pending} onClick={onClose}>×</button>
-    <h2 id="ym-co-compose-title">发布内容</h2>
-    <p className="ym-co-muted">当前身份 · {state.role === "member" && state.user ? state.user.name : state.profiles[state.role].name}</p>
+    <h2 id="ym-co-compose-title">{heading}</h2>
+    <p className="ym-co-muted">发布后试点成员可见。</p>
     <form className="ym-co-form" onSubmit={publish} aria-busy={pending}>
-      <label>内容类型<select name="type" value={fields.type} onChange={change} disabled={pending}>
+      {!fixedType && <label>内容类型<select name="type" value={fields.type} onChange={change} disabled={pending}>
         {allowed.map(([key, type]) => <option key={key} value={key}>{type.label}</option>)}
-      </select></label>
+      </select></label>}
       <label>标题<input name="title" required maxLength={90} value={fields.title} onChange={change} disabled={pending} /></label>
       <label>正文<textarea name="body" required maxLength={4000} rows={5} value={fields.body} onChange={change} disabled={pending}
         aria-describedby={showPolicyHint ? "ym-co-policy-hint" : undefined} /></label>
-      {showPolicyHint && <small id="ym-co-policy-hint" className="ym-co-muted">涉及保研政策，可以注明适用院系、届别，并附通知出处。</small>}
-      <div className="ym-co-form-row">
-        <label>发布位置<select name="circle" value={fields.circle} onChange={change} disabled={pending}>
-          <option value="">全体社区</option>
-          {state.circles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
-        <label>关联导航资源<select name="resource" value={fields.resource} onChange={change} disabled={pending}>
-          <option value="">未关联</option>
-          {state.resources.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
-      </div>
+      {showPolicyHint && <small id="ym-co-policy-hint" className="ym-co-muted">分享升学政策时请注明适用范围，并附官方出处。</small>}
+      {policyEnabled && <label className="ym-co-check ym-co-policy-toggle">
+        <input type="checkbox" checked={Boolean(fields.policy)} disabled={pending}
+          onChange={event => saveDraft({...fields,policy:event.target.checked ? policyBlank : null,token:""})} />补充政策出处
+      </label>}
+      {policyEnabled && fields.policy && <div className="ym-co-form-row">
+        {[["school","适用学校",60],["department","适用院系",60],["cohort","适用届别",20],["source","出处链接",512]].map(([key,label,max]) =>
+          <label key={key}>{label}<input type={key === "source" ? "url" : "text"} value={fields.policy[key]} maxLength={max}
+            required disabled={pending} onChange={event => saveDraft({
+              ...fields,policy:{...fields.policy,[key]:event.target.value},token:"",
+            })}/></label>)}
+      </div>}
+      <label>发布位置<select name="circle" value={fields.circle} onChange={change} disabled={pending}>
+        <option value="">全体社区</option>
+        {state.circles.map(item => <option key={item.id} value={item.id}>{item.name}{item.example ? "（示例）" : ""}</option>)}
+      </select></label>
+      <AttachmentField file={file} onChange={selectAttachment} onProblem={setError} disabled={pending}/>
       {error && <p role="alert" className="ym-co-notice">{error}</p>}
       <button type="submit" className="ym-co-primary" disabled={pending}>{pending ? "发布中…" : "发布"}</button>
     </form>
