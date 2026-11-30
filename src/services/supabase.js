@@ -1,8 +1,8 @@
 ﻿// src/services/supabase.js
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+export const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
 // 环境变量缺失时立即抛出错误，避免运行时静默失败
 if (!supabaseUrl || !supabaseAnonKey) {

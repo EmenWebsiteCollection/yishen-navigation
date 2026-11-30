@@ -1,4 +1,4 @@
-﻿// src/pages/ProfilePage.jsx
+// src/pages/ProfilePage.jsx
 // 个人中心：我的作品 / 我的收藏 / 设置（档案 + 分组）
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 
@@ -21,6 +21,8 @@ import {
   isAdmin,
 } from '../services/works.js';
 import { getProfile, updateProfile, getCreatorStats, bindContact } from '../services/users.js';
+import { accountOtpEnabled } from '../services/accountOtp.js';
+import { AccountSecurity } from '../components/AccountSecurity.jsx';
 import { getDisplayName } from '../services/display-name.js';
 import { NICKNAME_MAX_LENGTH, validateNickname } from '../../shared/nickname.js';
 import { getCommenterReputation, reputationScore, reputationBadge } from '../services/commentFeedback.js';
@@ -858,8 +860,7 @@ export function ProfilePage() {
                     placeholder="在作品、评论和个人主页显示的名字"
                   />
                   <p style={{ fontSize: '12px', color: 'var(--ym-text-muted)', margin: '6px 0 0' }}>
-                    支持中文，最多 {NICKNAME_MAX_LENGTH} 个字。只改站内显示，登录仍用原用户名
-                    {me?.email?.endsWith('@nav.local') ? `「${me.email.replace(/@nav\.local$/, '')}」` : ''}和密码。
+                    支持中文，最多 {NICKNAME_MAX_LENGTH} 个字。只改站内显示，不影响登录及原有作品。
                   </p>
                 </div>
 
@@ -1024,9 +1025,9 @@ export function ProfilePage() {
 
                 {/* 账号安全：补绑邮箱/手机号（找回密码用） */}
                 <h3 style={{ fontFamily: 'var(--ym-font-display)', fontSize: '18px', color: 'var(--ym-text-primary)', margin: '28px 0 16px' }}>账号安全</h3>
-                <div style={{ backgroundColor: 'var(--ym-bg-subtle)', borderRadius: 'var(--ym-radius-md)', padding: '16px', marginBottom: '16px' }}>
+                {accountOtpEnabled ? <AccountSecurity user={me} key={me.id}/> : <div style={{ backgroundColor: 'var(--ym-bg-subtle)', borderRadius: 'var(--ym-radius-md)', padding: '16px', marginBottom: '16px' }}>
                   <p style={{ fontSize: '13px', color: 'var(--ym-text-secondary)', margin: '0 0 12px' }}>
-                    绑定邮箱或手机号后，可在登录页通过验证码找回密码。已绑定信息仅你本人可见。
+                    可以填写用于旧版找回密码的联系方式。
                   </p>
                   {/* 未绑定提醒：本站账号是「用户名 + @nav.local 假邮箱」，不补绑就永远无法自助找回密码 */}
                   {profile && !profile.email && !profile.phone && (
@@ -1073,7 +1074,7 @@ export function ProfilePage() {
                   <button type="button" onClick={handleSaveContact} disabled={contactSaving} style={{ padding: '8px 24px', backgroundColor: 'var(--ym-accent)', color: 'var(--ym-accent-text-on)', border: 'none', borderRadius: 'var(--ym-radius-sm)', fontSize: '14px', fontWeight: '500', cursor: contactSaving ? 'not-allowed' : 'pointer', opacity: contactSaving ? 0.6 : 1 }}>
                     {contactSaving ? '保存中...' : '保存联系方式'}
                   </button>
-                </div>
+                </div>}
               </form>
             )}
           </div>

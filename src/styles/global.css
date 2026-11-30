@@ -101,3 +101,18 @@ textarea {
   color: var(--ym-text-secondary);
   font-size: 14px;
 }
+
+.ym-account-form, .ym-account-proof { display: grid; gap: 12px; }
+.ym-account-field { display: grid; gap: 5px; font-size: 14px; color: var(--ym-text-secondary); }
+.ym-account-field input { width: 100%; padding: 10px 12px; color: var(--ym-text-primary); background: var(--ym-bg-card); border: 1px solid var(--ym-border); border-radius: var(--ym-radius-sm); }
+.ym-account-field input:focus-visible { outline: 2px solid var(--ym-accent); outline-offset: 2px; }
+.ym-account-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.ym-account-extra { margin-top: 14px; }
+.ym-account-note { margin: 4px 0; color: var(--ym-text-secondary); font-size: 14px; }
+.ym-account-error { margin: 4px 0; color: var(--ym-danger); }
+.ym-account-security { padding: 16px; border-radius: var(--ym-radius-md); background: var(--ym-bg-subtle); }
+.ym-account-security-list { display: grid; gap: 10px; margin-top: 12px; }
+.ym-account-security-row { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; justify-content: space-between; }
+.ym-account-security-row p { overflow-wrap: anywhere; }
+.ym-account-proof { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ym-border); }
+.ym-account-proof > .ym-btn { justify-self: start; }

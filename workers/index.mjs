@@ -20,6 +20,7 @@ import { handler as mcpHandler } from './lib/mcp/http.js';
 import dataProxy from './functions/data-proxy.mjs';
 import screenshot from './functions/screenshot.mjs';
 import passwordReset from './functions/password-reset.mjs';
+import accountOtp from './functions/account-otp.mjs';
 import exportIdea from './functions/export-idea.mjs';
 import yiliChat from './functions/yili-chat.mjs';
 import elMemory from './functions/el-memory.mjs';
@@ -27,7 +28,14 @@ import elMemory from './functions/el-memory.mjs';
 const ROUTES = {
   'data-proxy': dataProxy,
   screenshot,
-  'password-reset': passwordReset,
+  'password-reset': (request, env) => env.ACCOUNT_OTP_ENABLED === '1'
+    ? new Response(JSON.stringify({error:'旧邮箱找回已停用，请使用已绑定方式或联系站务核对。'}), {
+      status:410,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'},
+    })
+    : passwordReset(request),
+  'account-otp': accountOtp.handle,
+  'account-otp-email': accountOtp.emailHook,
+  'account-otp-sms': accountOtp.smsHook,
   'export-idea': exportIdea,
   'yili-chat': yiliChat,
   'el-memory': elMemory,
@@ -97,7 +105,7 @@ export default {
         }), request, env);
       }
 
-      const response = await handler(request);
+      const response = await handler(request, env, ctx);
       return withCors(response, request, env);
     } catch (err) {
       console.error(`[${name}] 处理失败:`, err?.message || err);

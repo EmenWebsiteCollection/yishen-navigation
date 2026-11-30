@@ -3,8 +3,22 @@ import React, { useState } from 'react';
 import { register } from '../services/auth.js';
 import { bindContact } from '../services/users.js';
 import '../styles/global.css';
+import { AccountOtpForm } from '../components/AccountOtpForm.jsx';
+import { accountOtpEnabled } from '../services/accountOtp.js';
 
-export function RegisterPage({ onSuccess }) {
+export function RegisterPage({ onSuccess, onBackToLogin }) {
+  if (!accountOtpEnabled) return <LegacyRegisterPage onSuccess={onSuccess}/>;
+  return <div>
+    <h2>注册依门</h2>
+    <p className="ym-account-note">任选一种方式。已有账号请先登录，再到个人中心绑定，不要重开一个空账号。</p>
+    <AccountOtpForm mode="register" onSuccess={onSuccess}/>
+    <div className="ym-account-extra">
+      <button className="ym-btn ym-btn-sm" type="button" onClick={onBackToLogin}>我已有账号，返回登录</button>
+    </div>
+  </div>;
+}
+
+function LegacyRegisterPage({ onSuccess }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');

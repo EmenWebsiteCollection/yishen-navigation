@@ -12,6 +12,7 @@ test('展示名：历史账号无昵称时回退到登录用户名', () => {
   assert.strictEqual(getDisplayName({ username: '' }, { email: 'ray@nav.local' }), 'ray');
   assert.strictEqual(getDisplayName({ username: '   ' }, { email: 'ray@nav.local' }), 'ray');
   assert.strictEqual(getDisplayName(null, { email: 'ray@nav.local' }), 'ray');
-  assert.strictEqual(getDisplayName(null, { email: 'a@example.com' }), 'a@example.com');
+  assert.strictEqual(getDisplayName(null, { email: 'a@example.com', id:'12345678-1111' }), '创作者·12345678');
+  assert.strictEqual(getDisplayName(null, { phone: '+8613800138000', id:'87654321-1111' }), '创作者·87654321');
   assert.strictEqual(getDisplayName(null, null), '用户');
 });

@@ -26,6 +26,9 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_FUNCTIONS_BASE: ${{ vars.VITE_FUNCTIONS_BASE }}
+          VITE_ACCOUNT_OTP_ENABLED: ${{ vars.VITE_ACCOUNT_OTP_ENABLED }}
+          VITE_ACCOUNT_SUPPORT_URL: ${{ vars.VITE_ACCOUNT_SUPPORT_URL }}
 
       - name: write version
         run: |

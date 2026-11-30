@@ -55,6 +55,12 @@ function mockSupabase(context) {
       return data.password==="fixture-password" && users[name]?.email===data.email
         ? session(name) : Response.json({}, {status:400});
     }
+    if (url.pathname==="/auth/v1/verify") {
+      const data=JSON.parse(options.body);
+      const known=(data.type==="email"&&data.email==="verified@example.test")||
+        (data.type==="sms"&&data.phone==="+8613900000001");
+      return known&&data.token==="012345" ? session("reader") : Response.json({}, {status:403});
+    }
     if (url.pathname==="/auth/v1/user") {
       const name = headers.get("Authorization")?.replace(/^Bearer (?:access|fresh)-/,"");
       return Object.hasOwn(users,name) ? Response.json(users[name]) : Response.json({}, {status:401});
@@ -108,6 +114,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     DB:postgresDatabase(pg),COMMUNITY_AUTH:"supabase",SUPABASE_URL:"https://supabase.test",
     SUPABASE_ANON_KEY:"fixture-public-key",COMMUNITY_STORAGE_SERVICE_KEY:"fixture-storage-key",
     COMMUNITY_REVIEWERS_IDS:users.operator.id,COMMUNITY_MENTORS_IDS:users.mentor.id,
+    COMMUNITY_ACCOUNT_OTP_URL:"https://account.test/account-otp",
   };
   env.ATTACHMENTS=createSupabaseObjectStore(env,"attachments");
   env.AVATARS=createSupabaseObjectStore(env,"avatars");
@@ -129,10 +136,25 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const anonymous = await request(root,{headers:{
     "oai-authenticated-user-id":users.operator.id,"oai-authenticated-user-email":users.operator.email,
   }});
-  assert.equal((await anonymous.json()).user,null);
+  const guest=await anonymous.json();
+  assert.equal(guest.user,null);
+  assert.equal(guest.navigationOtpUrl,"https://account.test/account-otp");
+  const submitOtp=(channel,contact,code)=>request(root+"/login",{data:{method:"otp",channel,contact,code}});
   assert.equal((await request(root+"/login",{headers:{Origin:"https://untrusted.test"},data:{}})).status,403);
 
   const operator=await signIn("operator"), reader=await signIn("reader"), writer=await signIn("writer@nav.local");
+  const originalReader=(await (await request(root,{cookies:reader})).json()).user.id;
+  assert.equal((await submitOtp("email","verified@example.test","999999")).status,400);
+  assert.equal((await submitOtp("phone","+85362123456","012345")).status,400);
+  for (const [channel,contact] of [["email","verified@example.test"],["phone","13900000001"]]) {
+    const res=await submitOtp(channel,contact,"012345");
+    assert.equal(res.status,200);
+    const cookies=res.headers.getSetCookie();
+    assert.equal(cookies.length,2);
+    assert.ok(cookies.every(value=>/(?:^|; )HttpOnly; Secure; SameSite=Lax;/.test(value)));
+    const otpSession=await (await request(root,{cookies:cookies.map(value=>value.split(";")[0]).join("; ")})).json();
+    assert.equal(otpSession.user.id,originalReader);
+  }
   const {canReview} = await (await request(root,{cookies:operator})).json();
   assert.equal(canReview,true);
   assert.equal((await (await request(root+"/review",{cookies:operator})).json()).mentorAccess,false);

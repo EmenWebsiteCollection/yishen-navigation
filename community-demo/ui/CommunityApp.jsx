@@ -416,7 +416,7 @@ function App() {
               try {sessionStorage.setItem('ym-site-save',JSON.stringify({id:overlay.intent.id,until:Date.now()+900000}));} catch {}
             }
           }}>选择本机测试身份</a> : state.authMode === 'supabase'
-            ? <NavigationLogin signIn={loginWithNavigation}/>
+            ? <NavigationLogin signIn={loginWithNavigation} otpUrl={state.navigationOtpUrl}/>
             : <p>正式试点的依门账号入口尚待接通。</p>}
       </Dialog>}
     {overlay?.kind === 'activity' && admitted && <ActivityDialog state={state} close={close} openPost={openPost}

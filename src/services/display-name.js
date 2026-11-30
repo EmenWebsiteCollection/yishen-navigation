@@ -16,5 +16,6 @@ export const getDisplayName = (profile, user) => {
   const nickname = typeof profile?.username === 'string' ? profile.username.trim() : '';
   if (nickname) return nickname;
   const email = user?.email || '';
-  return email.replace(/@nav\.local$/, '') || email || '用户';
+  if (email.endsWith('@nav.local')) return email.slice(0,-10) || '用户';
+  return user?.id ? '创作者·' + user.id.slice(0,8) : '用户';
 };
