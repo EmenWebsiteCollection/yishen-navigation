@@ -490,7 +490,10 @@ export function ProfilePage() {
       // Issue #121：不向前端泄露内部错误细节，仅记录到控制台
       // 昵称校验（本地或数据库触发器 22000）和重名（23505）是用户能自己修正的，给出具体提示
       if (err?.code === 'NICKNAME_INVALID') setSaveMsg(`❌ ${err.message}`);
-      else if (nicknameChanged && err?.code === '22000') setSaveMsg('❌ 昵称格式不符合要求，请修改后重试');
+      // 22000 来自 #191 昵称触发器，文案是我们自己写的「昵称…」，可以直接展示
+      else if (nicknameChanged && err?.code === '22000') {
+        setSaveMsg(`❌ ${/^昵称/.test(err.message || '') ? err.message : '昵称格式不符合要求，请修改后重试'}`);
+      }
       else if (nicknameChanged && err?.code === '23505') setSaveMsg('❌ 这个昵称已被使用，请换一个');
       else setSaveMsg('❌ 保存失败，请稍后重试');
       console.error(err);
