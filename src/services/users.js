@@ -1,6 +1,7 @@
 ﻿// src/services/users.js
 // 创作者档案与统计
 import { supabase } from './supabase.js';
+import { validateNickname } from '../../shared/nickname.js';
 
 // 可公开读取的字段（不含 email/phone/is_admin 等敏感列）
 const PUBLIC_PROFILE_COLS = [
@@ -73,6 +74,16 @@ export const updateProfile = async (userId, data) => {
   const patch = { updated_at: new Date().toISOString() };
   for (const key of EDITABLE_PROFILE_FIELDS) {
     if (data[key] !== undefined) patch[key] = data[key];
+  }
+  // 展示昵称（#191）：只在调用方传入时校验，历史账号改其他字段不受影响
+  if (patch.username !== undefined) {
+    const checked = validateNickname(patch.username);
+    if (!checked.ok) {
+      const err = new Error(checked.error);
+      err.code = 'NICKNAME_INVALID';
+      throw err;
+    }
+    patch.username = checked.value;
   }
   // URL 协议白名单（#118）：website_link / socials[].url 仅允许 http/https，防 javascript: XSS
   const { sanitizeHttpUrl } = await import('./works.js');

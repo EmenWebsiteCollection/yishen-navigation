@@ -1,6 +1,7 @@
 import { activeMember, memberBindings, requireMember } from "./membership.js";
 import { moderate } from "./moderate.js";
 import { ownProfile, Problem, profileColumns, profileView, textField } from "./storage.js";
+import { validateNickname } from "../../shared/nickname.js";
 
 export const avatarLimit = 192 * 1024;
 
@@ -11,8 +12,10 @@ export async function readProfile(db,id) {
 }
 
 export async function editProfile(db,actor,data) {
-  const name = textField(data,"name",30).normalize("NFC").trim();
-  if ([...name].length > 30 || /[\p{Cc}\p{Cf}]/u.test(name)) throw new Problem(400,"请检查昵称中的字符和字数。");
+  // 昵称规则与导航站共用 shared/nickname.js（#191），不要在这里另写一份
+  const checked = validateNickname(data.name);
+  if (!checked.ok) throw new Problem(400,checked.error + "。");
+  const name = checked.value;
   const handle = textField(data,"handle",24).normalize("NFKC").toLowerCase();
   if (!/^[a-z0-9][a-z0-9_-]{2,23}$/.test(handle)) {
     throw new Problem(400,"社区 ID 请用 3 到 24 个字母、数字、下划线或短横线，以字母或数字开头。");

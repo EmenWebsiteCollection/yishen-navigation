@@ -21,6 +21,8 @@ import {
   isAdmin,
 } from '../services/works.js';
 import { getProfile, updateProfile, getCreatorStats, bindContact } from '../services/users.js';
+import { getDisplayName } from '../services/display-name.js';
+import { NICKNAME_MAX_LENGTH, validateNickname } from '../../shared/nickname.js';
 import { getCommenterReputation, reputationScore, reputationBadge } from '../services/commentFeedback.js';
 import { uploadAvatar, uploadCover, validateImageFile } from '../services/screenshot.js';
 import { getMyIdeas, getMyFavoritedIdeas } from '../services/ideas.js';
@@ -273,6 +275,7 @@ export function ProfilePage() {
       const p = await getProfile(userId);
       setProfile(p);
       setForm({
+        username: p?.username || '',
         bio: p?.bio || '',
         expertise: (p?.expertise || []).join('，'),
         tools: (p?.tools || []).join('，'),
@@ -441,8 +444,19 @@ export function ProfilePage() {
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
-    setSaving(true);
     setSaveMsg('');
+    // 展示昵称（#191）：只在改动时提交，历史账号不改昵称也能保存其他资料
+    const nicknameChanged = (form.username || '').trim() !== (profile?.username || '').trim();
+    let nickname;
+    if (nicknameChanged) {
+      const checked = validateNickname(form.username);
+      if (!checked.ok) {
+        setSaveMsg(`❌ ${checked.error}`);
+        return;
+      }
+      nickname = checked.value;
+    }
+    setSaving(true);
     try {
       let avatarUrl = profile?.avatar_url || null;
       let coverUrl = profile?.cover_url || null;
@@ -465,6 +479,7 @@ export function ProfilePage() {
         accent_color: form.accent_color?.trim() || null,
         ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
         ...(coverUrl ? { cover_url: coverUrl } : {}),
+        ...(nickname !== undefined ? { username: nickname } : {}),
       });
       setSaveMsg('✅ 已保存');
       setAvatarFile(null);
@@ -473,7 +488,11 @@ export function ProfilePage() {
       window.dispatchEvent(new CustomEvent('ym-profile-updated'));
     } catch (err) {
       // Issue #121：不向前端泄露内部错误细节，仅记录到控制台
-      setSaveMsg('❌ 保存失败，请稍后重试');
+      // 昵称校验（本地或数据库触发器 22000）和重名（23505）是用户能自己修正的，给出具体提示
+      if (err?.code === 'NICKNAME_INVALID') setSaveMsg(`❌ ${err.message}`);
+      else if (nicknameChanged && err?.code === '22000') setSaveMsg('❌ 昵称格式不符合要求，请修改后重试');
+      else if (nicknameChanged && err?.code === '23505') setSaveMsg('❌ 这个昵称已被使用，请换一个');
+      else setSaveMsg('❌ 保存失败，请稍后重试');
       console.error(err);
     } finally {
       setSaving(false);
@@ -557,7 +576,7 @@ export function ProfilePage() {
           </div>
           <div className="ym-space-head-info" style={{ flex: 1, minWidth: '220px', paddingBottom: '4px' }}>
             <h1 style={{ fontFamily: 'var(--ym-font-display)', fontSize: '24px', fontWeight: '600', color: 'var(--ym-text-primary)', margin: 0 }}>
-              {me?.email?.replace('@nav.local', '') || '我的主页'}
+              {me ? getDisplayName(profile, me) : '我的主页'}
             </h1>
             <p style={{ fontSize: '14px', color: 'var(--ym-text-secondary)', margin: '6px 0 0', lineHeight: 1.6 }}>
               {profile?.bio || '管理你的作品、收藏与创作者资料'}
@@ -824,6 +843,21 @@ export function ProfilePage() {
                     </div>
                     <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; const err = f ? validateImageFile(f) : null; if (err) { alert(err); e.target.value = ''; return; } setCoverFile(f); }} style={{ fontSize: '12px' }} />
                   </div>
+                </div>
+
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={labelStyle} htmlFor="profile-nickname">展示昵称</label>
+                  <input
+                    id="profile-nickname"
+                    value={form.username || ''}
+                    onChange={(e) => setForm({ ...form, username: e.target.value })}
+                    style={inputStyle}
+                    placeholder="在作品、评论和个人主页显示的名字"
+                  />
+                  <p style={{ fontSize: '12px', color: 'var(--ym-text-muted)', margin: '6px 0 0' }}>
+                    支持中文，最多 {NICKNAME_MAX_LENGTH} 个字。只改站内显示，登录仍用原用户名
+                    {me?.email?.endsWith('@nav.local') ? `「${me.email.replace(/@nav\.local$/, '')}」` : ''}和密码。
+                  </p>
                 </div>
 
                 <div style={{ marginBottom: '14px' }}>
