@@ -1,7 +1,7 @@
 import { attachmentLimit, safeWebUrl } from "../shared/content.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
-import { navigationSession, signInWithNavigation, signOutOfNavigation, withNavigationCookies } from "./navigation-auth.js";
+import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { moderate } from "./moderate.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, reviewItem, reviewQueue } from "./review.js";
@@ -201,7 +201,8 @@ export async function api(request,env) {
       if (new URL(request.url).protocol !== "https:") throw new Problem(400,"请通过 HTTPS 打开社区。");
       const fields = await payload(request);
       if (path === root+"/logout") return withNavigationCookies(json({signedOut:true}),await signOutOfNavigation(request,env));
-      return withNavigationCookies(json({signedIn:true}),await signInWithNavigation(env,fields));
+      const cookies=fields.method==="otp" ? await verifyNavigationOtp(env,fields) : await signInWithNavigation(env,fields);
+      return withNavigationCookies(json({signedIn:true}),cookies);
     }
     const readingSnapshot = request.method==="GET" && path===root;
     const session = usesNavigation ? await navigationSession(request,env,readingSnapshot) : null;
@@ -210,7 +211,9 @@ export async function api(request,env) {
       const access = actor && await membership(db,actor);
       if (access && !usesNavigation) await ready(db,examples);
       const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
-      return withNavigationCookies(json(await snapshot(db,actor,access,authMode)),session?.cookies ?? []);
+      const data=await snapshot(db,actor,access,authMode);
+      if (usesNavigation) data.navigationOtpUrl=navigationOtpUrl(env);
+      return withNavigationCookies(json(data),session?.cookies ?? []);
     }
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);

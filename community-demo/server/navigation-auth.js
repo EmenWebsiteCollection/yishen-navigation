@@ -1,4 +1,27 @@
 import { Problem, textField } from "./storage.js";
+import {isOtpCode, legacyLoginEmail, normalizeOtpContact, otpInvalid, otpUnavailable} from "../../shared/account-otp.js";
+
+export function navigationOtpUrl(env) {
+  try {
+    const url=new URL(env.COMMUNITY_ACCOUNT_OTP_URL);
+    return url.protocol==="https:" && !url.username && !url.password && !url.search && !url.hash ? url.href : "";
+  } catch { return ""; }
+}
+
+export async function verifyNavigationOtp(env,data) {
+  if (!navigationOtpUrl(env)) throw new Problem(503,otpUnavailable);
+  const {channel,code}=data;
+  const contact=normalizeOtpContact(channel,data.contact);
+  if (!contact || !isOtpCode(code)) throw new Problem(400,otpInvalid);
+  const response=await authRequest(env,"verify",{method:"POST",body:{
+    [channel]:contact,token:code,type:channel==="phone"?"sms":"email",
+  }});
+  if (response.status===429) throw new Problem(429,"验证次数过多，请稍后再试。");
+  if (!response.ok) throw new Problem(response.status>=500?503:400,response.status>=500?otpUnavailable:otpInvalid);
+  const session=await response.json();
+  if (session.user?.is_anonymous) throw new Problem(400,otpInvalid);
+  return cookiesFor(session);
+}
 
 const accessCookie = "__Host-yimen-access";
 const refreshCookie = "__Host-yimen-refresh";
@@ -40,7 +63,7 @@ export async function signInWithNavigation(env,data) {
   if (typeof password !== "string" || !password || password.length > 512) {
     throw new Problem(400,"请填写依门账号和密码。");
   }
-  const email = account.includes("@") ? account : account+"@nav.local";
+  const email = legacyLoginEmail(account);
   const response = await authRequest(env,"token?grant_type=password",{method:"POST",body:{email,password}});
   if ([400,401,403].includes(response.status)) throw new Problem(401,"账号或密码不正确，请重新填写。");
   if (response.status === 429) throw new Problem(429,"登录尝试较多，请稍后再试。");

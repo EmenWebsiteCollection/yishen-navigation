@@ -1,6 +1,7 @@
 // src/pages/ForgotPasswordPage.jsx
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { accountOtpEnabled } from '../services/accountOtp.js';
 import { requestResetCode, verifyResetCode } from '../services/passwordReset.js';
 import '../styles/global.css';
 
@@ -9,7 +10,23 @@ const TABS = [
   { key: 'phone', label: '手机号', placeholder: '请输入绑定手机号' },
 ];
 
-export function ForgotPasswordPage({ onClose, onBackToLogin }) {
+export function ForgotPasswordPage(props) {
+  if (!accountOtpEnabled) return <LegacyForgotPasswordPage {...props}/>;
+  const support = (import.meta.env.VITE_ACCOUNT_SUPPORT_URL || '').trim();
+  return <div className="ym-account-form">
+    <h2>恢复账号</h2>
+    <p>手机号收不到短信，就用已绑定的邮箱登录。邮箱收不到验证码，就用已绑定的手机号登录。</p>
+    <p>还没有验证过联系方式，或两种方式都用不了，请联系站务核对账号。不用另外注册，也不要公开发手机号、密码或验证码。</p>
+    <div className="ym-account-choices">
+      {/^https:\/\/[^\s]+$/i.test(support)
+        ? <a className="ym-btn ym-btn-primary" href={support} target="_blank" rel="noopener noreferrer">联系站务</a>
+        : <Link className="ym-btn ym-btn-primary" to="/contact" onClick={props.onClose}>查看联系渠道</Link>}
+      {props.onBackToLogin && <button className="ym-btn" type="button" onClick={props.onBackToLogin}>返回登录</button>}
+    </div>
+  </div>;
+}
+
+function LegacyForgotPasswordPage({ onClose, onBackToLogin }) {
   const navigate = useNavigate();
   const close = onClose || (() => navigate('/'));
   const back = onBackToLogin || (() => navigate('/'));

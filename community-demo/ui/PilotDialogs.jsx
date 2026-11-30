@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { reportReasons, safeWebUrl } from "../shared/content.js";
+import {normalizeOtpContact, otpChannels, otpSent, otpUnavailable} from "../../shared/account-otp.js";
 
 export function Dialog({ title, close, children }) {
   const ref = useRef(null);
@@ -33,11 +34,69 @@ export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   return href ? <a href={href} target="_blank" rel="noopener noreferrer">{label}</a> : null;
 }
 
-export function NavigationLogin({ signIn }) {
-  return <Form label="登录" run={signIn}>
-    <label>依门账号<input name="account" required maxLength={254} autoComplete="username"/></label>
-    <label>密码<input name="password" type="password" required maxLength={512} autoComplete="current-password"/></label>
-  </Form>;
+export function NavigationLogin({ signIn, otpUrl }) {
+  const [method,setMethod]=useState(otpUrl?"phone":"legacy");
+  const [contact,setContact]=useState(""), [code,setCode]=useState("");
+  const [notice,setNotice]=useState(""), [error,setError]=useState("");
+  const [busy,setBusy]=useState(false), [sent,setSent]=useState(false);
+  const [until,setUntil]=useState(0), [seconds,setSeconds]=useState(0);
+  useEffect(() => {
+    if (!until) return;
+    const tick=()=>setSeconds(Math.max(0,Math.ceil((until-Date.now())/1000)));
+    tick();
+    const timer=setInterval(tick,1000);
+    return ()=>clearInterval(timer);
+  },[until]);
+  function change(next) {
+    setMethod(next);setContact("");setCode("");setNotice("");setError("");setSent(false);setSeconds(0);setUntil(0);
+  }
+  async function run(event,verify) {
+    event?.preventDefault();
+    if (busy || (!verify && seconds>0)) return;
+    const address=normalizeOtpContact(method,contact);
+    if (!address) {setError("请填写有效的"+otpChannels[method]+"。");return;}
+    setBusy(true);setError("");
+    try {
+      if (verify) await signIn({method:"otp",channel:method,contact:address,code});
+      else {
+        const response=await fetch(otpUrl,{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({action:"send",mode:"login",channel:method,contact:address})});
+        const data=await response.json().catch(()=>({}));
+        if (!response.ok) throw new Error(data.error||otpUnavailable);
+        setNotice(data.message||otpSent);setSent(true);setCode("");setSeconds(60);setUntil(Date.now()+60_000);
+      }
+    } catch (cause) {setError(cause.message||otpUnavailable);}
+    finally {setBusy(false);}
+  }
+  return <>
+    {otpUrl && <div className="ym-co-form-actions" role="group" aria-label="选择登录方式">
+      {[["phone","短信验证码"],["email","邮箱验证码"],["legacy","原用户名和密码"]].map(([key,label])=>
+        <button type="button" key={key} className="ym-co-secondary" aria-pressed={method===key}
+          disabled={busy} onClick={()=>change(key)}>{label}</button>)}
+    </div>}
+    {method==="legacy" ? <Form label="登录" run={signIn}>
+      <label>依门账号<input name="account" required maxLength={254} autoComplete="username"/></label>
+      <label>密码<input name="password" type="password" required maxLength={512} autoComplete="current-password"/></label>
+      {otpUrl && <p className="ym-co-muted">已在主站绑定手机号或邮箱后，请使用验证码登录。</p>}
+    </Form> : <form className="ym-co-form" aria-busy={busy} onSubmit={event=>run(event,sent)}>
+      <fieldset disabled={busy}>
+        <label>{otpChannels[method]}<input required value={contact} type={method==="phone"?"tel":"email"}
+          autoComplete={method==="phone"?"tel":"email"} maxLength={method==="phone"?32:254} onChange={e=>{
+            setContact(e.target.value);setCode("");setSent(false);setNotice("");setError("");
+          }}/></label>
+        {sent && <label>6 位验证码<input name="code" type="text" inputMode="numeric" autoComplete="one-time-code"
+          pattern="[0-9]{6}" maxLength={6} required value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,""))}/></label>}
+        {notice && <p role="status" className="ym-co-muted">{notice}</p>}
+        {error && <p role="alert" className="ym-co-notice">{error}</p>}
+        <div className="ym-co-form-actions">
+          <button type="button" className={sent?"ym-co-secondary":"ym-co-primary"} disabled={seconds>0}
+            onClick={()=>run(null,false)}>{seconds>0?seconds+" 秒后可重发":sent?"重新发送":"发送验证码"}</button>
+          {sent && <button className="ym-co-primary" type="submit">验证并登录</button>}
+        </div>
+        <p className="ym-co-muted">验证码只用于登录已有依门账号。注册和更换联系方式请到依门主站。</p>
+      </fieldset>
+    </form>}
+  </>;
 }
 
 function Form({ run, label, inviteActions, children }) {

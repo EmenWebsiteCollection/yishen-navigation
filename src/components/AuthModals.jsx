@@ -18,7 +18,7 @@ export function AuthModals({ mode, onClose, onSwitch }) {
             onSwitchToForgot={() => onSwitch('forgot')}
           />
         )}
-        {mode === 'register' && <RegisterPage onSuccess={onClose} />}
+        {mode === 'register' && <RegisterPage onSuccess={onClose} onBackToLogin={() => onSwitch('login')} />}
         {mode === 'forgot' && (
           <ForgotPasswordPage
             onClose={onClose}

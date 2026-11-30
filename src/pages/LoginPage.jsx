@@ -1,9 +1,37 @@
 // src/pages/LoginPage.jsx
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { login, getLoginGuard, reportLoginResult } from '../services/auth.js';
 import '../styles/global.css';
+import { AccountOtpForm } from '../components/AccountOtpForm.jsx';
+import { accountOtpEnabled } from '../services/accountOtp.js';
 
-export function LoginPage({ onSuccess, onSwitchToRegister, onSwitchToForgot }) {
+export function LoginPage(props) {
+  const [legacy,setLegacy] = useState(false);
+  const [changed] = useState(() => {
+    try { return sessionStorage.getItem('ym-otp-bind-finished') === '1'; }
+    catch { return false; }
+  });
+  useEffect(() => {
+    if (changed) {
+      try { sessionStorage.removeItem('ym-otp-bind-finished'); } catch { /* 不影响登录。 */ }
+    }
+  },[changed]);
+  if (!accountOtpEnabled) return <LegacyLoginPage {...props}/>;
+  if (legacy) return <LegacyLoginPage {...props} onBackToOtp={() => setLegacy(false)}/>;
+  return <div>
+    <h2>登录依门</h2>
+    {changed && <p className="ym-account-note" role="status">已保存联系方式。请用验证码重新登录。</p>}
+    <p className="ym-account-note">用已验证的手机号或邮箱登录。老用户还没绑定，可点下方入口。</p>
+    <AccountOtpForm onSuccess={props.onSuccess}/>
+    <div className="ym-account-choices ym-account-extra">
+      <button className="ym-btn ym-btn-sm" type="button" onClick={() => setLegacy(true)}>用原用户名和密码</button>
+      <button className="ym-btn ym-btn-sm" type="button" onClick={props.onSwitchToRegister}>注册新账号</button>
+      <button className="ym-btn ym-btn-sm" type="button" onClick={props.onSwitchToForgot}>收不到验证码</button>
+    </div>
+  </div>;
+}
+
+function LegacyLoginPage({ onSuccess, onSwitchToRegister, onSwitchToForgot, onBackToOtp }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -27,7 +55,7 @@ export function LoginPage({ onSuccess, onSwitchToRegister, onSwitchToForgot }) {
       if (onSuccess) onSuccess();
     } catch (err) {
       reportLoginResult(username, false);
-      setError(err.message || '登录失败，请检查用户名或密码');
+      setError(err?.status === 429 ? '尝试次数太多，请稍后再试。' : '原用户名或密码不正确。已换绑的账号请使用验证码。');
     } finally {
       setLoading(false);
     }
@@ -190,7 +218,9 @@ export function LoginPage({ onSuccess, onSwitchToRegister, onSwitchToForgot }) {
           ) : '登录'}
         </button>
       </form>
-      <p style={{
+      {onBackToOtp && <p className="ym-account-note">登录后请到个人中心的「账号安全」绑定一种验证码方式。</p>}
+      {onBackToOtp && <button className="ym-btn ym-btn-sm" type="button" onClick={onBackToOtp}>返回验证码登录</button>}
+      {!onBackToOtp && <p style={{
         marginTop: '16px',
         textAlign: 'center',
         fontSize: '14px',
@@ -210,7 +240,7 @@ export function LoginPage({ onSuccess, onSwitchToRegister, onSwitchToForgot }) {
         >
           注册
         </span>
-      </p>
+      </p>}
     </div>
   );
 }
