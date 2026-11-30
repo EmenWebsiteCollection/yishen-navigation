@@ -37,4 +37,4 @@ Vite + React 18 SPA (Simplified-Chinese UI), deployed to **GitHub Pages** (stati
 - 本任务在 `codex/account-otp`，从 `894988d` 分出，不包含社区作品讨论对接分支的改动。功能组已实现主站双通道注册/登录、社区同账号登录、个人中心换绑和老号保护。
 - 账号按原 ID 保留。老资料只作提示，重新验证后才可用；原密码在本人首次成功绑定后停用。旧密码和未验证联系方式均未抄给测试环境。人工找回由站务核对。
 - 主站 91 项、社区与本机数据库 18 项测试已过；主站 Pages、社区试玩和测试构建、Cloudflare 发布预检已过。Chrome 桌面及手机宽度用模拟服务跑过旧密码入口、短信发码和邮箱注册。
-- 未推送、未发布、未动正式数据库，默认开关关闭。真实短信、邮件和实际 Supabase Auth 凭据验证留给独立测试环境，由数据库与运维组配置、测试组验收。功能组交接入口为 `docs/account-otp.md`。
+- 已提交 [PR #223](https://github.com/EmenWebsiteCollection/yishen-navigation/pull/223)，等待维护者审核。未发布、未动正式数据库，默认开关关闭。真实短信、邮件和实际 Supabase Auth 凭据验证留给独立测试环境，由数据库与运维组配置、测试组验收。功能组交接入口为 `docs/account-otp.md`。
