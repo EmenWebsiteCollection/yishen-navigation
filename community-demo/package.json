@@ -10,10 +10,12 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "postgres": "4.1.1",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "drizzle-kit": "0.31.10",
     "drizzle-orm": "0.45.2",
     "esbuild": "0.21.5"

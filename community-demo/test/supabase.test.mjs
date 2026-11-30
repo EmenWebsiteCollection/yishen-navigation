@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { api } from "../server/api.js";
+import { createPostgresDatabase } from "../server/postgres-db.js";
+import { createSupabaseObjectStore } from "../server/supabase-store.js";
+
+const root = "/api/community";
+const origin = "https://community.test";
+const migration = new URL("../../supabase/migrations/20261129000100_community_pilot.sql",import.meta.url);
+const mentorMigration = new URL("../../supabase/migrations/20261130000100_community_pilot_mentor_access.sql",import.meta.url);
+const users = {
+  operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
+  reader:{id:"00000000-0000-4000-8000-000000000002",email:"reader@nav.local"},
+  writer:{id:"00000000-0000-4000-8000-000000000003",email:"writer@nav.local"},
+  mentor:{id:"00000000-0000-4000-8000-000000000004",email:"mentor@nav.local"},
+};
+
+function postgresDatabase(engine) {
+  return createPostgresDatabase({
+    begin:(isolation,run) => engine.transaction(async transaction => {
+      await transaction.exec("SET TRANSACTION "+isolation);
+      return run({
+        async unsafe(statement,bindings = []) {
+          try {
+            const {rows,affectedRows} = await transaction.query(statement,bindings);
+            return Object.assign(rows,{count:affectedRows});
+          } catch (error) {
+            console.error("Local PostgreSQL fixture",error.code,error.message);
+            throw error;
+          }
+        },
+      });
+    }),
+  });
+}
+
+function mockSupabase(context) {
+  const files = new Map();
+  const session = (name,access = "access-"+name) => Response.json({
+    access_token:access,refresh_token:"refresh-"+name,expires_in:3600,user:users[name],
+  });
+  context.mock.method(globalThis,"fetch",async (input,options) => {
+    const url = new URL(input);
+    assert.equal(url.origin,"https://supabase.test");
+    const headers = new Headers(options.headers);
+    if (url.pathname==="/auth/v1/token") {
+      const data = JSON.parse(options.body);
+      if (url.searchParams.get("grant_type") === "refresh_token") {
+        const name = data.refresh_token?.replace(/^refresh-/,"");
+        return Object.hasOwn(users,name) ? session(name,"fresh-"+name) : Response.json({}, {status:400});
+      }
+      const name = data.email?.split("@")[0];
+      return data.password==="fixture-password" && users[name]?.email===data.email
+        ? session(name) : Response.json({}, {status:400});
+    }
+    if (url.pathname==="/auth/v1/user") {
+      const name = headers.get("Authorization")?.replace(/^Bearer (?:access|fresh)-/,"");
+      return Object.hasOwn(users,name) ? Response.json(users[name]) : Response.json({}, {status:401});
+    }
+    if (url.pathname==="/auth/v1/logout") return new Response(null,{status:204});
+    assert.equal(headers.get("Authorization"),"Bearer fixture-storage-key");
+    const match = /^\/storage\/v1\/object\/(?:authenticated\/)?yimen-community-private(?:\/(.+))?$/.exec(url.pathname);
+    assert.ok(match);
+    if (options.method==="POST") {
+      files.set(match[1],options.body.slice());
+      return Response.json({Key:match[1]});
+    }
+    if (options.method==="DELETE") {
+      for (const key of JSON.parse(options.body).prefixes) files.delete(key);
+      return Response.json([]);
+    }
+    return files.has(match[1]) ? new Response(files.get(match[1])) : Response.json({}, {status:404});
+  });
+  return files;
+}
+
+test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",async context=>{
+  let pg=await PGlite.create();
+  context.after(()=>pg.close());
+  await pg.exec(`
+    CREATE ROLE anon;
+    CREATE ROLE authenticated;
+    CREATE SCHEMA storage;
+    CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit integer);
+    CREATE TABLE storage.objects(name text,bucket_id text);
+    ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    GRANT USAGE ON SCHEMA storage TO authenticated;
+    GRANT SELECT ON storage.objects TO authenticated;
+    CREATE POLICY old_read ON storage.objects FOR SELECT TO authenticated USING (true);
+  `);
+  await pg.exec(await readFile(migration,"utf8"));
+  await pg.exec(`INSERT INTO yimen_community.pilot_members(owner,verifier,code_expires,verified_at)
+    VALUES ('legacy-fixture','operator',0,42)`);
+  await pg.exec(await readFile(mentorMigration,"utf8"));
+  assert.deepEqual((await pg.query("SELECT id FROM yimen_community.circles")).rows,[]);
+  const oldMember = await pg.query("SELECT verified_at,mentor_granted FROM yimen_community.pilot_members WHERE owner='legacy-fixture'");
+  assert.deepEqual(oldMember.rows,[{verified_at:42,mentor_granted:0}]);
+  await pg.exec(`INSERT INTO storage.objects VALUES ('old-object','work-media'),('protected','yimen-community-private');
+    SET ROLE authenticated`);
+  assert.deepEqual((await pg.query("SELECT name FROM storage.objects")).rows,[{name:"old-object"}]);
+  await assert.rejects(pg.query("SELECT id FROM yimen_community.posts"),{code:"42501"});
+  await pg.exec("RESET ROLE; SET ROLE yimen_community_runtime");
+
+  const files = mockSupabase(context);
+  const env = {
+    DB:postgresDatabase(pg),COMMUNITY_AUTH:"supabase",SUPABASE_URL:"https://supabase.test",
+    SUPABASE_ANON_KEY:"fixture-public-key",COMMUNITY_STORAGE_SERVICE_KEY:"fixture-storage-key",
+    COMMUNITY_REVIEWERS_IDS:users.operator.id,COMMUNITY_MENTORS_IDS:users.mentor.id,
+  };
+  env.ATTACHMENTS=createSupabaseObjectStore(env,"attachments");
+  env.AVATARS=createSupabaseObjectStore(env,"avatars");
+  function request(path=root,{cookies="",data,body,headers} = {}) {
+    const fields = new Headers({Origin:origin,...headers});
+    if (cookies) fields.set("Cookie",cookies);
+    if (data !== undefined) fields.set("Content-Type","application/json");
+    return api(new Request(origin+path,{method:data!==undefined || body ? "POST":"GET",
+      headers:fields,body:data!==undefined ? JSON.stringify(data) : body}),env);
+  }
+  async function signIn(account) {
+    const response = await request(root+"/login",{data:{account,password:"fixture-password"}});
+    assert.equal(response.status,200);
+    const cookies = response.headers.getSetCookie();
+    assert.equal(cookies.length,2);
+    assert.ok(cookies.every(value=>/(?:^|; )HttpOnly; Secure; SameSite=Lax;/.test(value)));
+    return cookies.map(value=>value.split(";")[0]).join("; ");
+  }
+  const anonymous = await request(root,{headers:{
+    "oai-authenticated-user-id":users.operator.id,"oai-authenticated-user-email":users.operator.email,
+  }});
+  assert.equal((await anonymous.json()).user,null);
+  assert.equal((await request(root+"/login",{headers:{Origin:"https://untrusted.test"},data:{}})).status,403);
+
+  const operator=await signIn("operator"), reader=await signIn("reader"), writer=await signIn("writer@nav.local");
+  const {canReview} = await (await request(root,{cookies:operator})).json();
+  assert.equal(canReview,true);
+  assert.equal((await (await request(root+"/review",{cookies:operator})).json()).mentorAccess,false);
+  assert.equal((await request(root+"/invite",{cookies:reader,data:{action:"open-mentor"}})).status,403);
+  const opened=await request(root+"/invite",{cookies:operator,data:{action:"open-mentor"}});
+  assert.deepEqual(await opened.json(),{mentorAccess:true});
+  const mentor=await signIn("mentor");
+  const mentorSession=await (await request(root,{cookies:mentor})).json();
+  assert.equal(mentorSession.user.admitted,true);
+  assert.equal(mentorSession.role,"mentor");
+  await pg.query("UPDATE yimen_community.pilot_members SET verified_at=1 WHERE owner=$1",[mentorSession.user.id]);
+  assert.equal((await request(root+"/profile",{cookies:mentor,data:{name:"依门通讯",handle:"mentor_demo"}})).status,200);
+  const welcome=await request(root+"/posts",{cookies:mentor,data:{
+    type:"letter",title:"试点交流安排",body:"欢迎补充近期遇到的问题。",token:"mentor-letter",
+  }});
+  assert.equal(welcome.status,201,JSON.stringify(await welcome.clone().json()));
+  assert.equal((await (await request(root,{cookies:await signIn("mentor")})).json()).role,"mentor");
+  env.COMMUNITY_MENTORS_IDS = "";
+  assert.equal((await (await request(root,{cookies:mentor})).json()).user.admitted,false);
+  env.COMMUNITY_MENTORS_IDS = users.mentor.id;
+  const ids = {};
+  for (const [name,cookies] of Object.entries({reader,writer})) {
+    const {user} = await (await request(root,{cookies})).json();
+    assert.equal(user.admitted,false);
+    ids[name]=user.id;
+    const response=await request(root+"/invite",{cookies:operator,data:{account:user.id}});
+    assert.equal(response.status,200);
+    const {code}=await response.json();
+    if (name==="reader") {
+      assert.equal((await request(root+"/verify",{cookies:writer,data:{code}})).status,422);
+    }
+    assert.equal((await request(root+"/verify",{cookies,data:{code}})).status,200);
+    assert.equal((await request(root+"/verify",{cookies,data:{code}})).status,422);
+  }
+  const renewed = await request(root,{cookies:"__Host-yimen-access=expired; __Host-yimen-refresh=refresh-reader"});
+  assert.equal((await renewed.json()).user.admitted,true);
+  assert.ok(renewed.headers.getSetCookie()[0].includes("fresh-reader"));
+  assert.deepEqual((await (await request(root,{cookies:reader})).json()).posts.map(post=>post.title),["试点交流安排"]);
+
+  const fields = {type:"question",title:"一次跨校答疑",body:"怎样记录科研组会的问题？",token:"pilot-post"};
+  const bytes = Buffer.from("%PDF-1.4\n%%EOF\n");
+  const form = new FormData();
+  form.set("content",JSON.stringify(fields));
+  form.set("attachment",new File([bytes],"问题提纲.pdf",{type:"application/pdf"}));
+  const posted=await request(root+"/posts",{cookies:writer,body:form});
+  assert.equal(posted.status,201,JSON.stringify(await posted.clone().json()));
+  const {id:post}=await posted.json();
+  assert.ok(files.has("attachments/"+post));
+
+  const answered=await request(root+"/posts/"+post+"/replies",{cookies:reader,data:{body:"我会先分出背景和下一步。",token:"answer"}});
+  assert.equal(answered.status,201,JSON.stringify(await answered.clone().json()));
+  assert.equal((await request(root+"/posts/"+post+"/save",{cookies:reader,data:{saved:true}})).status,200);
+  const {id:replyId}=await answered.json();
+  assert.equal((await request(root+"/posts/"+post+"/accept",{cookies:writer,data:{replyId}})).status,200);
+  const filePath=root+"/posts/"+post+"/attachment";
+  const received=await request(filePath,{cookies:reader});
+  assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);
+  assert.equal((await request(filePath,{cookies:mentor})).status,200);
+  const stopped=await request(root+"/invite",{cookies:operator,data:{action:"stop-mentor"}});
+  assert.deepEqual(await stopped.json(),{mentorAccess:false});
+  assert.equal((await request(filePath,{cookies:mentor})).status,403);
+  const suspendedMentor=await (await request(root,{cookies:await signIn("mentor")})).json();
+  assert.equal(suspendedMentor.user.admitted,false);
+  assert.deepEqual(suspendedMentor.posts,[]);
+
+  const disabled=await request(root+"/invite",{cookies:operator,data:{account:ids.reader,action:"suspend"}});
+  assert.equal(disabled.status,200);
+  assert.equal((await (await request(root,{cookies:reader})).json()).user.admitted,false);
+  assert.equal((await request(filePath,{cookies:reader})).status,403);
+  assert.equal((await request(root+"/posts/"+post+"/replies",{cookies:reader,data:{body:"仍尝试发送。",token:"stopped"}})).status,403);
+
+  await pg.exec("RESET ROLE");
+  const savedData = await pg.dumpDataDir();
+  await pg.close();
+  pg=await PGlite.create({loadDataDir:savedData});
+  await pg.exec("SET ROLE yimen_community_runtime");
+  env.DB=postgresDatabase(pg);
+  env.ATTACHMENTS=createSupabaseObjectStore(env,"attachments");
+  const restored = await (await request(root,{cookies:writer})).json();
+  const restoredPost=restored.posts.find(item=>item.id===post);
+  assert.equal(restoredPost.title,fields.title);
+  assert.equal(restoredPost.accepted,replyId);
+  assert.equal(restoredPost.example,false);
+  assert.deepEqual(Buffer.from(await (await request(filePath,{cookies:writer})).arrayBuffer()),bytes);
+  const logout=await request(root+"/logout",{cookies:writer,data:{}});
+  assert.ok(logout.headers.getSetCookie().every(value=>value.endsWith("Max-Age=0")));
+});

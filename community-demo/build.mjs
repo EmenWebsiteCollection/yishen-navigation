@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdir, copyFile } from "node:fs/promises";
+import { mkdir, copyFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
+const publicPreview = process.argv.includes("--public-preview");
 const ui = await build({
+  absWorkingDir:fileURLToPath(new URL(".",import.meta.url)),
   entryPoints:["ui/CommunityApp.jsx"], outdir:"bundle", bundle:true, write:false,
-  format:"esm", minify:true, target:"es2022", define:{"process.env.NODE_ENV":'"production"'}
+  format:"esm", minify:true, target:"es2022", loader:{".sql":"text"},
+  external:publicPreview ? ["node:module"] : [],
+  define:{"process.env.NODE_ENV":'"production"',"__YIMEN_PUBLIC_PREVIEW__":String(publicPreview)}
 });
 const assets = {}, urls = {};
 for (const file of ui.outputFiles) {
@@ -17,12 +22,23 @@ for (const file of ui.outputFiles) {
 const html = `<!doctype html>
 <html lang="zh-CN" data-community="public"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>依门社区 · 跨校交流</title><meta name="description" content="跨校聊课程、升学、科研和就业。">
+<title>${publicPreview ? "依门社区 D9 · 公开试玩" : "依门社区 · 跨校交流"}</title><meta name="description" content="跨校聊课程、升学、科研和就业。">
 <link rel="icon" href="data:,"><link rel="stylesheet" href="${urls.css}">
-</head><body style="margin:0"><div id="root"></div><script type="module" src="${urls.js}"></script></body></html>`;
+</head><body><div id="root"></div><script type="module" src="${urls.js}"></script></body></html>`;
 
-await build({ entryPoints:["server/worker.js"],outfile:"dist/server/index.js",bundle:true,format:"esm",
-  platform:"browser",target:"es2022",plugins:[{
+if (publicPreview) {
+  const directory = "dist/client";
+  await mkdir(directory + "/assets",{recursive:true});
+  await writeFile(directory + "/index.html",html);
+  for (const [path,asset] of Object.entries(assets)) await writeFile(directory + path,asset.body);
+  for (const file of ["pglite.wasm","pglite.data","initdb.wasm"]) {
+    await copyFile(new URL(file,import.meta.resolve("@electric-sql/pglite")),directory + "/assets/" + file);
+  }
+  process.exit(0);
+}
+
+const backend = {
+  bundle:true, format:"esm", target:"es2022", plugins:[{
     name:"community-assets",setup(build) {
       build.onResolve({filter:/^site:assets$/},()=>({path:"assets",namespace:"embedded"}));
       build.onLoad({filter:/.*/,namespace:"embedded"},()=>({
@@ -30,6 +46,10 @@ await build({ entryPoints:["server/worker.js"],outfile:"dist/server/index.js",bu
         loader:"js"
       }));
     }
-  }] });
+  }],
+};
+await build({...backend,entryPoints:["server/worker.js"],outfile:"dist/server/index.js",platform:"browser"});
+await build({...backend,entryPoints:["server/supabase-worker.js"],outfile:"dist/supabase/index.js",
+  platform:"node",conditions:["workerd"],external:["cloudflare:*"]});
 await mkdir("dist/.openai",{recursive:true});
 await copyFile(".openai/hosting.json","dist/.openai/hosting.json");

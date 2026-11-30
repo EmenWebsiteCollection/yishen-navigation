@@ -46,6 +46,14 @@
   margin-top: 13px;
 }
 
+.ym-thread-attachment {
+  display: block;
+  width: fit-content;
+  margin-top: 10px;
+  color: var(--co-accent);
+  font-size: 14px;
+}
+
 .ym-thread-page .ym-co-discuss {
   padding: 0;
   margin: 0 0 12px;
@@ -124,10 +132,8 @@
   margin-top: 10px;
 }
 
-.ym-thread-page .ym-thread-attach {
-  flex: 1 1 135px;
-  min-width: 0;
-  max-width: 260px;
+.ym-thread-editor-actions > .ym-co-attachment-field {
+  flex: 1 1 175px;
   margin-inline-end: auto;
 }
 
@@ -135,8 +141,6 @@
 
 @media (max-width: 600px) {
   .ym-co-detail-layout > .ym-co-content { order: -1; }
-  .ym-co .ym-community-session { display: block; }
   .ym-thread-page { padding: 9px 10px 28px; }
   .ym-thread-page .ym-thread-followups { margin-inline-start: 8px; padding-inline-start: 8px; }
-  .ym-thread-page .ym-thread-attach { max-width: 100%; }
 }

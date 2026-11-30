@@ -1,0 +1,106 @@
+import { PGlite } from "@electric-sql/pglite";
+import baseMigration from "../../supabase/migrations/20261129000100_community_pilot.sql";
+import mentorMigration from "../../supabase/migrations/20261130000100_community_pilot_mentor_access.sql";
+import { api } from "../server/api.js";
+import { identity } from "../server/membership.js";
+import { createPostgresDatabase } from "../server/postgres-db.js";
+import { createObjectStore } from "./object-store.mjs";
+
+export const previewAccounts = {
+  a: "同学 A · 已受邀",
+  b: "同学 B · 待邀请",
+  reviewer: "审核员",
+  mentor: "宗主",
+  dev: "开发组",
+  guest: "访客",
+};
+
+let account = "a";
+let initialized;
+const avatarUrls = new Map();
+
+function previewRequest(path, options, name) {
+  const headers = new Headers(options.headers);
+  if (name !== "guest") {
+    headers.set("oai-authenticated-user-id", "public-preview/" + name);
+    headers.set("oai-authenticated-user-email", name + "@example.test");
+  }
+  const request = new Request(new URL(path, location.origin), { ...options, headers });
+  if (options.method === "POST") {
+    // 这个请求直接交给页内的 API，浏览器的网络层不会填入 Origin。
+    const localHeaders = new Headers(request.headers);
+    localHeaders.set("Origin", location.origin);
+    Object.defineProperty(request, "headers", { value: localHeaders });
+  }
+  return request;
+}
+
+async function start() {
+  const engine = await PGlite.create();
+  await engine.exec(`
+    CREATE ROLE anon;
+    CREATE ROLE authenticated;
+    CREATE SCHEMA storage;
+    CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit integer);
+    CREATE TABLE storage.objects(name text,bucket_id text);
+  `);
+  await engine.exec(baseMigration);
+  await engine.exec(mentorMigration);
+  // 示例帖子和回复使用独立的浏览器数据库。
+  await engine.exec(`
+    ALTER TABLE yimen_community.posts ALTER COLUMN owner DROP NOT NULL;
+    ALTER TABLE yimen_community.replies ALTER COLUMN owner DROP NOT NULL;
+    DELETE FROM yimen_community.circles;
+  `);
+  const DB = createPostgresDatabase({
+    begin: (level, run) => engine.transaction(async transaction => {
+      await transaction.exec("SET TRANSACTION " + level);
+      return run({
+        async unsafe(statement, bindings = []) {
+          const { rows, affectedRows } = await transaction.query(statement, bindings);
+          return Object.assign(rows, { count: affectedRows });
+        },
+      });
+    }),
+  });
+  const env = {
+    DB, AVATARS: createObjectStore(), ATTACHMENTS: createObjectStore(),
+    YIMEN_PREVIEW_ACCOUNTS: "1",
+    COMMUNITY_MENTORS: "mentor@example.test",
+    COMMUNITY_PREVIEW_MENTOR_ID: "public-preview/mentor",
+    COMMUNITY_DEVELOPERS: "dev@example.test",
+    COMMUNITY_REVIEWERS: "reviewer@example.test",
+  };
+  const member = await identity(previewRequest("/api/community", {}, "a"), env);
+  await DB.prepare("INSERT INTO pilot_members(owner,verifier,code_expires,verified_at) VALUES(?,?,0,?)")
+    .bind(member.id, "example", Date.now()).run();
+  return env;
+}
+
+async function mapAvatar(item, env, name) {
+  const key = item?.avatarUrl;
+  if (!key) return;
+  if (!avatarUrls.has(key)) {
+    const response = await api(previewRequest(key, {}, name), env);
+    if (!response.ok) return;
+    avatarUrls.set(key, URL.createObjectURL(await response.blob()));
+  }
+  item.avatarUrl = avatarUrls.get(key);
+}
+
+export function selectPreviewAccount(name) {
+  if (Object.hasOwn(previewAccounts, name)) account = name;
+}
+
+export async function fetchPreview(path, options = {}) {
+  const name = account;
+  if (!initialized) initialized = start().catch(error => { initialized = null; throw error; });
+  const env = await initialized;
+  const response = await api(previewRequest(path, options, name), env);
+  if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) return response;
+  const data = await response.json();
+  for (const item of [data.user?.profile, data, ...(data.posts ?? []).flatMap(post => [post, ...post.replies])]) {
+    await mapAvatar(item, env, name);
+  }
+  return Response.json(data, { status: response.status });
+}

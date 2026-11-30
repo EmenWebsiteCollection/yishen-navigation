@@ -25,7 +25,7 @@ export function moderate(...fields) {
   const texts = fields.map(text => text.normalize("NFKC"));
   for (const field of texts) {
     const value = compact(field);
-    if (idNumber.test(value) || phone.test(value)) return revise("请先遮盖证件号码或他人的私人电话号码，再发布。");
+    if (idNumber.test(value) || phone.test(value)) return revise("请先遮盖证件号码或手机号码，再提交。");
     if (privateMedia.test(field)) return revise("请移除可以访问私密影像的链接，再发布求助或投诉。");
   }
   const seekingHelp = texts.some(text => help.test(text.replace(quotation, " ")));
@@ -43,7 +43,7 @@ export function moderate(...fields) {
     const reason = directMessage(text);
     if (reason) return revise(reason);
   }
-  if (texts.some(text => allegation.test(text))) return {decision:"review", reason:"涉及可识别个人的严重指控，需要核对上下文后决定公开范围。"};
-  if (texts.some(text => fakeNotice.test(text))) return {decision:"review", reason:"涉及以校方名义制作通知，需要核对发布来源。"};
+  if (texts.some(text => allegation.test(text))) return revise("请隐去可识别个人的信息，再描述经过或发起求助。");
+  if (texts.some(text => fakeNotice.test(text))) return revise("请以个人名义讨论通知，并引用可核对的校方出处。");
   return {decision:"allow", reason:""};
 }

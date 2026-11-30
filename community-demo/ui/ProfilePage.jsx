@@ -1,0 +1,138 @@
+import React, { useEffect, useRef, useState } from "react";
+import { pageUrl } from "./pageUrl.js";
+
+export const profilePath = id => id ? "/u/" + encodeURIComponent(id) : "/profile";
+
+export function Avatar({ name, tone = "teal", src }) {
+  const [failed, setFailed] = useState(null);
+  return <span className="ym-co-avatar" data-tone={tone} aria-hidden="true">
+    {src && src !== failed ? <img src={src} alt="" onError={() => setFailed(src)}/> : Array.from(name)[0]}
+  </span>;
+}
+
+export function ProfileLink({ id, onOpen, children }) {
+  if (!id) return <strong>{children}</strong>;
+  return <a className="ym-co-author-link" href={pageUrl(profilePath(id))} onClick={event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    onOpen(id);
+  }}>{children}</a>;
+}
+
+async function thumbnail(file) {
+  if (!["image/png","image/jpeg","image/webp"].includes(file.type)) {
+    throw new Error("请选择 PNG、JPEG 或 WebP 图片。");
+  }
+  if (file.size > 8 * 1024 * 1024) throw new Error("请选择 8 MB 以内的图片。");
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 192;
+    const size = Math.min(bitmap.width,bitmap.height);
+    canvas.getContext("2d").drawImage(bitmap,(bitmap.width-size)/2,(bitmap.height-size)/2,size,size,0,0,192,192);
+    const image = await new Promise(resolve => canvas.toBlob(resolve,"image/png"));
+    if (image) return image;
+  } catch {
+    throw new Error("无法读取这张图片，请换一张重试。");
+  } finally {
+    bitmap?.close();
+  }
+  throw new Error("无法读取这张图片，请换一张重试。");
+}
+
+function ProfileEditor({ profile, saveProfile, uploadAvatar }) {
+  const [draft, setDraft] = useState(null);
+  const [pending, setPending] = useState("");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const filePicker = useRef(null);
+  const fields = draft ?? {name:profile.name,handle:profile.handle};
+
+  async function run(action, change, success) {
+    if (pending) return;
+    setPending(action);
+    setError("");
+    setMessage("");
+    try {
+      await change();
+      setMessage(success);
+    } catch (cause) {
+      setError(cause.message || "资料暂时无法保存。");
+    } finally {
+      setPending("");
+    }
+  }
+
+  return <section className="ym-co-panel ym-profile-settings" aria-labelledby="ym-profile-settings-title">
+    <h2 id="ym-profile-settings-title">编辑资料</h2>
+    <div className="ym-profile-photo-setting">
+      <button type="button" className="ym-co-secondary" disabled={Boolean(pending)}
+        onClick={() => filePicker.current.click()}>{pending === "avatar" ? "正在上传…" : "更换头像"}</button>
+      <input ref={filePicker} type="file" accept="image/png,image/jpeg,image/webp" aria-label="头像文件" hidden
+        onChange={event => {
+          const file = event.target.files[0];
+          event.target.value = "";
+          if (file) run("avatar",async () => uploadAvatar(await thumbnail(file)),"头像已更新。");
+        }}/>
+    </div>
+    <form className="ym-co-form" onSubmit={event => {
+      event.preventDefault();
+      run("profile",async () => {
+        await saveProfile(fields);
+        setDraft(null);
+      },"资料已保存。");
+    }}>
+      <fieldset disabled={Boolean(pending)}>
+        <label>昵称<input name="name" value={fields.name} maxLength={30} required
+          onChange={event => setDraft({...fields,name:event.target.value})}/></label>
+        <label>社区 ID<input name="handle" value={fields.handle} minLength={3} maxLength={24} required
+          autoCapitalize="none" autoComplete="off" aria-describedby="ym-profile-id-help"
+          onChange={event => setDraft({...fields,handle:event.target.value})}/></label>
+        <small id="ym-profile-id-help">3–24 个字母、数字、下划线或短横线，以字母或数字开头。</small>
+        <button className="ym-co-primary" type="submit">{pending === "profile" ? "正在保存…" : "保存资料"}</button>
+      </fieldset>
+    </form>
+    {error && <p className="ym-co-notice" role="alert">{error}</p>}
+    {message && <p className="ym-co-muted" role="status">{message}</p>}
+  </section>;
+}
+
+export function ProfilePage({ user, id, roleLabel, read, back, verify, logout, saveProfile, uploadAvatar }) {
+  const mine = !id || id === user.profile?.id;
+  const [other, setOther] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (mine) return;
+    const request = new AbortController();
+    read(id,request.signal).then(setOther).catch(cause => {
+      if (!request.signal.aborted) setError(cause.message);
+    });
+    return () => request.abort();
+  }, [id,mine,read]);
+  const profile = mine ? user.profile : other;
+  const name = profile?.name ?? (mine ? user.name : "个人主页");
+  return <main className="ym-profile-page" aria-labelledby="ym-profile-title">
+    <button type="button" className="ym-co-quiet ym-profile-back" onClick={back}>← 返回社区</button>
+    <header className="ym-co-panel ym-profile-heading">
+      <Avatar name={name} src={profile?.avatarUrl}/>
+      <div>
+        <h1 id="ym-profile-title">{name}</h1>
+        {profile && <p>@{profile.handle}</p>}
+        {mine && <small>{roleLabel}</small>}
+      </div>
+    </header>
+    {!mine && !other && <p className="ym-co-panel ym-co-aside" role={error ? "alert" : "status"}>
+      {error || "正在打开个人主页…"}
+    </p>}
+    {mine && profile && <ProfileEditor profile={profile} saveProfile={saveProfile} uploadAvatar={uploadAvatar}/>}
+    {mine && <section className="ym-co-panel ym-profile-settings" aria-labelledby="ym-profile-account-title">
+      <h2 id="ym-profile-account-title">账号状态</h2>
+      <p>{user.admitted ? "试点资格已开通" : "等待兑换试点邀请"}</p>
+      <div className="ym-co-hero-actions">
+        {!user.admitted && <button type="button" className="ym-co-secondary" onClick={verify}>填写邀请码</button>}
+        <button type="button" className="ym-co-quiet" onClick={logout}>退出登录</button>
+      </div>
+    </section>}
+  </main>;
+}

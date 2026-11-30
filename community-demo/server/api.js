@@ -1,23 +1,33 @@
-import { getPost, Problem, ready, reference, seed, snapshot, textField } from "./storage.js";
+import { attachmentLimit, safeWebUrl } from "../shared/content.js";
+import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
+import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
+import { navigationSession, signInWithNavigation, signOutOfNavigation, withNavigationCookies } from "./navigation-auth.js";
 import { moderate } from "./moderate.js";
+import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
+import { dismissReport, handleContent, reviewItem, reviewQueue } from "./review.js";
+import { circleNameKey, circleView, getPost, ownProfile, Problem, publicReplies, ready, reference, seed, snapshot, textField } from "./storage.js";
+
+const root = "/api/community";
+const jsonLimit = 32768;
+const contentType = request => request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
 
 function json(data,status=200) {
-  return Response.json(data,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
+  return Response.json(data,{status,headers:{
+    "Cache-Control":"private, no-store",
+    "Cross-Origin-Resource-Policy":"same-origin",
+    "X-Content-Type-Options":"nosniff",
+  }});
 }
 
-async function identity(request, env) {
-  const id=request.headers.get("oai-authenticated-user-id"), email=request.headers.get("oai-authenticated-user-email");
-  if (!id || !email) return null;
-  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("yimen-campus/"+id));
-  const key=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
-  const listed = entry => (entry || "").split(",").some(x=>x.trim().toLowerCase()===email.trim().toLowerCase());
-  const role=listed(env.COMMUNITY_MENTORS) ? "mentor" : listed(env.COMMUNITY_DEVELOPERS) ? "dev" : "member";
-  return {id:key,name:"同学·"+key.slice(0,8),role,reviewer:listed(env.COMMUNITY_REVIEWERS)};
+function requireSameOrigin(request) {
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (request.headers.get("Origin") !== new URL(request.url).origin || (site && site !== "same-origin")) {
+    throw new Problem(403,"请在社区页面提交。");
+  }
 }
 
-async function payload(request) {
-  if (request.headers.get("Origin") !== new URL(request.url).origin) throw new Problem(403,"请在社区页面提交。");
-  if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") throw new Problem(415,"需要 JSON 数据。");
+async function bodyBlob(request, maximum) {
+  if (Number(request.headers.get("Content-Length")) > maximum) throw new Problem(413,"提交内容过长。");
   const reader=request.body?.getReader(), parts=[];
   let size=0;
   if (!reader) throw new Problem(400,"提交内容为空。");
@@ -25,101 +35,236 @@ async function payload(request) {
     const {done,value}=await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size>32768) {await reader.cancel();throw new Problem(413,"提交内容过长。");}
+    if (size>maximum) {
+      await reader.cancel().catch(()=>{});
+      throw new Problem(413,"提交内容过长。");
+    }
     parts.push(value);
   }
+  return new Blob(parts);
+}
+
+function readJson(body) {
   let data;
-  try {data=JSON.parse(await new Blob(parts).text());} catch {throw new Problem(400,"无法读取提交内容。");}
+  try {data=JSON.parse(body);} catch {throw new Problem(400,"无法读取提交内容。");}
   if (!data || typeof data!=="object" || Array.isArray(data)) throw new Problem(400,"请检查提交内容。");
   return data;
 }
 
-async function allowance(db, id) {
-  const window=Math.floor(Date.now()/60000);
-  const {count}=await db.prepare(`INSERT INTO limits(owner,window,count) VALUES(?,?,1) ON CONFLICT(owner) DO UPDATE SET
-    count=CASE WHEN limits.window=excluded.window THEN limits.count+1 ELSE 1 END, window=excluded.window RETURNING count`).bind(id,window).first();
-  if (count>24) throw new Problem(429,"发言较频繁，请稍后再试。");
+async function payload(request) {
+  requireSameOrigin(request);
+  if (contentType(request) !== "application/json") throw new Problem(415,"需要 JSON 数据。");
+  return readJson(await (await bodyBlob(request,jsonLimit)).text());
 }
 
-async function write(db,actor,data,post) {
+async function attachmentPayload(request) {
+  const body = await bodyBlob(request,attachmentLimit + 65536);
+  const response = new Response(body,{headers:{"Content-Type":request.headers.get("Content-Type")}});
+  let form;
+  try { form = await response.formData(); } catch { throw new Problem(400,"无法读取发言附件。"); }
+  const entry = form.get("content"), files = form.getAll("attachment");
+  if (typeof entry !== "string" || form.getAll("content").length !== 1 || files.length !== 1 || !(files[0] instanceof File)) {
+    throw new Problem(400,"每条发言可上传一个文件。");
+  }
+  if (new TextEncoder().encode(entry).length>jsonLimit) throw new Problem(413,"提交内容过长。");
+  return {data:readJson(entry), file:files[0]};
+}
+
+async function allowance(db, id) {
+  const window=Math.floor(Date.now()/60000);
+  const {count}=await db.prepare(`INSERT INTO limits(owner,"window",count) VALUES(?,?,1) ON CONFLICT(owner) DO UPDATE SET
+    count=CASE WHEN limits."window"<>excluded."window" THEN 1 WHEN limits.count<25 THEN limits.count+1 ELSE 25 END,
+    "window"=excluded."window" RETURNING count`).bind(id,window).first();
+  if (count>24) throw new Problem(429,"操作较频繁，请稍后再试。");
+}
+
+function readPolicy(data) {
+  if (data.policy == null) return null;
+  const input=data.policy;
+  if (typeof input!=="object" || Array.isArray(input)) throw new Problem(400,"请检查政策出处。");
+  const school=textField(input,"school",60), department=textField(input,"department",60);
+  const cohort=textField(input,"cohort",20), source=safeWebUrl(textField(input,"source",512),true);
+  if (!source) throw new Problem(400,"政策出处请填写有效的 HTTPS 网页链接。");
+  return {school,department,cohort,source};
+}
+
+async function write(db,actor,data,post,file,store) {
   const token=textField(data,"token",128);
   const previous=post
     ? db.prepare("SELECT id,decision,reason FROM replies WHERE owner=? AND post=? AND token=?").bind(actor.id,post.id,token)
     : db.prepare("SELECT id,decision,reason FROM posts WHERE owner=? AND token=?").bind(actor.id,token);
   const known=await previous.first();
   if (known) return known;
-  await allowance(db,actor.id);
   const body=textField(data,"body",post ? 1200 : 4000);
   const title=post ? "" : textField(data,"title",90);
   const resource=reference(data.resource,seed.resources);
-  const verdict=moderate(title,body);
-  if (verdict.decision==="revise") throw new Problem(422,verdict.reason);
+  const policy=post ? null : readPolicy(data);
+  const attachment=file ? await inspectAttachment(file) : null;
+  const verdict=moderate(title,body,attachment?.name ?? "",...Object.values(policy ?? {}));
+  if (verdict.decision!=="allow") throw new Problem(422,verdict.reason);
   const id=(post?"r-":"p-")+crypto.randomUUID(), date=new Date().toISOString();
-  const base=[id,actor.role,actor.name,actor.id,date,body,resource,token,verdict.decision,verdict.reason];
+  const author=await ownProfile(db,actor);
+  const base=[id,actor.role,author.name,actor.id,date,body,resource,token];
+  const material=attachment ? JSON.stringify(attachment) : null;
+  const access=memberBindings(actor);
   let insert;
   if (post) {
-    const parent=data.parent ?? null;
-    if (parent!==null && (typeof parent!=="string" || !await db.prepare(
-      "SELECT id FROM replies WHERE id=? AND post=? AND decision='allow'").bind(parent,post.id).first())) throw new Problem(404,"回复对象不存在。");
-    insert=db.prepare(`INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent);
+    const parent=data.parent == null ? null : textField(data,"parent",128);
+    insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
+      SELECT ?,?,?,?,?,?,?,?,'allow','',?,?,?,?
+      WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts WHERE id=? AND decision='allow')
+        AND (CAST(? AS text) IS NULL OR ? IN (SELECT id FROM public_replies WHERE post=?))
+      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,date,...access,post.id,parent,parent,post.id);
   } else {
     const type=textField(data,"type",32);
     if (!Object.hasOwn(seed.types,type)) throw new Problem(400,"请选择内容类型。");
     if (seed.types[type].role && actor.role!==seed.types[type].role) throw new Problem(403,"当前账号不能发布此类型。");
-    insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner,token) DO NOTHING`).bind(...base,title,type,reference(data.circle,seed.circles));
+    const circle = data.circle == null || data.circle === "" ? null : textField(data,"circle",64);
+    if (circle && !await db.prepare("SELECT id FROM circles WHERE id=?").bind(circle).first()) {
+      throw new Problem(400,"请选择已有圈子。");
+    }
+    insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle,policy,attachment,published)
+      SELECT ?,?,?,?,?,?,?,?,'allow','',?,?,?,?,?,? WHERE ${activeMember} ON CONFLICT(owner,token) DO NOTHING`)
+      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,date,...access);
   }
-  const [,result]=await db.batch([insert,previous]);
-  return result.results[0];
+  if (attachment) {
+    if (!store) throw new Problem(503,"附件存储暂未连接。");
+    try {
+      await store.put(id,new Uint8Array(await file.arrayBuffer()));
+    } catch (error) {
+      await discardAttachment(store,id);
+      throw error;
+    }
+  }
+  let published;
+  try {
+    const [,result]=await db.batch([insert,previous]);
+    published=result.results[0];
+  } catch (error) {
+    if (!attachment) throw error;
+    let committed;
+    try { committed=await previous.first(); } catch { /* Retain the upload until the database state is known. */ }
+    if (committed !== undefined && committed?.id!==id) await discardAttachment(store,id);
+    if (committed) return committed;
+    throw error;
+  }
+  if (attachment && published?.id!==id) await discardAttachment(store,id);
+  if (!published) throw new Problem(409,"发言资格或回复对象已变化，请刷新后再试。");
+  return published;
 }
 
-async function moderateQueue(db, actor, id, data) {
-  if (!actor?.reviewer) throw new Problem(403,"仅限审核人员。");
-  if (!id) return (await db.prepare(`SELECT id,title,body,reason FROM posts WHERE decision='review'
-    UNION ALL SELECT r.id,p.title,r.body,r.reason FROM replies r JOIN posts p ON p.id=r.post WHERE r.decision='review'
-    LIMIT 100`).all()).results;
-  if (!["allow","revise"].includes(data.verdict)) throw new Problem(400,"请选择审核结果。");
-  const table=id.startsWith("r-") ? "replies" : "posts";
-  const reason=data.verdict==="allow" ? "复核通过。" : "请补充依据或遮盖可识别个人的信息后重新发表。";
-  const result=await db.prepare(`UPDATE ${table} SET decision=?,reason=?,reviewed=1 WHERE id=? AND decision='review'`)
-    .bind(data.verdict,reason,id).run();
-  if (!result.meta.changes) throw new Problem(409,"此项已处理或不存在。");
-  return {decision:data.verdict};
+async function createCircle(db,actor,data) {
+  const name = textField(data,"name",30).normalize("NFKC").replace(/[\s\p{Cf}]+/gu," ").trim();
+  const key = circleNameKey(name);
+  if ([...key].length < 2 || [...name].length > 30) throw new Problem(400,"圈子名称请填写 2 到 30 个字。");
+  const description = data.description == null || (typeof data.description === "string" && !data.description.trim())
+    ? "" : textField(data,"description",120);
+  const verdict = moderate(name,description);
+  if (verdict.decision !== "allow") throw new Problem(422,verdict.reason);
+
+  const id = "c-" + crypto.randomUUID();
+  const created = await db.prepare(`INSERT INTO circles(id,name,name_key,description,owner)
+    SELECT ?,?,?,?,? WHERE ${activeMember}
+    ON CONFLICT(name_key) DO NOTHING RETURNING id,name,description`)
+    .bind(id,name,key,description,actor.id,...memberBindings(actor)).first();
+  if (!created) {
+    await requireMember(db,actor);
+    throw new Problem(409,"已有同名圈子，可以直接进入讨论。");
+  }
+  return circleView(created);
+}
+
+async function postAction(db, actor, id, action, data) {
+  if (["withdraw","hide","report"].includes(action)) return json(await handleContent(db,actor,id,action,data));
+  const post=await getPost(db,id);
+  if (action==="save") {
+    if (typeof data.saved!=="boolean") throw new Problem(400,"请选择收藏状态。");
+    await db.prepare(data.saved?"INSERT INTO saves(owner,post) VALUES(?,?) ON CONFLICT(owner,post) DO NOTHING":"DELETE FROM saves WHERE owner=? AND post=?")
+      .bind(actor.id,post.id).run();
+    return json({saved:data.saved});
+  }
+  if (post.type!=="question" || post.owner!==actor.id) throw new Problem(403,"只有提问者能采纳回答。");
+  const answer=textField(data,"replyId",128);
+  const result=await db.prepare(`UPDATE posts SET accepted=? WHERE id=? AND decision='allow' AND EXISTS
+    (SELECT 1 FROM replies WHERE id=? AND post=? AND parent IS NULL AND decision='allow' AND owner IS DISTINCT FROM ?)`)
+    .bind(answer,post.id,answer,post.id,actor.id).run();
+  if (!result.meta.changes) throw new Problem(400,"请选择其他同学在本帖中的公开回答。");
+  return json({accepted:answer});
 }
 
 export async function api(request,env) {
   try {
     const path=new URL(request.url).pathname, db=env.DB;
-    const actor=await identity(request,env);
-    const review=/^\/api\/community\/review(?:\/([pr]-[\w-]+))?$/.exec(path);
-    if (request.method==="GET" && path==="/api/community") {
-      await ready(db); return json(await snapshot(db,actor));
+    const usesNavigation = env.COMMUNITY_AUTH === "supabase";
+    const examples = !usesNavigation && env.YIMEN_PREVIEW_ACCOUNTS === "1";
+    if (usesNavigation && request.method === "POST" && (path === root+"/login" || path === root+"/logout")) {
+      if (new URL(request.url).protocol !== "https:") throw new Problem(400,"请通过 HTTPS 打开社区。");
+      const fields = await payload(request);
+      if (path === root+"/logout") return withNavigationCookies(json({signedOut:true}),await signOutOfNavigation(request,env));
+      return withNavigationCookies(json({signedIn:true}),await signInWithNavigation(env,fields));
     }
-    if (request.method==="GET" && review && !review[1]) return json(await moderateQueue(db,actor));
+    const readingSnapshot = request.method==="GET" && path===root;
+    const session = usesNavigation ? await navigationSession(request,env,readingSnapshot) : null;
+    const actor=await identity(request,env,session?.user);
+    if (readingSnapshot) {
+      const access = actor && await membership(db,actor);
+      if (access && !usesNavigation) await ready(db,examples);
+      const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
+      return withNavigationCookies(json(await snapshot(db,actor,access,authMode)),session?.cookies ?? []);
+    }
+    if (request.method==="GET" && path==="/api/community/review") {
+      const queue = await reviewQueue(db,actor);
+      return json({...queue,mentorAccess:await mentorPilotStatus(db,env)});
+    }
+    const profile = /^\/api\/community\/profiles\/([a-f0-9-]{36})$/.exec(path);
+    const avatar = /^\/api\/community\/avatars\/([a-f0-9-]{36})$/.exec(path);
+    const attachment = /^\/api\/community\/posts\/([\w-]+)(?:\/replies\/([\w-]+))?\/attachment$/.exec(path);
+    if (request.method==="GET" && (profile || avatar || attachment)) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      if (attachment) return await downloadAttachment(db,env.ATTACHMENTS,attachment[1],attachment[2]);
+      return profile ? json(await readProfile(db,profile[1])) : await readAvatar(db,env.AVATARS,avatar[1]);
+    }
     if (request.method!=="POST") throw new Problem(404,"接口不存在。");
-    if (!actor) throw new Problem(401,"使用 ChatGPT 登录后即可发言。");
-    const data=await payload(request);
-    await ready(db);
-    if (review?.[1]) return json(await moderateQueue(db,actor,review[1],data));
-    if (path==="/api/community/posts") return json(await write(db,actor,data),201);
-    const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept)$/.exec(path);
-    if (!match) throw new Problem(404,"接口不存在。");
-    const post=await getPost(db,match[1]);
-    if (match[2]==="replies") return json(await write(db,actor,data,post),201);
-    if (match[2]==="save") {
-      if (typeof data.saved!=="boolean") throw new Problem(400,"请选择收藏状态。");
-      await db.prepare(data.saved?"INSERT OR IGNORE INTO saves(owner,post) VALUES(?,?)":"DELETE FROM saves WHERE owner=? AND post=?")
-        .bind(actor.id,post.id).run();
-      return json({saved:data.saved});
+    if (!actor) throw new Problem(401,"请先登录社区。");
+    if (path===root+"/profile/avatar") {
+      requireSameOrigin(request);
+      if (contentType(request) !== "image/png") {
+        throw new Problem(415,"请上传处理后的 PNG 头像。");
+      }
+      await requireMember(db,actor);
+      await allowance(db,actor.id);
+      const bytes = new Uint8Array(await (await bodyBlob(request,avatarLimit)).arrayBuffer());
+      return json(await saveAvatar(db,env.AVATARS,actor,bytes));
     }
-    if (post.type!=="question" || post.owner!==actor.id) throw new Problem(403,"只有提问者能采纳回答。");
-    const answer=textField(data,"replyId",128);
-    const result=await db.prepare(`UPDATE posts SET accepted=? WHERE id=? AND EXISTS
-      (SELECT 1 FROM replies WHERE id=? AND post=? AND parent IS NULL AND decision='allow' AND owner IS NOT ?)`)
-      .bind(answer,post.id,answer,post.id,actor.id).run();
-    if (!result.meta.changes) throw new Problem(400,"请选择其他同学在本帖中的公开回答。");
-    return json({accepted:answer});
+    const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
+    const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
+    const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|withdraw|hide|report)$/.exec(path);
+    if (!review && !report && !match && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
+      throw new Problem(404,"接口不存在。");
+    }
+    const publishing=path===root+"/posts" || match?.[2]==="replies";
+    const withFile=publishing && contentType(request)==="multipart/form-data";
+    if (withFile) {
+      requireSameOrigin(request);
+      await requireMember(db,actor);
+      await allowance(db,actor.id);
+    }
+    const {data,file}=withFile ? await attachmentPayload(request) : {data:await payload(request)};
+    if (!withFile) await allowance(db,actor.id);
+    if (!usesNavigation) await ready(db,examples);
+    if (path===root+"/verify") return json(await confirmCode(db,actor,data));
+    if (path===root+"/invite") return json(await issueCode(db,actor,data,env));
+    if (review) return json(await reviewItem(db,actor,review[1],data));
+    if (report) return json(await dismissReport(db,actor,report[1]));
+    if (!withFile && match?.[2] !== "hide") await requireMember(db,actor);
+    if (path===root+"/profile") return json(await editProfile(db,actor,data));
+    if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
+    if (publishing) {
+      const post=match ? await getPost(db,match[1]) : null;
+      return json(await write(db,actor,data,post,file,env.ATTACHMENTS),201);
+    }
+    return await postAction(db,actor,match[1],match[2],data);
   } catch (error) {
     if (error instanceof Problem) return json({error:error.message},error.status);
     console.error("Community storage request failed", error.name);
