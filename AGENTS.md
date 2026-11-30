@@ -6,7 +6,7 @@ Vite + React 18 SPA (Simplified-Chinese UI), deployed to **GitHub Pages** (stati
 
 - `npm run dev` — Vite dev server. Requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env.local` (gitignored, present locally); `src/services/supabase.js` throws at import if they are missing.
 - `npm run build` — production build (root base path). `npm run build:pages` — GitHub Pages build (`VITE_BASE=/yishen-navigation/` + `404.html` fallback + `.nojekyll`). Both are what CI/Pages run; use `build:pages` to verify Pages-specific changes.
-- `npm test` — Node test runner over `src/services/*.test.js`.
+- `npm test` — Node test runner over `src/services/*.test.js` and `shared/*.test.js`.
 - `npm run worker:smoke` — runs the Cloudflare Worker entry (`workers/index.mjs`) in-process and checks routes, CORS, `data-proxy`, and the MCP endpoint against real Supabase (reads `.env.local`).
 - `npm run worker:dev` / `npm run worker:deploy` — `wrangler dev` / `wrangler deploy` (wrangler is not a devDependency; `npx` fetches it).
 - `node scripts/mcp-smoke.mjs --local` (or `npm run mcp:smoke -- --local`) — offline smoke test of the MCP server. Pass a Worker URL instead of `--local` to test the live endpoint. See `docs/mcp.md`.
@@ -28,4 +28,6 @@ Vite + React 18 SPA (Simplified-Chinese UI), deployed to **GitHub Pages** (stati
 - Auth is email-based under the hood: usernames are normalized to `username@nav.local` for Supabase auth (`src/services/auth.js`). A public `RegisterPage` exists even though `docs/project.md` says accounts are admin-created.
 - Password recovery works off a *real* contact stored in `profiles.email` / `profiles.phone` (not the `@nav.local` pseudo-email), bound via the `bind_contact()` SECURITY DEFINER RPC. Email codes go out through `netlify/functions/password-reset.mjs`; the SMS branch is intentionally stubbed to a 503 "部署中". Setup and Aliyun DirectMail env vars: `docs/password-reset.md`.
 - **Secrets policy (#147)**: every `VITE_*` env var is bundled into the public JS and must be treated as public information — never put real secrets there. Server-only secrets (`SUPABASE_SERVICE_ROLE_KEY`, mail/LLM provider keys) live only in Netlify environment variables, never in `.env*` files that could be committed.
+- **Shared rules (`shared/`)**: logic used by both the main site (`src/`) and the community (`community-demo/`) lives in root `shared/` as dependency-free ES modules, and both sides import it — never copy it. `shared/nickname.js` is the single nickname rule (trim, NFC, ≤30 chars, no Unicode Cc/Cf); `supabase/migrations/20261130000200_profile_nickname_check.sql` mirrors it as a DB trigger, so change both together.
+- Display names: `profiles.username` is the user-editable nickname shown everywhere (works, comments, ideas, header); it is not the login name (that is the Auth email `name@nav.local`). Read it through `getDisplayName` in `src/services/display-name.js`, which falls back to the login name.
 - Git/GitHub flow on `main`; branches named `feat/xxx` or `fix/xxx`; PRs use `Closes #issue`.
