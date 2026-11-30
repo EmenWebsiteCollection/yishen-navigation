@@ -470,7 +470,7 @@ function App() {
 
   return <>
     {demo && <div className="ym-co ym-co-demo-bar">
-      <span><strong>D9 公开试玩</strong>　使用模拟身份，刷新恢复示例。</span>
+      <span><strong>内部测试</strong>　使用模拟身份，刷新恢复示例。</span>
       <button className="ym-co-secondary" type="button" onClick={() => signIn()}>切换模拟身份</button>
     </div>}
     <CommunityShell state={state} view={view} query={route.query} order={route.order} postId={route.postId} highlights={highlights}
