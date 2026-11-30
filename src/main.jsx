@@ -5,8 +5,8 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 
 // GitHub Pages 项目站点部署在子路径（如 /yishen-navigation/），
-// 用 Vite 的 BASE_URL 作为路由 basename，保证深链接与刷新正常。
-const basename = import.meta.env.BASE_URL.replace(/\/$/, '') || '/';
+// 保留 BASE_URL 末尾的斜杠，首页带查询参数时也能直接刷新。
+const basename = import.meta.env.BASE_URL;
 import './styles/global.css';
 import './styles/responsive.css';
 

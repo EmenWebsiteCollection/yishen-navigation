@@ -11,6 +11,7 @@ const NAV_LINKS = [
   { to: '/', label: '首页' },
   { to: '/ideas', label: '灵感' },
   { to: '/discover', label: '发现' },
+  { to: '/forum', label: '论坛' },
   { to: '/about', label: '关于' },
   { to: '/changelog', label: '更新记录' },
   { to: '/contact', label: '联系我们' },
