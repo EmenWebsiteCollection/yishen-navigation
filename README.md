@@ -7,8 +7,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-active-brightgreen" alt="状态" />
-  <img src="https://img.shields.io/github/license/your-org/your-repo" alt="许可证" />
-  <img src="https://img.shields.io/github/v/release/your-org/your-repo" alt="版本" />
+  <img src="https://img.shields.io/github/license/EmenWebsiteCollection/yishen-navigation" alt="许可证" />
+  <img src="https://img.shields.io/github/v/release/EmenWebsiteCollection/yishen-navigation" alt="版本" />
   <img src="https://img.shields.io/badge/deploy-GitHub%20Pages-blue" alt="GitHub Pages 部署" />
 </p>
 
@@ -191,7 +191,6 @@ node scripts/mcp-smoke.mjs https://yishen-api.<子域>.workers.dev   # 线上实
 ```
 
 接入配置、工具参数、架构与排障：**[docs/mcp.md](docs/mcp.md)**
-> 部署步骤、Worker 密钥与 CORS 配置见 **[docs/deploy-github-pages.md](docs/deploy-github-pages.md)**。
 
 ---
 
