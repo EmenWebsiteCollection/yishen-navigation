@@ -300,6 +300,7 @@ export function HomePage() {
 
   const buildListParams = (overrides = {}) => {
     const params = {};
+    if (searchParams.get("home") === "classic") params.home = "classic";
     if (overrides.page !== undefined) params.page = String(overrides.page);
     else if (currentPage !== 1 || searchParams.has("page")) params.page = String(currentPage);
 

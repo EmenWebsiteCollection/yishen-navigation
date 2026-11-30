@@ -3,7 +3,7 @@ import React, { Suspense } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "./hooks/useAuth.js";
 // 首屏页面保持同步加载，其余页面按需懒加载（路由级 code-split）
-import { HomePage } from "./pages/HomePage.jsx";
+import { HomeEntryPage } from "./pages/HomeEntryPage.jsx";
 import { lazyWithRetry } from "./lib/lazyRetry.js";
 
 const CreateWebsitePage = lazyWithRetry(
@@ -58,6 +58,10 @@ const DiscoverPage = lazyWithRetry(
   () => import("./pages/DiscoverPage.jsx"),
   { exportName: "DiscoverPage", sourcePath: "src/pages/DiscoverPage.jsx" },
 );
+const ForumPage = lazyWithRetry(
+  () => import("./pages/ForumPage.jsx"),
+  { exportName: "ForumPage", sourcePath: "src/pages/ForumPage.jsx" },
+);
 const WorkMapPage = lazyWithRetry(
   () => import("./pages/WorkMapPage.jsx"),
   { exportName: "WorkMapPage", sourcePath: "src/pages/WorkMapPage.jsx" },
@@ -106,11 +110,12 @@ function AnimatedRoutes() {
       <RouteErrorBoundary>
         <Suspense fallback={<RouteFallback />}>
           <Routes location={location}>
-            <Route path="/" element={<HomePage />} />
+            <Route path="/" element={<HomeEntryPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/website/:id" element={<WebsiteDetailPage />} />
             <Route path="/work/:id/map" element={<WorkMapPage />} />
             <Route path="/discover" element={<DiscoverPage />} />
+            <Route path="/forum" element={<ForumPage />} />
             <Route
               path="/website/:id/edit"
               element={

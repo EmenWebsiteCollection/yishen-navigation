@@ -1,0 +1,230 @@
+.ym-home-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 0 auto 14px;
+}
+
+.ym-home-toolbar-overview,
+.ym-home-overview {
+  width: min(100%, 1120px);
+  margin-inline: auto;
+}
+
+.ym-home-toolbar-overview {
+  justify-content: space-between;
+}
+
+.ym-home-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: clamp(4px, 2vw, 18px);
+}
+
+.ym-home-section-nav a,
+.ym-home-switch {
+  padding: 8px 11px;
+  color: var(--ym-text-secondary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 10px;
+}
+
+.ym-home-section-nav a:hover,
+.ym-home-switch:hover {
+  color: var(--ym-text-primary);
+  background: var(--ym-bg-subtle);
+}
+
+.ym-home-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  border: 1px solid var(--ym-border);
+  background: var(--ym-bg-card);
+  cursor: pointer;
+}
+
+.ym-home-switch span {
+  font-size: 19px;
+  line-height: 1;
+}
+
+.ym-home-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  padding: clamp(24px, 5vw, 58px);
+  border: 1px solid var(--ym-border);
+  border-radius: 24px;
+  background: radial-gradient(ellipse at 91% 22%, color-mix(in srgb, var(--ym-accent) 22%, transparent), transparent 55%), var(--ym-bg-card);
+}
+
+.ym-home-intro > div {
+  min-width: 0;
+}
+
+.ym-home-intro h1 {
+  margin: 0;
+  font-family: var(--ym-font-display);
+  font-size: clamp(30px, 5vw, 57px);
+  line-height: 1.15;
+  letter-spacing: -0.045em;
+}
+
+.ym-home-intro p {
+  margin: 13px 0 24px;
+  color: var(--ym-text-secondary);
+  font-size: clamp(14px, 1.8vw, 17px);
+  line-height: 1.65;
+}
+
+.ym-home-intro img {
+  width: clamp(72px, 11vw, 132px);
+  height: auto;
+  aspect-ratio: 1;
+  flex: none;
+  object-fit: cover;
+  border-radius: 25%;
+  border: 4px solid var(--ym-bg-card);
+}
+
+.ym-home-intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.ym-home-intro-actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ym-home-intro-primary {
+  color: var(--ym-bg-card);
+  background: var(--ym-text-primary);
+}
+
+.ym-home-intro-secondary {
+  color: var(--ym-text-primary);
+  background: var(--ym-bg-card);
+  border: 1px solid var(--ym-border);
+}
+
+.ym-home-intro-actions a:hover {
+  box-shadow: 0 0 0 2px var(--ym-accent);
+}
+
+.ym-home-overview-section {
+  margin-top: clamp(28px, 4vw, 46px);
+  scroll-margin-top: 112px;
+}
+
+.ym-home-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.ym-home-section-heading h2 {
+  margin: 0;
+  font-size: clamp(20px, 2.4vw, 26px);
+}
+
+.ym-home-all-link {
+  color: var(--ym-text-secondary);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 600;
+  padding-block: 6px;
+}
+
+.ym-home-all-link:hover {
+  color: var(--ym-text-primary);
+  text-decoration: underline;
+}
+
+.ym-home-overview-grid,
+.ym-home-overview-ideas {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ym-home-overview-ideas {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ym-home-preview-status,
+.ym-home-discovery-link {
+  margin: 0;
+  padding: 18px;
+  color: var(--ym-text-secondary);
+  border: 1px solid var(--ym-border);
+  background: var(--ym-bg-card);
+  border-radius: 12px;
+}
+
+.ym-home-discovery-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  color: var(--ym-text-primary);
+  text-decoration: none;
+}
+
+.ym-home-discovery-link:hover {
+  border-color: var(--ym-accent);
+}
+
+.ym-home-discovery-arrow,
+.ym-home-discovery-detail {
+  color: var(--ym-text-secondary);
+}
+
+.ym-home-discovery-detail {
+  grid-column: 1 / -1;
+  font-size: 14px;
+}
+
+@media (max-width: 700px) {
+  .ym-home-overview-grid,
+  .ym-home-overview-ideas {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (max-width: 520px) {
+  .ym-home-intro {
+    gap: 12px;
+    padding: 20px 16px;
+  }
+
+  .ym-home-intro img {
+    width: 50px;
+    align-self: flex-start;
+  }
+
+  .ym-home-intro-actions a {
+    padding-inline: 10px;
+  }
+
+  .ym-home-overview-ideas {
+    grid-template-columns: 1fr;
+  }
+}
