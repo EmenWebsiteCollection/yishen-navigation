@@ -4,7 +4,7 @@
 # 部署：
 #   npx wrangler login          # 首次登录
 #   npm run worker:deploy       # 发布
-#   npm run worker:secrets      # 查看要配哪些密钥（逐个 wrangler secret put）
+#   密钥配置：npx wrangler secret put <名字>（清单见 docs/deploy-github-pages.md）
 #
 # 本地调试：
 #   npm run worker:dev          # http://localhost:8787
