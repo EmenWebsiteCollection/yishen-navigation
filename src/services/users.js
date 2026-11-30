@@ -120,6 +120,12 @@ export const bindContact = async ({ email, phone } = {}) => {
   return data;
 };
 
+export const getMyRecoveryContactStatus = async () => {
+  const { data, error } = await supabase.rpc('get_my_recovery_contact_status');
+  if (error) throw error;
+  return data;
+};
+
 /**
  * 创作者统计（只统计公开作品）
  * @param {string} userId

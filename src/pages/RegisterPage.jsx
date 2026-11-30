@@ -1,5 +1,6 @@
 // src/pages/RegisterPage.jsx
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { register } from '../services/auth.js';
 import { bindContact } from '../services/users.js';
 import '../styles/global.css';
@@ -7,7 +8,7 @@ import { AccountOtpForm } from '../components/AccountOtpForm.jsx';
 import { accountOtpEnabled } from '../services/accountOtp.js';
 
 export function RegisterPage({ onSuccess, onBackToLogin }) {
-  if (!accountOtpEnabled) return <LegacyRegisterPage onSuccess={onSuccess}/>;
+  if (!accountOtpEnabled) return <LegacyRegisterPage onSuccess={onSuccess} onBackToLogin={onBackToLogin} />;
   return <div>
     <h2>注册依门</h2>
     <p className="ym-account-note">任选一种方式。已有账号请先登录，再到个人中心绑定，不要重开一个空账号。</p>
@@ -18,7 +19,7 @@ export function RegisterPage({ onSuccess, onBackToLogin }) {
   </div>;
 }
 
-function LegacyRegisterPage({ onSuccess }) {
+function LegacyRegisterPage({ onSuccess, onBackToLogin }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -26,6 +27,7 @@ function LegacyRegisterPage({ onSuccess }) {
   const [phone, setPhone] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [contactNotice, setContactNotice] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
@@ -54,12 +56,17 @@ function LegacyRegisterPage({ onSuccess }) {
     try {
       const data = await register(username, password);
       setSuccess(true);
-      // 可选：绑定邮箱/手机，供找回密码使用（注册后已自动登录时生效）
-      if ((email.trim() || phone.trim()) && data?.user?.id) {
+      const contact = { email: email.trim(), phone: phone.trim() };
+      if (contact.email || contact.phone) {
+        if (!data?.session?.user?.id || data.session.user.id !== data?.user?.id) {
+          setContactNotice({ signedIn: false });
+          return;
+        }
         try {
-          await bindContact({ email: email.trim(), phone: phone.trim() });
-        } catch (e) {
-          console.warn('绑定联系方式失败（可稍后在个人资料中补充）:', e.message);
+          await bindContact(contact);
+        } catch {
+          setContactNotice({ signedIn: true });
+          return;
         }
       }
       if (onSuccess) onSuccess();
@@ -93,7 +100,24 @@ function LegacyRegisterPage({ onSuccess }) {
           animation: 'ym-fade-in var(--ym-transition) forwards',
         }}>
           <p style={{ fontWeight: '500' }}>✅ 注册成功！</p>
-          <p style={{ fontSize: '14px', marginTop: '4px' }}>请关闭弹窗，然后使用您的用户名和密码登录。</p>
+          {contactNotice ? (
+            <>
+              <p role="alert" className="ym-account-note">
+                {contactNotice.signedIn
+                  ? '联系方式未保存，可前往账号安全重新填写。'
+                  : '本次未保存联系方式。请先登录，再到个人中心的账号安全页面补绑。'}
+              </p>
+              {contactNotice.signedIn ? (
+                <Link className="ym-btn ym-btn-sm" to="/profile?tab=settings" onClick={onSuccess}>
+                  前往账号安全
+                </Link>
+              ) : onBackToLogin && (
+                <button className="ym-btn ym-btn-sm" type="button" onClick={onBackToLogin}>返回登录</button>
+              )}
+            </>
+          ) : (
+            <p style={{ fontSize: '14px', marginTop: '4px' }}>请关闭弹窗，然后使用您的用户名和密码登录。</p>
+          )}
         </div>
       ) : (
         <form onSubmit={handleSubmit}>
