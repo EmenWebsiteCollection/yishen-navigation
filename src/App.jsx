@@ -42,6 +42,10 @@ const ContactPage = lazyWithRetry(
   () => import("./pages/ContactPage.jsx"),
   { exportName: "ContactPage", sourcePath: "src/pages/ContactPage.jsx" },
 );
+const NotFoundPage = lazyWithRetry(
+  () => import("./pages/NotFoundPage.jsx"),
+  { exportName: "NotFoundPage", sourcePath: "src/pages/NotFoundPage.jsx" },
+);
 const IdeaListPage = lazyWithRetry(
   () => import("./pages/IdeaListPage.jsx"),
   { exportName: "IdeaListPage", sourcePath: "src/pages/IdeaListPage.jsx" },
@@ -156,7 +160,7 @@ function AnimatedRoutes() {
             <Route path="/about" element={<AboutPage />} />
             <Route path="/changelog" element={<ChangelogPage />} />
             <Route path="/contact" element={<ContactPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>
       </RouteErrorBoundary>
