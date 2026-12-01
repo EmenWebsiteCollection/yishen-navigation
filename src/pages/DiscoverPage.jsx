@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth.js';
 import { getDiscoveryRail, getRandomWork } from '../services/discovery.js';
+import { initialDiscoveryState, discoveryLoadReducer, discoveryView } from '../services/discovery-load-state.js';
 import { DISCOVERY_RAILS } from '../services/discovery-logic.js';
 import { WorkCard } from '../components/WorkCard.jsx';
 import { PageHero } from '../components/PageHero.jsx';
@@ -13,44 +14,46 @@ export function DiscoverPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rail = searchParams.get('rail') || 'latest';
   const tag = searchParams.get('tag') || '';
-  const [works, setWorks] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [seen, setSeen] = useState([]);
+  const [result, dispatch] = useReducer(discoveryLoadReducer, initialDiscoveryState);
+  const requestId = useRef(0);
+  const userId = user?.id || null;
+  const queryKey = JSON.stringify([rail, tag, userId]);
+  const { works, seen, error } = result;
+  const view = discoveryView(result, queryKey);
+  const loading = view === 'loading' || result.loading;
   const [randomWork, setRandomWork] = useState(null);
   const [randomLoading, setRandomLoading] = useState(false);
   const [randomHint, setRandomHint] = useState('');
   const visibleRails = DISCOVERY_RAILS.filter((item) => !item.requiresAuth || Boolean(user));
 
   const loadRail = useCallback(async (railId, append = false) => {
+    const id = ++requestId.current;
+    dispatch({ type: 'start', id, key: queryKey, append });
     try {
-      setLoading(true);
-      setError(null);
       const list = await getDiscoveryRail(railId, {
-        userId: user?.id || null,
+        userId,
         limit: PAGE_SIZE,
         excludeIds: append ? seen : [],
       });
       const filtered = tag
         ? list.filter((work) => (work.tags || []).some((item) => item.toLowerCase() === tag.toLowerCase()))
         : list;
-      setWorks((previous) => (append ? [...previous, ...filtered] : filtered));
-      setSeen((previous) => [...previous, ...filtered.map((work) => work.id)]);
+      dispatch({ type: 'success', id, works: filtered });
     } catch (err) {
       console.error(err);
-      setError('加载失败，请稍后重试。');
-    } finally {
-      setLoading(false);
+      dispatch({ type: 'failure', id, error: '加载失败，请稍后重试。' });
     }
-  }, [user, tag, seen]);
+  }, [userId, tag, seen, queryKey]);
 
   useEffect(() => {
-    setSeen([]);
-    setWorks([]);
     loadRail(rail, false);
+    return () => {
+      // 清理时立即作废请求，避免切换入口或卸载后的旧响应覆盖新结果。
+      dispatch({ type: 'invalidate', id: ++requestId.current });
+    };
     // loadRail 会随已浏览作品变化，仅在入口条件改变时重新加载。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rail, tag, user]);
+  }, [rail, tag, userId]);
 
   const handleRandom = async () => {
     if (randomLoading) return;
@@ -141,9 +144,14 @@ export function DiscoverPage() {
           </div>
         )}
 
-        {error ? (
-          <div className="ym-alert ym-alert-error">{error}</div>
-        ) : works.length === 0 ? (
+        {view === 'loading' ? (
+          <div className="ym-empty" role="status" aria-live="polite">正在加载作品…</div>
+        ) : view === 'error' ? (
+          <div className="ym-alert ym-alert-error" role="alert">
+            {error}
+            <button type="button" className="ym-btn ym-btn-sm" onClick={() => loadRail(rail, works.length > 0)}>重试</button>
+          </div>
+        ) : view === 'empty' ? (
             <div className="ym-empty">
               <h3>{rail === 'zero_comment' ? '当前没有零评论作品' : '这个入口暂时还没有作品'}</h3>
               <p>{rail === 'zero_comment' ? '说明大家都在被认真回应。' : '发布你的第一件作品，让它在这里被看见。'}</p>
