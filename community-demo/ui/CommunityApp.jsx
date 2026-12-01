@@ -441,6 +441,10 @@ function App() {
     await request('/api/community/posts/'+current.id+'/accept',{replyId});
     await sync();
   }
+  async function lock(locked) {
+    await request('/api/community/posts/'+current.id+'/lock',{locked});
+    await sync();
+  }
   function showReview() { if (route.screen !== 'review') go('/review',{}); }
   async function manageInvitation(fields) {
     const result = await request('/api/community/invite',fields);
@@ -568,7 +572,7 @@ function App() {
       uploadAvatar={image => saveProfile('/api/community/profile/avatar',image)}/>;
 
     if (current) return <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
-      onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept}
+      onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onLock={lock}
       onContent={contentAction} onVerify={openVerification} onProfile={openProfile}
       onLogin={target => signIn({kind:'reply',target})}
       onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/>;

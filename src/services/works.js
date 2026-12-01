@@ -6,6 +6,7 @@ import { isDataProxyEnabled, dataProxyFetch } from './dataProxy.js';
 import { normalizeTagList } from './discovery-logic.js';
 import { createRevisionSnapshot, isRevisionsSupported } from './revisions.js';
 import { getPartitionLabel } from './partitions.js';
+import { summarizeFavoriteWorks } from './favorite-works.js';
 
 // ========== 常量 ==========
 export const WORK_TYPES = [
@@ -971,9 +972,7 @@ export const getMyFavoriteWorks = async (userId) => {
     .eq('user_id', userId)
     .order('created_at', { ascending: false });
   if (error) throw error;
-  return (data || [])
-    .filter((f) => f.works)
-    .map((f) => ({ favorite_id: f.id, favorited_at: f.created_at, work: mapWork(f.works) }));
+  return summarizeFavoriteWorks(data, mapWork);
 };
 
 // ========== 分组 ==========

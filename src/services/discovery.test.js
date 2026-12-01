@@ -4,6 +4,7 @@ import assert from 'node:assert';
 import { test } from 'node:test';
 import {
   normalizeTagList,
+  singleTagArray,
   wilsonLowerBound,
   overlapScore,
   dedupeByAuthor,
@@ -30,6 +31,11 @@ ok('标签清洗：超长抛错', () => {
 ok('标签清洗：非数组返回空', () => {
   assert.deepStrictEqual(normalizeTagList(null), []);
   assert.deepStrictEqual(normalizeTagList(undefined), []);
+});
+
+ok('标签查询：完整匹配一个含逗号、引号和反斜杠的标签', () => {
+  assert.strictEqual(singleTagArray('AI辅助'), '{"AI辅助"}');
+  assert.strictEqual(singleTagArray('学习,"资料"\\原稿'), '{"学习,\\"资料\\"\\\\原稿"}');
 });
 
 // ---------- wilsonLowerBound ----------

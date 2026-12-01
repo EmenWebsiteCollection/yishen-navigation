@@ -95,6 +95,7 @@ async function write(db,actor,data,post,file,store) {
     : db.prepare("SELECT id,decision,reason FROM posts WHERE owner=? AND token=?").bind(actor.id,token);
   const known=await previous.first();
   if (known) return known;
+  if (post?.locked) throw new Problem(409,lockNotice[post.locked]);
   const body=textField(data,"body",post ? 1200 : 4000);
   const title=post ? "" : textField(data,"title",90);
   const resource=reference(data.resource,seed.resources);
@@ -112,7 +113,7 @@ async function write(db,actor,data,post,file,store) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
       SELECT ?,?,?,?,?,?,?,?,'allow','',?,?,?,?
-      WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts WHERE id=? AND decision='allow')
+      WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts WHERE id=? AND decision='allow' AND locked IS NULL)
         AND (CAST(? AS text) IS NULL OR ? IN (SELECT id FROM public_replies WHERE post=?))
       ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,date,...access,post.id,parent,parent,post.id);
   } else {
@@ -174,9 +175,40 @@ async function createCircle(db,actor,data) {
   return circleView(created);
 }
 
+const lockNotice = {author:"作者已关闭回复。", reviewer:"版务已关闭回复。"};
+
+// 作者只在「开放」和「作者关闭」之间切换；审核员可以关闭任何帖子，也能重开作者关闭的帖子。
+// 审核员的开关和流水在同一个条件和事务里写入，重复点击不会写出多余流水。
+async function lockPost(db, actor, post, data) {
+  if (typeof data.locked!=="boolean") throw new Problem(400,"请选择是否关闭回复。");
+  const reviewer=Boolean(actor.reviewer);
+  if (!reviewer && post.owner!==actor.id) throw new Problem(403,"只有作者或版务能关闭回复。");
+  if (!reviewer && !data.locked && post.locked==="reviewer") throw new Problem(403,"版务关闭的帖子只有版务能重新开放。");
+  const next=data.locked ? (reviewer ? "reviewer" : "author") : null;
+  const predicate=reviewer ? "id=? AND decision='allow' AND locked IS DISTINCT FROM ?"
+    : "id=? AND decision='allow' AND " + (data.locked ? "locked IS NULL" : "locked='author'");
+  const keys=reviewer ? [post.id,next] : [post.id];
+  const update=db.prepare(`UPDATE posts SET locked=? WHERE ${predicate} RETURNING id`).bind(next,...keys);
+  if (reviewer) {
+    await db.batch([
+      db.prepare(`INSERT INTO moderation_events(id,target,actor,action,reason,date)
+        SELECT ?,id,?,?,?,? FROM posts WHERE ${predicate}`)
+        .bind(crypto.randomUUID(),actor.id,data.locked ? "replies_locked" : "replies_unlocked",
+          data.locked ? "关闭回复" : "重新开放回复",new Date().toISOString(),...keys),
+      update,
+    ]);
+  } else {
+    await update.run();
+  }
+  const current=await db.prepare("SELECT locked FROM posts WHERE id=? AND decision='allow'").bind(post.id).first();
+  if (!current) throw new Problem(404,"帖子暂时不可查看。");
+  return {locked:current.locked ?? null};
+}
+
 async function postAction(db, actor, id, action, data) {
   if (["withdraw","hide","report"].includes(action)) return json(await handleContent(db,actor,id,action,data));
   const post=await getPost(db,id);
+  if (action==="lock") return json(await lockPost(db,actor,post,data));
   if (action==="save") {
     if (typeof data.saved!=="boolean") throw new Problem(400,"请选择收藏状态。");
     await db.prepare(data.saved?"INSERT INTO saves(owner,post) VALUES(?,?) ON CONFLICT(owner,post) DO NOTHING":"DELETE FROM saves WHERE owner=? AND post=?")
@@ -262,7 +294,7 @@ export async function api(request,env) {
     }
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
-    const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|withdraw|hide|report)$/.exec(path);
+    const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|withdraw|hide|report)$/.exec(path);
     if (!review && !report && !match && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
@@ -280,7 +312,9 @@ export async function api(request,env) {
     if (path===root+"/invite") return json(await issueCode(db,actor,data,env));
     if (review) return json(await reviewItem(db,actor,review[1],data));
     if (report) return json(await dismissReport(db,actor,report[1]));
-    if (!withFile && match?.[2] !== "hide") await requireMember(db,actor);
+    // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
+    const moderating = match?.[2] === "hide" || (match?.[2] === "lock" && actor.reviewer);
+    if (!withFile && !moderating) await requireMember(db,actor);
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
     if (publishing) {

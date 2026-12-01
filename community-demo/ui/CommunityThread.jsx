@@ -91,7 +91,7 @@ export function CommunityThread(props) {
   return <Thread key={JSON.stringify([post.id,state.user?.id,state.role,revision?.key])} {...props}/>;
 }
 
-function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onContent, onProfile,
+function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onLock, onContent, onProfile,
   onDownload, anchor, originLabel, revision }) {
   const { user, profiles, types, resources, circles } = state;
   const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
@@ -126,6 +126,10 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
   const circle = circles.find(c => c.id === post.circle);
   const saved = state.saved.includes(post.id);
   const owns = item => Boolean(user && item.owner === user.id);
+  // 作者关闭的帖子作者和审核员都能重开；审核员关闭的只有审核员能重开。
+  const locked = post.locked || null;
+  const canLock = Boolean(user?.admitted && (owns(post) || state.canReview));
+  const canReopen = locked === "reviewer" ? state.canReview : canLock;
 
   function store(next) {
     setDrafts(next);
@@ -256,6 +260,9 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
 
   function editor() {
     const title = target ? "回复 " + authorName(target, profiles) : question ? "写回答" : "参与讨论";
+    if (locked) return <p id="compose" className="ym-co-muted ym-thread-compose">
+      {locked === "reviewer" ? "版务已关闭回复。" : "作者已关闭回复。"}已有内容仍可查看。
+    </p>;
     if (!user) return <div id="compose" className="ym-thread-compose">
       <button type="button" className="ym-co-primary" onClick={() => loginForReply(targetKey)}>登录后{target ? "回复" : title}</button>
     </div>;
@@ -306,9 +313,9 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       {resourceFor(reply, reply.id)}
       <AttachmentLink attachment={reply.attachment} postId={post.id} replyId={reply.id} onDownload={onDownload}/>
       <div className="ym-thread-reply-actions">
-        <button type="button" className="ym-co-quiet" disabled={busy} onClick={() => selectTarget(reply.id)}>
+        {!locked && <button type="button" className="ym-co-quiet" disabled={busy} onClick={() => selectTarget(reply.id)}>
           {question && !nested ? "追问" : "回复"}
-        </button>
+        </button>}
         {canAccept && <button type="button" className="ym-co-quiet"
           onClick={() => action(onAccept, reply.id)}>采纳回答</button>}
         {canUnaccept && <button type="button" className="ym-co-quiet"
@@ -337,16 +344,18 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       <button className="ym-co-quiet ym-thread-save" aria-pressed={saved} type="button"
         onClick={() => action(onSave, post.id)}>{saved ? "已收藏" : "收藏"}</button>
       <button type="button" className="ym-co-quiet" onClick={copyLink}>复制链接</button>
+      {!locked && canLock && <button type="button" className="ym-co-quiet" onClick={() => action(onLock, true)}>关闭回复</button>}
+      {locked && canReopen && <button type="button" className="ym-co-quiet" onClick={() => action(onLock, false)}>重新开放</button>}
       {contentActions(post)}
       {linkNotice && <small role="status" className="ym-co-muted">{linkNotice}</small>}
     </article>
     <section id="answers" tabIndex={-1} className="ym-co-panel ym-thread-conversation" aria-labelledby="community-reply-title">
       <div className="ym-co-discuss"><h2 id="community-reply-title">{question ? "回答" : "讨论"} · {question ? groups.length : byId.size}</h2>
-        <button className="ym-co-quiet" type="button" disabled={busy} onClick={() => {
+        {!locked && <button className="ym-co-quiet" type="button" disabled={busy} onClick={() => {
           if (!user) loginForReply("");
           else if (!user.admitted) onVerify();
           else { selectTarget(""); if (targetKey === "") textarea.current?.scrollIntoView({ block: "center" }); }
-        }}>{question ? "写回答" : "参与讨论"}</button>
+        }}>{question ? "写回答" : "参与讨论"}</button>}
       </div>
       {groups.map(({ root, followups }) => <div key={root.id} className="ym-thread-group">
         {replyCard(root, false)}

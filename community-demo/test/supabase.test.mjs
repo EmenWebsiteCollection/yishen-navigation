@@ -10,6 +10,7 @@ const root = "/api/community";
 const origin = "https://community.test";
 const migration = new URL("../../supabase/migrations/20261129000100_community_pilot.sql",import.meta.url);
 const mentorMigration = new URL("../../supabase/migrations/20261130000100_community_pilot_mentor_access.sql",import.meta.url);
+const lockMigration = new URL("../../supabase/migrations/20261201000100_community_post_locked.sql",import.meta.url);
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
   reader:{id:"00000000-0000-4000-8000-000000000002",email:"reader@nav.local"},
@@ -100,6 +101,10 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(`INSERT INTO yimen_community.pilot_members(owner,verifier,code_expires,verified_at)
     VALUES ('legacy-fixture','operator',0,42)`);
   await pg.exec(await readFile(mentorMigration,"utf8"));
+  await pg.exec(await readFile(lockMigration,"utf8"));
+  const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
+    WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
+  assert.ok(lockChecks.rows.some(({rule})=>rule.includes("locked") && rule.includes("author") && rule.includes("reviewer")));
   assert.deepEqual((await pg.query("SELECT id FROM yimen_community.circles")).rows,[]);
   const oldMember = await pg.query("SELECT verified_at,mentor_granted FROM yimen_community.pilot_members WHERE owner='legacy-fixture'");
   assert.deepEqual(oldMember.rows,[{verified_at:42,mentor_granted:0}]);

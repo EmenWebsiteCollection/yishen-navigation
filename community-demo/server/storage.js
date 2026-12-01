@@ -239,7 +239,7 @@ export function reference(value, items) {
 }
 
 export async function getPost(db,id) {
-  const post=await db.prepare("SELECT id,type,owner FROM posts WHERE id=? AND decision='allow'").bind(id).first();
+  const post=await db.prepare("SELECT id,type,owner,locked FROM posts WHERE id=? AND decision='allow'").bind(id).first();
   if (!post) throw new Problem(404,"帖子暂时不可查看。");
   return post;
 }
