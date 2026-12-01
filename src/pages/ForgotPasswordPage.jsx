@@ -12,7 +12,17 @@ const TABS = [
 
 export function ForgotPasswordPage(props) {
   if (!accountOtpEnabled) return <LegacyForgotPasswordPage {...props}/>;
+  return <OtpForgotPasswordPage {...props}/>;
+}
+
+function OtpForgotPasswordPage({ onClose, onBackToLogin }) {
+  const navigate = useNavigate();
   const support = (import.meta.env.VITE_ACCOUNT_SUPPORT_URL || '').trim();
+  // 独立页面（没有 onBackToLogin）回首页并打开登录框；弹窗里仍由调用方切换
+  const back = onBackToLogin || (() => {
+    navigate('/');
+    window.dispatchEvent(new CustomEvent('yili-open-auth'));
+  });
   return <div className="ym-account-form">
     <h2>恢复账号</h2>
     <p>手机号收不到短信，就用已绑定的邮箱登录。邮箱收不到验证码，就用已绑定的手机号登录。</p>
@@ -20,8 +30,8 @@ export function ForgotPasswordPage(props) {
     <div className="ym-account-choices">
       {/^https:\/\/[^\s]+$/i.test(support)
         ? <a className="ym-btn ym-btn-primary" href={support} target="_blank" rel="noopener noreferrer">联系站务</a>
-        : <Link className="ym-btn ym-btn-primary" to="/contact" onClick={props.onClose}>查看联系渠道</Link>}
-      {props.onBackToLogin && <button className="ym-btn" type="button" onClick={props.onBackToLogin}>返回登录</button>}
+        : <Link className="ym-btn ym-btn-primary" to="/contact" onClick={onClose}>查看联系渠道</Link>}
+      <button className="ym-btn" type="button" onClick={back}>返回登录</button>
     </div>
   </div>;
 }
@@ -29,7 +39,11 @@ export function ForgotPasswordPage(props) {
 function LegacyForgotPasswordPage({ onClose, onBackToLogin }) {
   const navigate = useNavigate();
   const close = onClose || (() => navigate('/'));
-  const back = onBackToLogin || (() => navigate('/'));
+  // 独立页面（没有 onBackToLogin）回首页并打开登录框；弹窗里仍由调用方切换
+  const back = onBackToLogin || (() => {
+    navigate('/');
+    window.dispatchEvent(new CustomEvent('yili-open-auth'));
+  });
 
   const [tab, setTab] = useState('email');
   const [contact, setContact] = useState('');
@@ -370,9 +384,11 @@ function LegacyForgotPasswordPage({ onClose, onBackToLogin }) {
         color: 'var(--ym-text-secondary)',
       }}>
         想起来了？{' '}
-        <span
+        <button
+          type="button"
           onClick={back}
           style={{
+            background: 'none', border: 'none', padding: 0, font: 'inherit',
             color: 'var(--ym-accent)', fontWeight: '500', cursor: 'pointer',
             transition: 'color var(--ym-transition)',
           }}
@@ -380,7 +396,7 @@ function LegacyForgotPasswordPage({ onClose, onBackToLogin }) {
           onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--ym-accent)')}
         >
           返回登录
-        </span>
+        </button>
       </p>
     </div>
   );
