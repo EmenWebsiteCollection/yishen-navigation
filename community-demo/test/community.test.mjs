@@ -72,6 +72,15 @@ test("受邀成员直接发帖互回，支持重试、采纳、收藏和旧审�
   const visible=(await b()).data.posts.find(p=>p.id===created.data.id);
   assert.equal(visible.replies.find(item=>item.id===reply.data.id).parent,answer.data.id);
   assert.equal(visible.accepted,answer.data.id);
+  // #228：只有提问者能取消采纳；取消后快照里 accepted 回到 null，可以重复取消、再次采纳。
+  assert.equal((await b(post+"/accept",{replyId:""})).status,403);
+  assert.equal((await b()).data.posts.find(p=>p.id===created.data.id).accepted,answer.data.id);
+  const undone=await a(post+"/accept",{replyId:""});
+  assert.equal(undone.status,200);assert.deepEqual(undone.data,{accepted:null});
+  assert.equal((await b()).data.posts.find(p=>p.id===created.data.id).accepted,null);
+  assert.equal((await a(post+"/accept",{replyId:""})).status,200);
+  assert.equal((await a(post+"/accept",{replyId:answer.data.id})).status,200);
+  assert.equal((await b()).data.posts.find(p=>p.id===created.data.id).accepted,answer.data.id);
   assert.equal(visible.owner,null);assert.ok(!JSON.stringify(visible).includes("example.test"));
   assert.equal(visible.example,false);
   assert.equal((await a(post+"/replies",{body:"交钱锁定保研名额，先付定金。",token:"sale"})).status,422);
