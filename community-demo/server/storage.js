@@ -103,7 +103,7 @@ export async function snapshot(db, actor, access, authMode) {
   session.user = {...session.user,name:profile.name,profile};
 
   const reads = [
-    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.pinned,p.attachment
+    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.locked,p.pinned,p.attachment
       FROM posts p LEFT JOIN community_profiles a ON a.owner=p.owner
       WHERE p.decision='allow' ORDER BY p.date DESC,p.id`),
     db.prepare(`${publicReplies} SELECT ${visibleFields("r")},r.post,r.parent,r.attachment
@@ -174,7 +174,7 @@ export function reference(value, items) {
 }
 
 export async function getPost(db,id) {
-  const post=await db.prepare("SELECT id,type,owner FROM posts WHERE id=? AND decision='allow'").bind(id).first();
+  const post=await db.prepare("SELECT id,type,owner,locked FROM posts WHERE id=? AND decision='allow'").bind(id).first();
   if (!post) throw new Problem(404,"帖子暂时不可查看。");
   return post;
 }

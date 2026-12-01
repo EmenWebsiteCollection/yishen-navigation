@@ -22,6 +22,7 @@ export const posts = sqliteTable("posts", {
   pinned: integer("pinned").notNull().default(0),
   circle: text("circle"),
   accepted: text("accepted"),
+  locked: text("locked"),
   policy: text("policy"),
   ...authorFields(),
 }, table => [uniqueIndex("post_token").on(table.owner, table.token)]);
