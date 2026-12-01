@@ -189,7 +189,7 @@ export function HighRatedCarousel({ mode = 'top-rated' }) {
     >
       <h2 className="ym-section-title">
         {isNewMode ? '新作推荐' : '高分榜单'}
-        <span className="ym-section-extra">{isNewMode ? '最近两周新作自动轮播 · 每 5 秒' : '按点赞自动轮播 · 每 5 秒'}</span>
+        <span className="ym-section-extra">{isNewMode ? '优先推荐最近两周新作 · 每 5 秒' : '按点赞自动轮播 · 每 5 秒'}</span>
       </h2>
 
       <div className="ym-section-block" style={{ padding: 0, overflow: 'hidden' }}>
