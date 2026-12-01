@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { postsForResource } from '../shared/content.js';
 import { communityPage } from '../shared/routes.js';
@@ -57,9 +57,12 @@ async function request(path, fields, signal) {
   };
   const response = await (demo?.fetchPreview ?? fetch)(path, {...options,signal});
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '暂时无法完成，请重试。');
+  if (!response.ok) throw Object.assign(new Error(data.error || '暂时无法完成，请重试。'), {status:response.status});
   return data;
 }
+
+const pageSize = {older:100, all:200};
+const emptyExtra = {posts:new Map(), cursor:undefined};
 
 const readProfile = (id,signal) => request('/api/community/profiles/'+encodeURIComponent(id),undefined,signal);
 
@@ -98,6 +101,72 @@ function App() {
   const [replyRevision,setReplyRevision] = useState(null);
   const revision = useRef(0), restored = useRef(null), resumed = useRef(false);
   const focusResults = useRef(false);
+  // #228 分页：快照只带最近活跃的一页（窗口），每 15 秒刷新的也只是这一页。
+  // 更早的帖子、直达的单帖和按需拉取的全量放在 extra 里，和窗口合并后交给页面。
+  const [extra,setExtra] = useState(emptyExtra);
+  const [allStatus,setAllStatus] = useState('idle'), [lookup,setLookup] = useState(null);
+  const extraRef = useRef(emptyExtra), openId = useRef(null), viewer = useRef(undefined), generation = useRef(0);
+  const allLoadedAt = useRef(0), loadingAll = useRef(null);
+  extraRef.current = extra;
+  openId.current = route.postId || null;
+
+  const addPosts = useCallback((list, changes = {}) => setExtra(current => {
+    const posts = new Map(current.posts);
+    for (const post of list) posts.set(post.id, post);
+    return {...current, posts, ...changes};
+  }), []);
+  const refreshPost = useCallback(async id => {
+    const round = generation.current;
+    try {
+      const {post} = await request('/api/community/posts/'+encodeURIComponent(id));
+      if (round !== generation.current) return;
+      addPosts([post]);
+      setLookup(current => current?.id === id ? null : current);
+    } catch (err) {
+      if (round !== generation.current) return;
+      if (err.status === 404) setExtra(current => {
+        if (!current.posts.has(id)) return current;
+        const posts = new Map(current.posts);
+        posts.delete(id);
+        return {...current, posts};
+      });
+      if (id === openId.current) setLookup({id, status:err.status === 404 ? 'missing' : 'error', message:err.message});
+    }
+  }, [addPosts]);
+  // 搜索、筛选、换排序、打开资料和「回复我的」需要完整列表：现在按游标取回全部帖子，仍在浏览器里算。
+  // 以后服务端支持搜索和筛选，只需替换这一个函数。
+  const loadAll = useCallback(() => {
+    if (Date.now() - allLoadedAt.current < 60000) return Promise.resolve();
+    if (loadingAll.current) return loadingAll.current;
+    const round = generation.current;
+    setAllStatus('loading');
+    const loading = (async () => {
+      const posts = new Map();
+      let cursor = '';
+      do {
+        const page = await request('/api/community/posts?sort=active&limit='+pageSize.all
+          + (cursor ? '&cursor='+encodeURIComponent(cursor) : ''));
+        for (const post of page.posts) posts.set(post.id, post);
+        cursor = page.cursor;
+      } while (cursor);
+      if (round !== generation.current) return;
+      allLoadedAt.current = Date.now();
+      setExtra({posts, cursor:null});
+      setAllStatus('idle');
+    })().catch(err => {
+      if (round === generation.current) setAllStatus('error');
+      throw err;
+    }).finally(() => {
+      if (loadingAll.current === loading) loadingAll.current = null;
+    });
+    loadingAll.current = loading;
+    return loading;
+  }, []);
+  async function loadOlder(cursor) {
+    const round = generation.current;
+    const page = await request('/api/community/posts?sort=active&limit='+pageSize.older+'&cursor='+encodeURIComponent(cursor));
+    if (round === generation.current) addPosts(page.posts, {cursor:page.cursor});
+  }
 
   const signedIn = Boolean(snapshot?.user);
   const admitted = Boolean(snapshot?.user?.admitted);
@@ -154,7 +223,7 @@ function App() {
             saveIntent=JSON.parse(sessionStorage.getItem('ym-site-save'));
             sessionStorage.removeItem('ym-site-save');
           } catch { /* 收藏仍可手动操作。 */ }
-          if (saveIntent?.until>Date.now() && data.posts.some(p=>p.id===saveIntent.id)) {
+          if (saveIntent?.until>Date.now()) {
             try {
               await request('/api/community/posts/'+encodeURIComponent(saveIntent.id)+'/save',{saved:true});
               data={...data,saved:[...new Set([...data.saved,saveIntent.id])]};
@@ -174,6 +243,19 @@ function App() {
             window.history.replaceState(entry,'',url); setRoute(locationState());
           }
         }
+        if (data.user?.id !== viewer.current) {
+          // 换了身份：清掉另取的帖子，它们的「是否本人」等字段属于上一个身份。
+          viewer.current = data.user?.id;
+          generation.current++;
+          allLoadedAt.current = 0;
+          loadingAll.current = null;
+          setExtra(emptyExtra); setAllStatus('idle'); setLookup(null);
+        } else {
+          const open = openId.current;
+          if (open && data.user?.admitted && extraRef.current.posts.has(open) && !data.posts.some(p => p.id === open)) {
+            refreshPost(open);
+          }
+        }
         setSnapshot(data);setConnection('');
       }
       return data;
@@ -181,7 +263,7 @@ function App() {
       if (version === revision.current) setConnection('社区暂时未连接。');
       throw err;
     }
-  }, []);
+  }, [refreshPost]);
   useEffect(() => {
     const refresh = () => { if (!document.hidden) sync().catch(() => {}); };
     refresh();
@@ -199,6 +281,23 @@ function App() {
     return () => clearTimeout(timer);
   }, [notice]);
   const loaded = Boolean(snapshot);
+  const posts = useMemo(() => {
+    if (!snapshot) return [];
+    const windowIds = new Set(snapshot.posts.map(post => post.id));
+    return [...snapshot.posts, ...[...extra.posts.values()].filter(post => !windowIds.has(post.id))];
+  }, [snapshot, extra]);
+  const knownPost = Boolean(route.postId && posts.some(post => post.id === route.postId));
+  useEffect(() => {
+    if (!admitted || !route.postId || knownPost || lookup?.id === route.postId) return;
+    setLookup({id:route.postId, status:'loading'});
+    refreshPost(route.postId);
+  }, [admitted, route.postId, knownPost, lookup, refreshPost]);
+  const wantsAll = admitted && (route.view !== 'all' || Boolean(route.query.trim()) || route.order !== 'active'
+    || overlay?.kind === 'resource' || overlay?.kind === 'activity');
+  const viewerId = snapshot?.user?.id;
+  useEffect(() => {
+    if (wantsAll) loadAll().catch(() => {});
+  }, [wantsAll, viewerId, loadAll]);
   useLayoutEffect(() => {
     if (!loaded || restored.current === route) return;
     restored.current = route;
@@ -218,7 +317,8 @@ function App() {
     </StatePanel>
   </main>;
 
-  const state = snapshot;
+  const state = {...snapshot, posts};
+  const olderCursor = extra.cursor !== undefined ? extra.cursor : snapshot.postsCursor;
   const profileScreen = Boolean(route.profileId || route.ownProfile);
   const standalonePage = ['join', 'review', 'missing', 'security'].includes(route.screen)
     || (!admitted && route.screen !== 'home');
@@ -367,9 +467,15 @@ function App() {
       setReviewData(value=>value?.reviewer === reviewer ? {...value,error:err.message} : value);
     }
   }
-  function revise(item) {
+  async function revise(item) {
     if (item.type !== 'reply') return setOverlay({kind:'compose',initial:item});
-    const post=state.posts.find(p=>p.id===item.post);
+    let post=state.posts.find(p=>p.id===item.post);
+    if (!post) {
+      try {
+        post=(await request('/api/community/posts/'+encodeURIComponent(item.post))).post;
+        addPosts([post]);
+      } catch { /* 下面按原帖已撤下提示。 */ }
+    }
     if (!post || (item.parent && !post.replies.some(r=>r.id===item.parent))) {
       close();
       setNotice('原帖或上级回复已撤下。');
@@ -385,6 +491,8 @@ function App() {
     const {action,target,fromReview}=overlay;
     await request('/api/community/posts/'+encodeURIComponent(target.post)+'/'+action,{...fields,replyId:target.replyId});
     await sync();
+    // 正在看的帖子由 sync 刷新；从「我的发言」等处操作的窗口外帖子在这里刷新。
+    if (target.post !== openId.current && extraRef.current.posts.has(target.post)) refreshPost(target.post);
     if (fromReview) {close(); await refreshReview();}
     else {
       close();
@@ -393,9 +501,13 @@ function App() {
   }
   const resource = overlay?.kind === 'resource' && state.resources.find(r => r.id === overlay.id);
   const related = resource ? postsForResource(state.posts, resource.id) : [];
-  const status = connection || notice ? <>
+  const allNotice = wantsAll && allStatus !== 'idle';
+  const status = connection || notice || allNotice ? <>
     {connection && <p role="alert">{connection} <Button onClick={() => sync().catch(() => {})}>重试</Button></p>}
     {notice && <p role="status" className="ym-co-notice">{notice}</p>}
+    {allNotice && (allStatus === 'loading'
+      ? <p role="status" className="ym-co-notice">正在加载全部帖子，结果稍后补全…</p>
+      : <p role="alert">没能加载全部帖子，当前结果可能不完整。 <Button onClick={() => loadAll().catch(() => {})}>重试</Button></p>)}
   </> : null;
 
   function openVerification() {setOverlay({kind:'verify'});}
@@ -460,9 +572,16 @@ function App() {
       onContent={contentAction} onVerify={openVerification} onProfile={openProfile}
       onLogin={target => signIn({kind:'reply',target})}
       onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/>;
-    if (route.postId) return restrictedPage('这条帖子暂时不可查看', '帖子可能已经撤回、下架，或链接已失效。');
+    if (route.postId) {
+      const found = lookup?.id === route.postId ? lookup : {status:'loading'};
+      if (found.status === 'loading') return <main><StatePanel title="正在打开帖子…" heading="h1" kind="loading" message="正在加载这条帖子。"/></main>;
+      if (found.status === 'error') return restrictedPage('暂时无法打开帖子', found.message,
+        <Button variant="primary" onClick={() => setLookup(null)}>重试</Button>);
+      return restrictedPage('这条帖子暂时不可查看', '帖子可能已经撤回、下架，或链接已失效。');
+    }
 
     return <CommunityFeed state={state} view={view} query={route.query} topic={route.topic} order={route.order} highlights={highlights}
+      older={!wantsAll && olderCursor ? () => loadOlder(olderCursor) : null}
       onTopic={value => go(listUrl(view,route.query,route.order,value),{})}
       onPost={openPost} onSave={save} onSearchAll={() => searchAll(route.query)}
       onProfile={openProfile} onResource={id => setOverlay({kind:'resource',id})}/>;
