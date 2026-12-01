@@ -349,7 +349,7 @@ function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource,
   </>;
 }
 
-export function CommunityFeed({ state, view, query, topic, order, highlights, onTopic, onPost, onSave, onResource, onProfile, onSearchAll }) {
+export function CommunityFeed({ state, view, query, topic, order, highlights, older, onTopic, onPost, onSave, onResource, onProfile, onSearchAll }) {
   const unanswered = view === "question-unanswered";
   const postType = currentSection(view)?.postType;
   const materials = view === materialsView;
@@ -403,7 +403,7 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, on
   });
 
   const listKey = JSON.stringify([view, query, order]);
-  if (ordered.length) return <PostResults key={listKey} listKey={listKey} posts={ordered} renderCard={renderCard}/>;
+  if (ordered.length) return <PostResults key={listKey} listKey={listKey} posts={ordered} renderCard={renderCard} older={older}/>;
   if (highlights.length) return null;
   return <StatePanel title={keywords.length ? "未找到匹配的帖子" : "暂无帖子"}
     message={keywords.length ? "试试更短的关键词。" : unanswered ? "当前没有待回答的问题。" : undefined}>
@@ -413,7 +413,9 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, on
 
 const postsPerPage = 20;
 
-function PostResults({ listKey, posts, renderCard }) {
+// older：服务端还有更早的帖子时，列表到底后用它按游标再取一页（#228）。
+function PostResults({ listKey, posts, renderCard, older }) {
+  const [loadingOlder, setLoadingOlder] = useState(false), [olderError, setOlderError] = useState("");
   const [limit, setLimit] = useState(() => {
     const previous = window.history.state?.communityPostLimit;
     return previous?.listKey === listKey ? previous.limit : postsPerPage;
@@ -422,15 +424,29 @@ function PostResults({ listKey, posts, renderCard }) {
     setLimit(next);
     window.history.replaceState({ ...window.history.state, communityPostLimit: { listKey, limit: next } }, "");
   }
+  async function loadOlder() {
+    setLoadingOlder(true); setOlderError("");
+    try {
+      await older();
+      rememberLimit(limit + postsPerPage);
+    } catch (err) {
+      setOlderError(err.message);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+  const shown = Math.min(limit, posts.length);
   return <>
     {posts.slice(0, limit).map(post => renderCard(post))}
-    {posts.length > postsPerPage && <div className="ym-co-post-more">
-      <p role="status">已显示 {Math.min(limit, posts.length)} / {posts.length} 篇帖子</p>
+    {(posts.length > postsPerPage || older) && <div className="ym-co-post-more">
+      <p role="status">{older ? `已显示 ${shown} 篇帖子，还有更早的帖子` : `已显示 ${shown} / ${posts.length} 篇帖子`}</p>
       {limit < posts.length ? <Button onClick={() => rememberLimit(limit + postsPerPage)}>显示更多帖子</Button>
+        : older ? <Button disabled={loadingOlder} onClick={loadOlder}>{loadingOlder ? "正在加载…" : "加载更早的帖子"}</Button>
         : <Button onClick={() => {
           rememberLimit(postsPerPage);
           document.getElementById("ym-co-results")?.focus();
         }}>返回列表顶部</Button>}
+      {olderError && <p role="alert">{olderError}</p>}
     </div>}
   </>;
 }
