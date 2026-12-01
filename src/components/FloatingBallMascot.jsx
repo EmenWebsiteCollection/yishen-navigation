@@ -117,7 +117,7 @@ export function FloatingBallMascot() {
     clearTimeout(bubbleTimerRef.current);
     if (!isLoggedIn) {
       setBubble('AI 对话需要登录后使用，先去登录吧');
-      window.dispatchEvent(new CustomEvent('ym-open-login'));
+      window.dispatchEvent(new CustomEvent('yili-open-auth'));
       return;
     }
     setChatOpen(true);

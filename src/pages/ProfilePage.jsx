@@ -507,7 +507,13 @@ export function ProfilePage() {
       <div style={{ maxWidth: '420px', margin: '80px auto', padding: '32px', backgroundColor: 'var(--ym-bg-card)', borderRadius: 'var(--ym-radius-lg)', border: '1px solid var(--ym-border)', textAlign: 'center' }}>
         <div style={{ fontSize: '18px', color: 'var(--ym-text-primary)', marginBottom: '8px' }}>请先登录</div>
         <div style={{ fontSize: '14px', color: 'var(--ym-text-secondary)', marginBottom: '16px' }}>登录后即可进入个人中心</div>
-        <Link to="/" style={{ color: 'var(--ym-accent)', textDecoration: 'none', fontSize: '14px' }}>← 返回首页登录</Link>
+        <button
+          type="button"
+          className="ym-btn ym-btn-primary"
+          onClick={() => window.dispatchEvent(new CustomEvent('yili-open-auth'))}
+        >
+          登录
+        </button>
       </div>
     );
   }
