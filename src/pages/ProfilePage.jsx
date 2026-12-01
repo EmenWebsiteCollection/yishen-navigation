@@ -20,6 +20,7 @@ import {
   workStatusLabel,
   isAdmin,
 } from '../services/works.js';
+import { createFavoriteReadCoordinator } from '../services/favorite-works.js';
 import { getProfile, updateProfile, getCreatorStats } from '../services/users.js';
 import { accountOtpEnabled } from '../services/accountOtp.js';
 import { AccountSecurity } from '../components/AccountSecurity.jsx';
@@ -168,8 +169,8 @@ export function ProfilePage() {
   const [pageSize] = useState(10);
 
   // 我的收藏
-  const [favorites, setFavorites] = useState([]);
-  const [favoritesLoading, setFavoritesLoading] = useState(false);
+  const [favoriteList, setFavoriteList] = useState(null);
+  const [favoriteReads] = useState(createFavoriteReadCoordinator);
 
   // 我的想法（发布 + 关注）
   const [myIdeas, setMyIdeas] = useState([]);
@@ -205,6 +206,7 @@ export function ProfilePage() {
 
   const me = user && !isAnonymous ? user : null;
   const userId = me?.id;
+  const activeFavorites = favoriteList?.userId === userId ? favoriteList : null;
 
   const loadWorks = useCallback(async () => {
     if (!userId) return;
@@ -236,15 +238,20 @@ export function ProfilePage() {
 
   const loadFavorites = useCallback(async () => {
     if (!userId) return;
-    setFavoritesLoading(true);
+    const request = favoriteReads.begin(userId);
+    setFavoriteList({ userId, status: 'loading' });
     try {
-      setFavorites(await getMyFavoriteWorks(userId));
+      const result = await getMyFavoriteWorks(userId);
+      if (favoriteReads.settle(request)) {
+        setFavoriteList({ userId, status: 'ready', ...result });
+      }
     } catch (err) {
-      console.error('加载收藏失败:', err);
-    } finally {
-      setFavoritesLoading(false);
+      if (favoriteReads.settle(request)) {
+        console.error('加载收藏失败:', err);
+        setFavoriteList({ userId, status: 'error' });
+      }
     }
-  }, [userId]);
+  }, [userId, favoriteReads]);
 
   const loadStats = useCallback(async () => {
     if (!userId) return;
@@ -307,11 +314,16 @@ export function ProfilePage() {
   }, [userId, loadWorks, loadGroups, loadStats, loadProfile]);
 
   useEffect(() => {
+    if (!userId || tab !== 'favorites') return;
+    loadFavorites();
+    return () => favoriteReads.clear();
+  }, [tab, userId, loadFavorites, favoriteReads]);
+
+  useEffect(() => {
     if (!userId) return;
-    if (tab === 'favorites') loadFavorites();
     if (tab === 'ideas') loadIdeasTab();
     if (tab === 'settings') loadProfile();
-  }, [tab, userId, loadFavorites, loadProfile]);
+  }, [tab, userId, loadProfile]);
 
   // Issue #39 P3：我的信誉
   useEffect(() => {
@@ -381,7 +393,14 @@ export function ProfilePage() {
   const handleUnfavorite = async (fav) => {
     try {
       await unfavoriteWork(fav.work.id, userId);
-      setFavorites((prev) => prev.filter((f) => f.favorite_id !== fav.favorite_id));
+      // 取消成功前发出的刷新可能读到旧列表；作废并按取消后的实际状态刷新。
+      if (favoriteReads.discardPendingFor(userId)) {
+        await loadFavorites();
+        return;
+      }
+      setFavoriteList((prev) => prev?.userId === userId && prev.status === 'ready'
+        ? { ...prev, items: prev.items.filter((f) => f.favorite_id !== fav.favorite_id) }
+        : prev);
     } catch (err) {
       alert(err.message || '取消收藏失败');
     }
@@ -715,19 +734,32 @@ export function ProfilePage() {
         {/* Tab2 我的收藏 */}
         {tab === 'favorites' && (
           <div className="ym-profile-list-slot">
-            {favoritesLoading ? <ProfileContentPlaceholder /> : favorites.length === 0 ? (
+            {!activeFavorites || activeFavorites.status === 'loading' ? <ProfileContentPlaceholder /> : activeFavorites.status === 'error' ? (
+              <div style={{ textAlign: 'center', padding: '40px', color: 'var(--ym-text-secondary)' }}>
+                <p role="alert">暂时没能读取收藏，请重试。</p>
+                <button type="button" className="ym-btn ym-btn-sm" onClick={loadFavorites}>重试</button>
+              </div>
+            ) : activeFavorites.items.length === 0 && activeFavorites.unavailableCount === 0 ? (
               <div style={{ textAlign: 'center', padding: '40px', color: 'var(--ym-text-secondary)' }}>还没有收藏，去详情页点「收藏」吧</div>
             ) : (
-              favorites.map((fav, index) => (
-                <div key={fav.favorite_id} className="ym-stagger-item" style={{ display: 'flex', gap: '14px', padding: '12px 16px', backgroundColor: 'var(--ym-bg-card)', borderRadius: 'var(--ym-radius-md)', border: '1px solid var(--ym-border)', marginBottom: '10px', alignItems: 'center', flexWrap: 'wrap', animationDelay: `${index * 55}ms` }}>
-                  <Link to={`/website/${fav.work.id}`} style={{ fontSize: '15px', color: 'var(--ym-text-primary)', textDecoration: 'none', flex: 1, minWidth: '160px' }}>
-                    {fav.work.title}
-                    <span style={{ fontSize: '12px', color: 'var(--ym-text-muted)', marginLeft: '8px' }}>{workTypeLabel(fav.work.work_type)}</span>
-                  </Link>
-                  <span style={{ fontSize: '12px', color: 'var(--ym-text-muted)' }}>❤️ {fav.work.like_count}</span>
-                  <button onClick={() => handleUnfavorite(fav)} style={{ ...smallBtnStyle, color: 'var(--ym-danger)', borderColor: 'var(--ym-danger)' }}>取消收藏</button>
-                </div>
-              ))
+              <>
+                {activeFavorites.unavailableCount > 0 && (
+                  <div style={{ textAlign: 'center', padding: '16px', color: 'var(--ym-text-secondary)' }}>
+                    <p role="status">有 {activeFavorites.unavailableCount} 条收藏的作品暂不可见。</p>
+                    <button type="button" className="ym-btn ym-btn-sm" onClick={loadFavorites}>刷新收藏</button>
+                  </div>
+                )}
+                {activeFavorites.items.map((fav, index) => (
+                  <div key={fav.favorite_id} className="ym-stagger-item" style={{ display: 'flex', gap: '14px', padding: '12px 16px', backgroundColor: 'var(--ym-bg-card)', borderRadius: 'var(--ym-radius-md)', border: '1px solid var(--ym-border)', marginBottom: '10px', alignItems: 'center', flexWrap: 'wrap', animationDelay: `${index * 55}ms` }}>
+                    <Link to={`/website/${fav.work.id}`} style={{ fontSize: '15px', color: 'var(--ym-text-primary)', textDecoration: 'none', flex: 1, minWidth: '160px' }}>
+                      {fav.work.title}
+                      <span style={{ fontSize: '12px', color: 'var(--ym-text-muted)', marginLeft: '8px' }}>{workTypeLabel(fav.work.work_type)}</span>
+                    </Link>
+                    <span style={{ fontSize: '12px', color: 'var(--ym-text-muted)' }}>❤️ {fav.work.like_count}</span>
+                    <button onClick={() => handleUnfavorite(fav)} style={{ ...smallBtnStyle, color: 'var(--ym-danger)', borderColor: 'var(--ym-danger)' }}>取消收藏</button>
+                  </div>
+                ))}
+              </>
             )}
           </div>
         )}
