@@ -40,6 +40,11 @@ export const normalizeTagList = (arr, { max = 10, maxLen = 20 } = {}) => {
   return out;
 };
 
+// PostgreSQL 文本数组字面量，确保逗号、引号仍属于同一个标签。
+export function singleTagArray(tag) {
+  return `{"${tag.replace(/[\\"]/g, '\\$&')}"}`;
+}
+
 // ---------- Wilson 下界（Reddit 热评式排序，小样本不虚高） ----------
 export const wilsonLowerBound = (up, total, z = 1.96) => {
   const n = Number(total) || 0;

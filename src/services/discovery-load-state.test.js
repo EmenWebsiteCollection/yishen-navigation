@@ -49,3 +49,18 @@ test('effect 清理立即作废在途请求，StrictMode 重启后只接受新�
   assert.equal(reduce(restarted, { type: 'failure', id: 1, error: '过期' }), restarted);
   assert.equal(view(success(restarted, 3, [{ id: 'new' }]), 'latest'), 'results');
 });
+
+test('标签分页在失败重试后保留游标，相邻页重叠不会重复展示作品', () => {
+  const key = 'AI辅助';
+  const pending = start(initialDiscoveryState, 1, key);
+  const first = reduce(pending, { type: 'success', id: 1, works: [{ id: 'a' }], nextOffset: 12 });
+  const loadingNext = start(first, 2, key, true);
+  const failed = reduce(loadingNext, { type: 'failure', id: 2, error: '加载失败' });
+  assert.equal(failed.nextOffset, 12);
+  const last = reduce(start(failed, 3, key, true), {
+    type: 'success', id: 3, works: [{ id: 'a' }, { id: 'b' }], nextOffset: null,
+  });
+  assert.deepEqual(last.works.map((work) => work.id), ['a', 'b']);
+  assert.equal(last.nextOffset, null);
+  assert.equal(start(first, 4, '另一个标签').nextOffset, null);
+});
