@@ -348,7 +348,7 @@ const [videoUrl, setVideoUrl] = useState('');
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://example.com"
-              required
+              required={hasLinkType(workTypes.join(','))}
               style={inputStyle}
             />
           </div>
