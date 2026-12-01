@@ -72,7 +72,7 @@ export default async (req) => {
     try {
       const cached = await store.get(cacheKey, { type: 'json' });
       if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-        return json({ cached: true, ...cached.data });
+        return json({ ...cached.data, cached: true });
       }
     } catch (_) { /* 忽略缓存读失败 */ }
   }
@@ -110,7 +110,7 @@ export default async (req) => {
         await store.set(cacheKey, JSON.stringify({ fetchedAt: Date.now(), data }));
       } catch (_) { /* 缓存写失败忽略 */ }
     }
-    return json({ cached: false, data: data.data });
+    return json({ ...data, cached: false });
   } catch (err) {
     clearTimeout(timeoutId);
     console.error('screenshot 代理失败:', err.message);

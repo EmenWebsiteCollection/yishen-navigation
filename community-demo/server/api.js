@@ -216,6 +216,12 @@ async function postAction(db, actor, id, action, data) {
     return json({saved:data.saved});
   }
   if (post.type!=="question" || post.owner!==actor.id) throw new Problem(403,"只有提问者能采纳回答。");
+  // replyId 传空字符串表示取消采纳；已经没有采纳时也返回成功，重复点击不报错。
+  if (data.replyId==="") {
+    await db.prepare("UPDATE posts SET accepted=NULL WHERE id=? AND owner=? AND decision='allow'")
+      .bind(post.id,actor.id).run();
+    return json({accepted:null});
+  }
   const answer=textField(data,"replyId",128);
   const result=await db.prepare(`UPDATE posts SET accepted=? WHERE id=? AND decision='allow' AND EXISTS
     (SELECT 1 FROM replies WHERE id=? AND post=? AND parent IS NULL AND decision='allow' AND owner IS DISTINCT FROM ?)`)

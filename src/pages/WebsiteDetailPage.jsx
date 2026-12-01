@@ -40,6 +40,8 @@ import { getIdeaById } from '../services/ideas.js';
 import { supabase } from '../services/supabase.js';
 import '../styles/global.css';
 
+const requestLogin = () => window.dispatchEvent(new CustomEvent('yili-open-auth'));
+
 // ---------- 辅助组件 ----------
 const Chip = ({ label, value }) => (
   <span
@@ -651,7 +653,7 @@ export function WebsiteDetailPage() {
 
   // ----- 关注/取关 -----
   const handleFollowToggle = async () => {
-    if (!user || isAnonymous) { alert('请先登录后再关注创作者'); return; }
+    if (!user || isAnonymous) { requestLogin(); return; }
     if (followingLoading || !website) return;
     setFollowingLoading(true);
     try {
@@ -760,7 +762,7 @@ export function WebsiteDetailPage() {
 
   // ----- 点赞 -----
   const handleLikeToggle = async () => {
-    if (!user || isAnonymous) { alert('请先登录后再点赞'); return; }
+    if (!user || isAnonymous) { requestLogin(); return; }
     if (likeToggling) return;
     setLikeToggling(true);
     try {
@@ -782,7 +784,7 @@ export function WebsiteDetailPage() {
 
   // ----- 收藏 -----
   const handleFavoriteToggle = async () => {
-    if (!user || isAnonymous) { alert('请先登录后再收藏'); return; }
+    if (!user || isAnonymous) { requestLogin(); return; }
     if (favoriteToggling) return;
     setFavoriteToggling(true);
     try {
@@ -820,7 +822,7 @@ export function WebsiteDetailPage() {
       return;
     }
     if (!user || isAnonymous) {
-      alert('请先登录');
+      requestLogin();
       return;
     }
 
@@ -855,7 +857,7 @@ export function WebsiteDetailPage() {
 
   // ----- 发表回复 -----
   const handleReplySubmit = async () => {
-    if (!user || isAnonymous) { alert('请先登录后再回复'); return; }
+    if (!user || isAnonymous) { requestLogin(); return; }
     if (!replyingTo) return;
     const trimmed = replyContent.trim();
     if (!trimmed) {
@@ -1518,7 +1520,7 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
         <span style={{ fontSize: '16px', color: 'var(--ym-text-secondary)' }}>
           👁 {website.view_count ?? 0} 次浏览
         </span>
-        {user ? (
+        {user && !isAnonymous ? (
           <button
             onClick={handleLikeToggle}
             disabled={likeToggling}
@@ -1550,9 +1552,9 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
             {likeToggling ? '处理中...' : likedByUser ? '♥ 已赞' : '♡ 点赞'}
           </button>
         ) : (
-          <span style={{ fontSize: '14px', color: 'var(--ym-text-muted)' }}>
+          <button type="button" onClick={requestLogin} style={{ padding: 0, border: 'none', background: 'none', color: 'var(--ym-accent)', fontSize: '14px', textDecoration: 'underline' }}>
             登录后可点赞
-          </span>
+          </button>
         )}
       </div>
 
@@ -1561,7 +1563,7 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
         <span style={{ fontSize: '16px', color: 'var(--ym-text-primary)' }}>
           🔖 {favoriteCount} 人收藏
         </span>
-        {user ? (
+        {user && !isAnonymous ? (
           <button
             onClick={handleFavoriteToggle}
             disabled={favoriteToggling}
@@ -1581,7 +1583,9 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
             {favoriteToggling ? '处理中...' : favoritedByUser ? '🔖 已收藏' : '🔖 收藏'}
           </button>
         ) : (
-          <span style={{ fontSize: '14px', color: 'var(--ym-text-muted)' }}>登录后可收藏</span>
+          <button type="button" onClick={requestLogin} style={{ padding: 0, border: 'none', background: 'none', color: 'var(--ym-accent)', fontSize: '14px', textDecoration: 'underline' }}>
+            登录后可收藏
+          </button>
         )}
       </div>
 
@@ -1680,7 +1684,7 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
         )}
 
         {/* 发表顶级评论 */}
-        {user ? (
+        {user && !isAnonymous ? (
           <form onSubmit={handleCommentSubmit} style={{ marginTop: '12px' }}>
             {/* Issue #11：给作者提反馈引导 */}
             <div style={{ fontSize: '12px', color: 'var(--ym-text-muted)', marginBottom: '8px', lineHeight: 1.6 }}>
@@ -1812,15 +1816,13 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
             </div>
           </form>
         ) : (
-          <div
-            style={{
-              color: 'var(--ym-text-secondary)',
-              fontSize: '14px',
-              marginTop: '8px',
-            }}
+          <button
+            type="button"
+            onClick={requestLogin}
+            style={{ padding: 0, border: 'none', background: 'none', color: 'var(--ym-accent)', fontSize: '14px', marginTop: '8px', textDecoration: 'underline' }}
           >
             登录后即可发表评论
-          </div>
+          </button>
         )}
       </div>
 

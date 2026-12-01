@@ -40,6 +40,8 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 
 ## 源码入口
 
+[社区入口与成员流程](docs/社区入口与成员流程.md)记录页面地址、账号状态文案和本机验收结果。
+
 | 要改的内容 | 从这里读起 |
 | --- | --- |
 | 页面路由、数据请求与登录入口 | [ui/CommunityApp.jsx](ui/CommunityApp.jsx) |

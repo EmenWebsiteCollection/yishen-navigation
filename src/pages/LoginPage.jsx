@@ -147,9 +147,14 @@ function LegacyLoginPage({ onSuccess, onSwitchToRegister, onSwitchToForgot, onBa
           />
         </div>
         <div style={{ textAlign: 'right', marginBottom: '16px' }}>
-          <span
+          <button
+            type="button"
             onClick={onSwitchToForgot}
             style={{
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              font: 'inherit',
               fontSize: '13px',
               color: 'var(--ym-accent)',
               fontWeight: '500',
@@ -160,7 +165,7 @@ function LegacyLoginPage({ onSuccess, onSwitchToRegister, onSwitchToForgot, onBa
             onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--ym-accent)')}
           >
             忘记密码？
-          </span>
+          </button>
         </div>
         {error && (
           <div style={{
@@ -227,9 +232,14 @@ function LegacyLoginPage({ onSuccess, onSwitchToRegister, onSwitchToForgot, onBa
         color: 'var(--ym-text-secondary)',
       }}>
         还没有账号？{' '}
-        <span
+        <button
+          type="button"
           onClick={onSwitchToRegister}
           style={{
+            background: 'none',
+            border: 'none',
+            padding: 0,
+            font: 'inherit',
             color: 'var(--ym-accent)',
             fontWeight: '500',
             cursor: 'pointer',
@@ -239,7 +249,7 @@ function LegacyLoginPage({ onSuccess, onSwitchToRegister, onSwitchToForgot, onBa
           onMouseLeave={(e) => e.currentTarget.style.color = 'var(--ym-accent)'}
         >
           注册
-        </span>
+        </button>
       </p>}
     </div>
   );

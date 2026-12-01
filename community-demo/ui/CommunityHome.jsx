@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { postsForResource, safeWebUrl } from "../shared/content.js";
+import { navigationSite } from "../shared/routes.js";
 import { AttachmentField } from "./AttachmentField.jsx";
+import { Badge, Button, Dialog, FormStatus, StatePanel } from "./CommunityUI.jsx";
 import { feedOrders, orderPosts, replyCount } from "./feedSort.js";
 import { ResourceLink } from "./PilotDialogs.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
@@ -130,10 +132,12 @@ function CommunitySearch({ query, detail, inSection, onQuery, onSearch }) {
 
 export function CommunityShell({
   state, view, query, order, highlights, onView, onQuery, onSearch, onOrder, onCompose,
-  onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview, children, postId, profileScreen, ownProfile,
+  onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview,
+  children, status, postId, profileScreen, standalonePage,
 }) {
   const { role, profiles, user, circles } = state;
   const admitted = Boolean(user?.admitted);
+  const [mobileCirclesOpen, setMobileCirclesOpen] = useState(false);
   const detail = Boolean(postId || profileScreen);
   const profile = profiles[role];
   const name = user ? user.name || "社区成员" : "访客";
@@ -143,13 +147,17 @@ export function CommunityShell({
   const official = view === "official";
   const officialType = officialTypes.find(key => state.types[key]?.role === role);
   return <div className={"ym-co ym-co-standalone" + (detail ? " ym-co-detail-shell" : "")}>
-    <header className={"ym-co-top" + (admitted ? "" : " ym-co-top-welcome")}>
+    <header className={"ym-co-top" + (admitted && !standalonePage ? "" : " ym-co-top-welcome")}>
       <div className="ym-co-brand">
         <span className="ym-co-logo" aria-hidden="true">依</span>
-        <div><strong>依门社区</strong>
-          <a href="https://yishennav.raicco.cn/" target="_blank" rel="noreferrer">原导航站 ↗</a></div>
+        <div><strong><a href={pageUrl("/")} className="ym-co-brand-home" onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          onView("all", "");
+        }}>依门社区</a></strong>
+          <a href={navigationSite} target="_blank" rel="noreferrer">原导航站 ↗</a></div>
       </div>
-      {admitted && <CommunitySearch key={postId ?? "list"} query={query} detail={detail} inSection={!home && !detail}
+      {admitted && !standalonePage && <CommunitySearch key={postId ?? "list"} query={query} detail={detail} inSection={!home && !detail}
         onQuery={onQuery} onSearch={onSearch}/>}
       <div className="ym-co-account" role="group" aria-label="账号入口">
         {user ? <>
@@ -162,7 +170,9 @@ export function CommunityShell({
         </> : <button type="button" className="ym-co-secondary" onClick={onLogin}>登录</button>}
       </div>
     </header>
-    {admitted ? <div className={"ym-co-layout" + (detail ? " ym-co-detail-layout" : "")}>
+    {status && <div className="ym-co-page-notice">{status}</div>}
+    {standalonePage ? <div className="ym-co-admission" id="ym-co-screen" tabIndex={-1}>{children}</div> :
+    admitted ? <div className={"ym-co-layout" + (detail ? " ym-co-detail-layout" : "")}>
       <aside className="ym-co-left" aria-label="社区入口">
         <nav className="ym-co-panel ym-co-nav" aria-label="社区导航">
           <h2>依门社区</h2>
@@ -170,8 +180,11 @@ export function CommunityShell({
             <span className="ym-co-nav-icon" aria-hidden="true">{item.icon}</span>{item.label}
           </button>)}
         </nav>
+        <Button className="ym-co-mobile-circles" aria-controls="ym-co-circles-panel" aria-expanded={mobileCirclesOpen}
+          onClick={() => setMobileCirclesOpen(open => !open)}>圈子</Button>
       </aside>
-      <aside className="ym-co-right" aria-label="社区身份与圈子">
+      <aside id="ym-co-circles-panel" className={"ym-co-right" + (mobileCirclesOpen ? " ym-co-right-open" : "")}
+        aria-label="社区身份与圈子">
         <section className="ym-co-panel ym-co-aside ym-co-identity" aria-labelledby="ym-co-identity-title">
           <h2 id="ym-co-identity-title">社区身份</h2>
           <div className="ym-co-profile">
@@ -184,7 +197,10 @@ export function CommunityShell({
             <h2>圈子</h2>
             <button type="button" className="ym-co-circle-create" onClick={onCreateCircle} aria-haspopup="dialog">创建圈子</button>
           </div>
-          {circles.map(item => <button key={item.id} aria-current={item.id === circle?.id && !detail ? "page" : undefined} onClick={() => onView("circle-" + item.id, "")}>
+          {circles.map(item => <button key={item.id} aria-current={item.id === circle?.id && !detail ? "page" : undefined} onClick={() => {
+            onView("circle-" + item.id, "");
+            setMobileCirclesOpen(false);
+          }}>
             <span className="ym-co-icon" data-tone={item.tone} aria-hidden="true">{item.symbol}</span><span className="ym-co-circle-name">{item.name}</span>
             {item.example && <span className="ym-co-badge ym-co-circle-example">示例</span>}
           </button>)}
@@ -233,14 +249,14 @@ export function CommunityShell({
         </>}
         {children}
       </section>
-    </div> : ownProfile && user ? <div className="ym-co-admission">{children}</div> : <main className="ym-co-admission">
+    </div> : <main className="ym-co-admission">
       <header className="ym-co-hero">
         <div><h1>跨校经验交流</h1>
           <p>各校大学生在这里交流选课、保研、科研和实习就业经验。</p></div>
       </header>
       <section className="ym-co-panel ym-co-aside">
         <h2>加入内部试点</h2>
-        <p>{user ? "打开邀请链接或填写邀请码。还没收到时，把加入编号发给邀请人。" :
+        <p>{user ? "当前账号暂无有效社区资格。打开邀请链接或填写邀请码，已过期或停用时请联系邀请人。" :
           "用依门账号登录，再打开收到的邀请链接或填写邀请码。没收到邀请，请联系邀请人。"}</p>
         <div className="ym-co-hero-actions">
           <button type="button" className="ym-co-primary" onClick={user ? onVerify : onLogin}>{user ? "填写邀请码" : "登录加入"}</button>
@@ -386,18 +402,40 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, on
     </section>;
   });
 
+  const listKey = JSON.stringify([view, query, order]);
+  if (ordered.length) return <PostResults key={listKey} listKey={listKey} posts={ordered} renderCard={renderCard}/>;
+  if (highlights.length) return null;
+  return <StatePanel title={keywords.length ? "未找到匹配的帖子" : "暂无帖子"}
+    message={keywords.length ? "试试更短的关键词。" : unanswered ? "当前没有待回答的问题。" : undefined}>
+    {keywords.length > 0 && view !== "all" && <Button variant="quiet" onClick={onSearchAll}>搜索全社区</Button>}
+  </StatePanel>;
+}
+
+const postsPerPage = 20;
+
+function PostResults({ listKey, posts, renderCard }) {
+  const [limit, setLimit] = useState(() => {
+    const previous = window.history.state?.communityPostLimit;
+    return previous?.listKey === listKey ? previous.limit : postsPerPage;
+  });
+  function rememberLimit(next) {
+    setLimit(next);
+    window.history.replaceState({ ...window.history.state, communityPostLimit: { listKey, limit: next } }, "");
+  }
   return <>
-    {ordered.map(post => renderCard(post))}
-    {!ordered.length && !highlights.length && <div className="ym-co-panel ym-co-empty">
-      <p>{keywords.length ? (view === "all" ? "没有找到相关内容，试试更短的关键词。" : "当前栏目没有匹配内容。") :
-        unanswered ? "没有找到符合条件的帖子。" : "这里还没有内容。"}</p>
-      {keywords.length > 0 && view !== "all" && <button type="button" className="ym-co-quiet" onClick={onSearchAll}>搜索全社区</button>}
+    {posts.slice(0, limit).map(post => renderCard(post))}
+    {posts.length > postsPerPage && <div className="ym-co-post-more">
+      <p role="status">已显示 {Math.min(limit, posts.length)} / {posts.length} 篇帖子</p>
+      {limit < posts.length ? <Button onClick={() => rememberLimit(limit + postsPerPage)}>显示更多帖子</Button>
+        : <Button onClick={() => {
+          rememberLimit(postsPerPage);
+          document.getElementById("ym-co-results")?.focus();
+        }}>返回列表顶部</Button>}
     </div>}
   </>;
 }
 
 export function ComposeDialog({ state, view, postType, initial, onClose, onSubmit }) {
-  const dialog = useRef(null);
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -440,16 +478,6 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
   const showPolicyHint = policyEnabled && (["recommendation", "postgrad-exam"].includes(fields.resource) ||
     (/保研|推免|推荐免试|保送研究生|考研|研究生统考|硕士研究生招生考试/.test(postText) &&
       /政策|规则|办法|细则|规定|通知|方案|简章|公示|名额|指标|资格|排名|成绩|绩点|学分|加分|比例|条件|认定|口径|要求|材料|流程|截止/.test(postText)));
-  useEffect(() => {
-    const element = dialog.current;
-    const opener = document.activeElement;
-    element.showModal();
-    return () => {
-      element.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, []);
-
   function saveDraft(next) {
     setFields(next);
     try { sessionStorage.setItem(draftKey, JSON.stringify(next)); } catch { /* 私密浏览下仍允许发帖。 */ }
@@ -493,10 +521,7 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
   }
 
   const heading = initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
-  return <dialog ref={dialog} className="ym-co-dialog" aria-labelledby="ym-co-compose-title"
-    onCancel={event => { event.preventDefault(); if (!submitting.current) onClose(); }}>
-    <button className="ym-co-close" type="button" aria-label="关闭" disabled={pending} onClick={onClose}>×</button>
-    <h2 id="ym-co-compose-title">{heading}</h2>
+  return <Dialog title={heading} close={onClose} busy={pending}>
     <p className="ym-co-muted">发布后试点成员可见。</p>
     <form className="ym-co-form" onSubmit={publish} aria-busy={pending}>
       {!fixedType && <label>内容类型<select name="type" value={fields.type} onChange={change} disabled={pending}>
@@ -522,8 +547,8 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
         {state.circles.map(item => <option key={item.id} value={item.id}>{item.name}{item.example ? "（示例）" : ""}</option>)}
       </select></label>
       <AttachmentField file={file} onChange={selectAttachment} onProblem={setError} disabled={pending}/>
-      {error && <p role="alert" className="ym-co-notice">{error}</p>}
-      <button type="submit" className="ym-co-primary" disabled={pending}>{pending ? "发布中…" : "发布"}</button>
+      <FormStatus error={error}/>
+      <Button type="submit" variant="primary" disabled={pending}>{pending ? "发布中…" : "发布"}</Button>
     </form>
-  </dialog>;
+  </Dialog>;
 }

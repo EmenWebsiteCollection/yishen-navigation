@@ -303,6 +303,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
     const recipient = byId.get(reply.parent);
     const accepted = question && post.accepted === reply.id;
     const canAccept = question && !nested && !accepted && owns(post) && !owns(reply);
+    const canUnaccept = question && !nested && accepted && owns(post);
     return <article id={"reply-" + reply.id} key={reply.id} tabIndex={-1}
       className={nested ? "ym-thread-followup" : "ym-co-reply ym-thread-answer"}>
       <Byline item={reply} profiles={profiles} onProfile={onProfile}/>
@@ -317,6 +318,8 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
         </button>}
         {canAccept && <button type="button" className="ym-co-quiet"
           onClick={() => action(onAccept, reply.id)}>采纳回答</button>}
+        {canUnaccept && <button type="button" className="ym-co-quiet"
+          onClick={() => action(onAccept, "")}>取消采纳</button>}
         {contentActions(reply)}
       </div>
       {targetKey === reply.id && editor()}

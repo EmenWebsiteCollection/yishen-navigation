@@ -482,7 +482,7 @@ export function HomePage() {
                 user={isLoggedIn ? user : null}
                 liking={likingRefs.current[site.id]}
                 onToggleLike={handleLikeToggle}
-                onRequireLogin={() => navigate("/login")}
+                onRequireLogin={() => window.dispatchEvent(new CustomEvent("yili-open-auth"))}
                 onOpen={() => navigate(`/website/${site.id}`)}
               />
             ))}

@@ -10,6 +10,8 @@
 import { functionUrl } from './functionsBase.js';
 
 const PROXY_PATH = functionUrl('data-proxy');
+// 最多等待 5 秒（含响应体），随后交由调用方执行已有的直连降级。
+const PROXY_TIMEOUT_MS = 5000;
 
 // 是否启用代理：生产环境默认开启，可用 VITE_USE_DATA_PROXY=0 关闭；
 // 本地 vite dev 无函数运行时，自动跳过（避免多一次必然失败的请求）。
@@ -31,6 +33,7 @@ export const dataProxyFetch = async (op, params = {}) => {
   }
   const res = await fetch(`${PROXY_PATH}?${qs.toString()}`, {
     headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`数据中转请求失败（HTTP ${res.status}）`);
   const body = await res.json().catch(() => null);

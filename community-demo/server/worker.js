@@ -1,5 +1,6 @@
 import {assets,html} from "site:assets";
 import {api} from "./api.js";
+import {communityPage} from "../shared/routes.js";
 
 const pagePolicy = [
   "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:",
@@ -13,8 +14,9 @@ export default {
     if (path.startsWith("/api/")) return api(request,env);
     if (!["GET","HEAD"].includes(request.method)) return new Response(null,{status:405});
     const asset=Object.hasOwn(assets,path) ? assets[path] : null;
-    const page = path==="/" || /^\/(?:forum(?:\/[\w-]+)?|profile|u\/[a-f0-9-]{36})\/?$/.test(path);
-    if (!asset && !page) return new Response(null,{status:404});
+    const page = communityPage(path).screen !== "missing";
+    const document = request.headers.get("Accept")?.includes("text/html");
+    if (!asset && !page && !document) return new Response(null,{status:404});
     return new Response(request.method==="HEAD" ? null : asset?.body ?? html,{headers:{
       "Content-Type":(asset?.type ?? "text/html")+"; charset=utf-8",
       "Cache-Control":asset ? "public, max-age=31536000, immutable" : "no-cache",
@@ -23,6 +25,6 @@ export default {
         "Content-Security-Policy":pagePolicy,
         "Permissions-Policy":"camera=(), microphone=(), geolocation=()",
       }),
-    }});
+    },status:asset || page ? 200 : 404});
   }
 };
