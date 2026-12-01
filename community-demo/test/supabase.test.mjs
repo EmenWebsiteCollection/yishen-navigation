@@ -225,6 +225,14 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const pagedSnapshot=await (await request(root,{cookies:reader})).json();
   assert.equal(pagedSnapshot.postsCursor,null);
   assert.deepEqual(pagedSnapshot.saved,[post]);
+  const lock = (cookies,locked) => request(root+"/posts/"+post+"/lock",{cookies,data:{locked}});
+  assert.deepEqual(await (await lock(operator,true)).json(),{locked:"reviewer"});
+  assert.equal((await request(root+"/posts/"+post+"/replies",{cookies:reader,data:{body:"补充一句。",token:"locked"}})).status,409);
+  assert.equal((await (await request(root+"/posts/"+post,{cookies:reader})).json()).post.locked,"reviewer");
+  assert.equal((await lock(writer,false)).status,403);
+  assert.deepEqual(await (await lock(operator,false)).json(),{locked:null});
+  const lockEvents = await pg.query("SELECT action FROM yimen_community.moderation_events WHERE target=$1",[post]);
+  assert.deepEqual(lockEvents.rows.map(row=>row.action).sort(),["replies_locked","replies_unlocked"]);
   const filePath=root+"/posts/"+post+"/attachment";
   const received=await request(filePath,{cookies:reader});
   assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);

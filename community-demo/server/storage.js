@@ -184,7 +184,7 @@ async function loadPosts(db, actor, ids) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
   const [{results:posts},{results:replies}] = await db.batch([
-    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.pinned,p.attachment
+    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.locked,p.pinned,p.attachment
       FROM posts p LEFT JOIN community_profiles a ON a.owner=p.owner
       WHERE p.decision='allow' AND p.id IN (${marks})`).bind(...ids),
     db.prepare(`${publicReplies} SELECT ${visibleFields("r")},r.post,r.parent,r.attachment
