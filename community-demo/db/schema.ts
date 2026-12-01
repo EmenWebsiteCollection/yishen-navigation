@@ -58,6 +58,12 @@ export const pilotMembers = sqliteTable("pilot_members", {
   mentorGranted: integer("mentor_granted").notNull().default(0),
 });
 
+export const accountNumbers = sqliteTable("account_numbers", {
+  uid: integer("uid").primaryKey({autoIncrement:true}),
+  owner: text("owner").notNull().unique(),
+  joinCode: text("join_code").notNull().unique(),
+});
+
 export const circles = sqliteTable("circles", {
   id: text("id").primaryKey().notNull(),
   name: text("name").notNull(),

@@ -11,6 +11,8 @@ const origin = "https://community.test";
 const migration = new URL("../../supabase/migrations/20261129000100_community_pilot.sql",import.meta.url);
 const mentorMigration = new URL("../../supabase/migrations/20261130000100_community_pilot_mentor_access.sql",import.meta.url);
 const lockMigration = new URL("../../supabase/migrations/20261201000100_community_post_locked.sql",import.meta.url);
+const numbersMigration = new URL("../../supabase/migrations/20261202000100_shared_account_numbers.sql",import.meta.url);
+const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
   reader:{id:"00000000-0000-4000-8000-000000000002",email:"reader@nav.local"},
@@ -89,6 +91,10 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(`
     CREATE ROLE anon;
     CREATE ROLE authenticated;
+    CREATE SCHEMA auth;
+    CREATE TABLE auth.users(id uuid PRIMARY KEY,is_anonymous boolean);
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
+      'SELECT nullif(current_setting(''request.jwt.claim.sub'',true),'''')::uuid';
     CREATE SCHEMA storage;
     CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit integer);
     CREATE TABLE storage.objects(name text,bucket_id text);
@@ -97,6 +103,8 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     GRANT SELECT ON storage.objects TO authenticated;
     CREATE POLICY old_read ON storage.objects FOR SELECT TO authenticated USING (true);
   `);
+  for (const user of Object.values(users)) await pg.query("INSERT INTO auth.users VALUES ($1,false)",[user.id]);
+  await pg.query("INSERT INTO auth.users VALUES ($1,true)",[anonymousUid]);
   await pg.exec(await readFile(migration,"utf8"));
   await pg.exec(`INSERT INTO yimen_community.pilot_members(owner,verifier,code_expires,verified_at)
     VALUES ('legacy-fixture','operator',0,42)`);
@@ -149,6 +157,34 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
 
   const operator=await signIn("operator"), reader=await signIn("reader"), writer=await signIn("writer@nav.local");
   const originalReader=(await (await request(root,{cookies:reader})).json()).user.id;
+  const issuedBeforeMigration=await request(root+"/invite",{cookies:operator,data:{account:originalReader}});
+  assert.equal(issuedBeforeMigration.status,200);
+  const legacyInvite=(await issuedBeforeMigration.json()).code;
+  await pg.exec("RESET ROLE");
+  await pg.exec(await readFile(numbersMigration,"utf8"));
+  await pg.exec("SET ROLE anon");
+  await assert.rejects(pg.query("SELECT * FROM public.my_account_numbers()"),{code:"42501"});
+  async function navigationUid(userId) {
+    await pg.exec("RESET ROLE; SET ROLE authenticated");
+    try {
+      await pg.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[userId]);
+      await assert.rejects(pg.query("SELECT user_id FROM yimen_account.account_numbers"),{code:"42501"});
+      return (await pg.query("SELECT * FROM public.my_account_numbers()")).rows;
+    } finally {
+      await pg.exec("RESET ROLE; SET ROLE yimen_community_runtime");
+    }
+  }
+  assert.deepEqual(await navigationUid(anonymousUid),[]);
+  assert.deepEqual(await navigationUid(users.reader.id),[{uid:"0000001"}]);
+  env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED="1";
+  const readAccount = async cookies => (await (await request(root,{cookies})).json()).user;
+  const numberedReader=await readAccount(reader);
+  assert.equal(numberedReader.uid,"0000001");
+  assert.match(numberedReader.joinCode,/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){2}$/);
+  const numberedWriter=await readAccount(writer);
+  assert.equal(numberedWriter.uid,"0000002");
+  assert.deepEqual(await navigationUid(users.writer.id),[{uid:numberedWriter.uid}]);
+  await assert.rejects(pg.query("SELECT user_id FROM yimen_account.account_numbers"),{code:"42501"});
   assert.equal((await submitOtp("email","verified@example.test","999999")).status,400);
   assert.equal((await submitOtp("phone","+85362123456","012345")).status,400);
   for (const [channel,contact] of [["email","verified@example.test"],["phone","13900000001"]]) {
@@ -159,6 +195,8 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     assert.ok(cookies.every(value=>/(?:^|; )HttpOnly; Secure; SameSite=Lax;/.test(value)));
     const otpSession=await (await request(root,{cookies:cookies.map(value=>value.split(";")[0]).join("; ")})).json();
     assert.equal(otpSession.user.id,originalReader);
+    assert.equal(otpSession.user.uid,numberedReader.uid);
+    assert.equal(otpSession.user.joinCode,numberedReader.joinCode);
   }
   const {canReview} = await (await request(root,{cookies:operator})).json();
   assert.equal(canReview,true);
@@ -185,15 +223,31 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     const {user} = await (await request(root,{cookies})).json();
     assert.equal(user.admitted,false);
     ids[name]=user.id;
-    const response=await request(root+"/invite",{cookies:operator,data:{account:user.id}});
-    assert.equal(response.status,200);
-    const {code}=await response.json();
+    const path=root+"/invite";
+    const lookup=account=>request(path,{cookies:operator,data:{account,action:"status"}});
+    for (const account of [user.id,user.uid,user.joinCode.toLowerCase().replaceAll("-"," ")]) {
+      assert.equal((await (await lookup(account)).json()).status,name==="reader" ? "pending" : "available");
+    }
+    assert.equal((await request(path,{cookies,data:{account:user.uid,action:"status"}})).status,403);
+    let code=legacyInvite;
+    if (name==="writer") {
+      const response=await request(path,{cookies:operator,data:{account:user.joinCode}});
+      assert.equal(response.status,200);
+      code=(await response.json()).code;
+      env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED="0";
+      assert.equal((await readAccount(reader)).admitted,true);
+      assert.equal((await readAccount(writer)).uid,undefined);
+      assert.equal((await request(path,{cookies:operator,data:{account:user.uid}})).status,400);
+    }
     if (name==="reader") {
       assert.equal((await request(root+"/verify",{cookies:writer,data:{code}})).status,422);
     }
     assert.equal((await request(root+"/verify",{cookies,data:{code}})).status,200);
     assert.equal((await request(root+"/verify",{cookies,data:{code}})).status,422);
   }
+  env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED="1";
+  assert.equal((await readAccount(writer)).uid,numberedWriter.uid);
+  assert.equal((await readAccount(writer)).joinCode,numberedWriter.joinCode);
   const renewed = await request(root,{cookies:"__Host-yimen-access=expired; __Host-yimen-refresh=refresh-reader"});
   assert.equal((await renewed.json()).user.admitted,true);
   assert.ok(renewed.headers.getSetCookie()[0].includes("fresh-reader"));

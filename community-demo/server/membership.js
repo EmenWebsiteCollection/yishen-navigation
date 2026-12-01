@@ -1,4 +1,5 @@
 import { Problem, textField } from "./storage.js";
+import { accountNumbersEnabled, resolveInvitationAccount } from "./account-numbers.js";
 
 const codeDuration = 7 * 86400_000;
 const membershipDuration = 30 * 86400_000;
@@ -85,9 +86,19 @@ async function openMentorPilot(db, actor, account) {
 export async function issueCode(db, actor, data, env) {
   requireReviewer(actor);
   const mentorAction = data.action === "open-mentor" || data.action === "stop-mentor";
-  const account = mentorAction ? await pilotMentorOwner(env) : textField(data, "account", 64);
+  const account = mentorAction ? await pilotMentorOwner(env) : await resolveInvitationAccount(db,env,data);
   if (!account) throw new Problem(409, "请先由负责人配置唯一的宗主账号。");
-  if (!/^[a-f0-9]{64}$/.test(account)) throw new Problem(400, "请填写对方登录后显示的加入编号。");
+  if (data.action === "status" && accountNumbersEnabled(env)) {
+    const record = await db.prepare(`SELECT verified_at AS "verifiedAt",mentor_granted AS "mentorGranted",
+      code_expires AS "expiresAt",code_hash IS NOT NULL AS "hasCode"
+      FROM pilot_members WHERE owner=?`).bind(account).first();
+    if (!record) return {status:"available"};
+    if (record.verifiedAt != null && (record.mentorGranted ? account === await pilotMentorOwner(env) : record.verifiedAt > verifiedAfter())) {
+      return {status:"member",mentor:Boolean(record.mentorGranted)};
+    }
+    if (record.hasCode && record.expiresAt > Date.now()) return {status:"pending",expiresAt:Number(record.expiresAt)};
+    return {status:"inactive"};
+  }
   if (data.action === "open-mentor") return openMentorPilot(db, actor, account);
   if (data.action === "revoke") {
     await db.prepare(`UPDATE pilot_members SET code_hash=NULL,code_expires=0

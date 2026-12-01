@@ -58,3 +58,5 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 `npm run build` 生成 `dist/server/index.js`（本机 SQLite 和旧 D1 环境）与 `dist/supabase/index.js`（原站 Supabase 试点 Worker）。首轮使用原依门账号和邀请资格。今后启用手机核验时，由原依门账号维护同一份核验状态。
 
 使用原仓库的 Cloudflare Workers 机制，在获授权的 HTTPS 测试站启用 Node 兼容。数据库组评审迁移，配置方在 Worker 设置账号、数据库、私有存储和角色权限。两份迁移、配置清单和验收顺序见[管理员和数据库组交接](docs/依门社区试点功能说明.md#管理员和数据库组交接)。[验证源码](test/supabase.test.mjs)
+
+启用跨站 7 位 UID 和加入代码时，按[账号编号发布与回退](../docs/account-numbers.md)执行增量迁移并设置两站功能开关。

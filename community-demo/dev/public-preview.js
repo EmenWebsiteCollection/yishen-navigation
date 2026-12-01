@@ -53,6 +53,11 @@ async function start() {
     ALTER TABLE yimen_community.posts ALTER COLUMN owner DROP NOT NULL;
     ALTER TABLE yimen_community.replies ALTER COLUMN owner DROP NOT NULL;
     DELETE FROM yimen_community.circles;
+    CREATE TABLE yimen_community.account_numbers (
+      uid integer GENERATED ALWAYS AS IDENTITY (MAXVALUE 9999999 NO CYCLE) PRIMARY KEY,
+      owner text NOT NULL UNIQUE,
+      join_code text NOT NULL UNIQUE
+    );
   `);
   const DB = createPostgresDatabase({
     begin: (level, run) => engine.transaction(async transaction => {
@@ -68,6 +73,7 @@ async function start() {
   const env = {
     DB, AVATARS: createObjectStore(), ATTACHMENTS: createObjectStore(),
     YIMEN_PREVIEW_ACCOUNTS: "1",
+    COMMUNITY_ACCOUNT_NUMBERS_ENABLED: "1",
     COMMUNITY_MENTORS: "mentor@example.test",
     COMMUNITY_PREVIEW_MENTOR_ID: "public-preview/mentor",
     COMMUNITY_DEVELOPERS: "dev@example.test",

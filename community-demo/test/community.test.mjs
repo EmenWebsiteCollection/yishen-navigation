@@ -39,6 +39,35 @@ async function legacyPendingReply(db, id) {
   await db.prepare("UPDATE replies SET decision='review',published=NULL WHERE id=?").bind(id).run();
 }
 
+test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀请",async ()=>{
+  const env={...reviewerEnv(),COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"a"), b=client(env,"b");
+  assert.equal((await client(env)()).data.user,null);
+  const [first,repeated]=await Promise.all([a(),a()]);
+  assert.equal(first.data.user.uid,"0000001");
+  assert.deepEqual(first.data.user,repeated.data.user);
+  assert.equal((await b()).data.user.uid,"0000002");
+  const {uid,joinCode,id}=first.data.user;
+  assert.match(joinCode,/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){2}$/);
+  const path=root+"/invite";
+  assert.equal((await b(path,{account:uid,action:"status"})).status,403);
+  assert.equal((await reviewer(path,{account:"9999999",action:"status"})).status,404);
+  const issued=await reviewer(path,{account:joinCode.toLowerCase()});
+  assert.equal(issued.status,200);
+  assert.equal((await reviewer(path,{account:uid,action:"status"})).data.status,"pending");
+  assert.equal((await reviewer(path,{account:id,action:"status"})).data.status,"pending");
+  env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED="0";
+  assert.equal((await a()).data.user.uid,undefined);
+  assert.equal((await reviewer(path,{account:uid})).status,400);
+  assert.equal((await b(root+"/verify",{code:issued.data.code})).status,422);
+  assert.equal((await a(root+"/verify",{code:issued.data.code})).status,200);
+  assert.equal((await a(root+"/verify",{code:issued.data.code})).status,422);
+  env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED="1";
+  assert.equal((await a()).data.user.uid,uid);
+  assert.equal((await a()).data.user.joinCode,joinCode);
+  assert.equal((await reviewer(path,{account:uid,action:"status"})).data.status,"member");
+});
+
 test("受邀成员直接发帖互回，支持重试、采纳、收藏和旧审核隔离",async ()=>{
   const env=reviewerEnv();
   const guest=client(env), a=client(env,"student_a"), b=client(env,"student_b"), reviewer=client(env,"operator");
