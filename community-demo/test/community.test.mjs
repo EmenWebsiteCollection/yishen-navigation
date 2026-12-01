@@ -4,6 +4,7 @@ import { createLocalDatabase as database } from "../dev/local-db.mjs";
 import { createObjectStore } from "../dev/object-store.mjs";
 import { api } from "../server/api.js";
 import { moderate } from "../server/moderate.js";
+import { snapshot } from "../server/storage.js";
 import { attachmentLimit } from "../shared/content.js";
 import { homeHighlights, orderPosts, replyCount } from "../ui/feedSort.js";
 
@@ -522,4 +523,69 @@ test("回答和追问可附文件，文件跟随回复及其上级的可见性",
   assert.deepEqual((await a()).data.posts.find(item=>item.id===topic.data.id).replies,[]);
   assert.equal((await send(download,"a")).status,404);
   assert.equal((await send(childDownload,"b")).status,404);
+});
+
+test("快照只带最近活跃的一页，更早的帖子按游标继续取，单帖可以直达",async ()=>{
+  const env=reviewerEnv(), db=env.DB;
+  const guest=client(env), a=client(env,"student_a"), b=client(env,"student_b"), c=client(env,"student_c");
+  const reviewer=client(env,"operator");
+  await enroll(reviewer,a);
+  await enroll(reviewer,b);
+  const ids=[];
+  for (let i=0;i<5;i++) {
+    const made=await a(endpoint,{type:"question",title:"分页测试"+i,body:"第"+i+"篇",token:"page-"+i});
+    assert.equal(made.status,201,JSON.stringify(made.data));
+    const date=`2020-01-0${i+1}T08:00:00.000Z`;
+    await db.prepare("UPDATE posts SET date=?,published=? WHERE id=?").bind(date,date,made.data.id).run();
+    ids.push(made.data.id);
+  }
+  // 最早的一篇收到新回复后，按最近活跃排到最前面。
+  assert.equal((await b(endpoint+"/"+ids[0]+"/replies",{body:"补充一个回答",token:"bump"})).status,201);
+
+  const whole=(await a()).data;
+  assert.equal(whole.postsCursor,null);
+  assert.equal(whole.posts.length,5);
+
+  const seen=[];
+  let cursor="", pages=0;
+  do {
+    const page=await a(endpoint+"?sort=active&limit=2"+(cursor ? "&cursor="+encodeURIComponent(cursor) : ""));
+    assert.equal(page.status,200,JSON.stringify(page.data));
+    assert.ok(page.data.posts.length<=2);
+    seen.push(...page.data.posts.map(post=>post.id));
+    cursor=page.data.cursor; pages++;
+  } while (cursor);
+  assert.equal(pages,3);
+  assert.deepEqual(seen,[ids[0],ids[4],ids[3],ids[2],ids[1]]);
+  const [first]=(await a(endpoint+"?limit=1")).data.posts;
+  assert.equal(first.replies.length,1);
+  assert.equal(first.replies[0].body,"补充一个回答");
+
+  // 窗口之外的置顶帖照样出现在第一页；收藏列表不受窗口影响。
+  await db.prepare("UPDATE posts SET pinned=1 WHERE id=?").bind(ids[2]).run();
+  assert.equal((await a(endpoint+"/"+ids[1]+"/save",{saved:true})).status,200);
+  const user=whole.user;
+  const small=await snapshot(db,{id:user.id,name:user.name,role:"member"},true,"sites",2);
+  assert.deepEqual(small.posts.map(post=>post.id).sort(),[ids[0],ids[4],ids[2]].sort());
+  assert.ok(small.postsCursor);
+  assert.deepEqual(small.saved,[ids[1]]);
+  const next=await a(endpoint+"?limit=2&cursor="+encodeURIComponent(small.postsCursor));
+  assert.deepEqual(next.data.posts.map(post=>post.id),[ids[3],ids[2]]);
+
+  const single=await a(endpoint+"/"+ids[1]);
+  assert.equal(single.status,200);
+  assert.equal(single.data.post.title,"分页测试1");
+  assert.equal(single.data.post.owner,user.id);
+  assert.equal((await b(endpoint+"/"+ids[1])).data.post.owner,null);
+
+  for (const query of ["?cursor=abc","?cursor="+encodeURIComponent("[1,2]"),"?sort=newest","?limit=0","?limit=201","?limit=2.5"]) {
+    assert.equal((await a(endpoint+query)).status,400,query);
+  }
+  assert.equal((await guest(endpoint)).status,401);
+  assert.equal((await c(endpoint)).status,403);
+  assert.equal((await c(endpoint+"/"+ids[1])).status,403);
+  assert.equal((await a(endpoint+"/p-missing")).status,404);
+  assert.equal((await a(endpoint+"/"+ids[1]+"/withdraw",{})).status,200);
+  assert.equal((await a(endpoint+"/"+ids[1])).status,404);
+  assert.deepEqual((await a()).data.saved,[]);
 });

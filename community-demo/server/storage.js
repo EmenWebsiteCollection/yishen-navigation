@@ -89,7 +89,7 @@ function publicItem(item, actor) {
   return item;
 }
 
-export async function snapshot(db, actor, access, authMode) {
+export async function snapshot(db, actor, access, authMode, limit = postPage.first) {
   const session = {
     profiles: seed.profiles,
     types: seed.types,
@@ -103,14 +103,13 @@ export async function snapshot(db, actor, access, authMode) {
   session.user = {...session.user,name:profile.name,profile};
 
   const reads = [
-    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.pinned,p.attachment
-      FROM posts p LEFT JOIN community_profiles a ON a.owner=p.owner
-      WHERE p.decision='allow' ORDER BY p.date DESC,p.id`),
-    db.prepare(`${publicReplies} SELECT ${visibleFields("r")},r.post,r.parent,r.attachment
-      FROM replies r LEFT JOIN community_profiles a ON a.owner=r.owner
-      WHERE r.id IN (SELECT id FROM public_replies) ORDER BY r.date,r.id`),
+    activityPage(db,limit),
+    // 置顶帖和最新一封宗主通讯总在第一页里，首页重点和置顶不受窗口大小影响。
+    db.prepare(`SELECT id FROM posts WHERE decision='allow' AND (pinned=1 OR id IN (
+      SELECT id FROM posts WHERE type='letter' AND author='mentor' AND decision='allow'
+      ORDER BY owner IS NULL,COALESCE(published,date) DESC LIMIT 1))`),
     db.prepare("SELECT id,name,description FROM circles ORDER BY owner IS NOT NULL,id"),
-    db.prepare("SELECT post FROM saves WHERE owner=?").bind(actor.id),
+    db.prepare("SELECT s.post FROM saves s JOIN posts p ON p.id=s.post WHERE s.owner=? AND p.decision='allow'").bind(actor.id),
     db.prepare(`${publicReplies}
       SELECT id,id AS post,title,body,type,circle,resource,policy,NULL AS parent,decision,reason,date FROM posts
       WHERE owner=?
@@ -124,7 +123,74 @@ export async function snapshot(db, actor, access, authMode) {
       WHERE r.owner=?
       ORDER BY date DESC LIMIT 100`).bind(actor.id,actor.id)
   ];
-  const [posts,replies,storedCircles,saved,notices] = (await db.batch(reads)).map(query => query.results);
+  const [page,always,storedCircles,saved,notices] = (await db.batch(reads)).map(query => query.results);
+  const {ids,cursor} = pageResult(page,limit);
+  const posts = await loadPosts(db,actor,[...new Set([...ids,...always.map(item=>item.id)])]);
+  const circles = storedCircles.map(circle => circleView(circle, authMode === "preview"));
+  return {...session,resources:seed.resources,circles,posts,postsCursor:cursor,
+    saved:saved.map(item=>item.post),
+    notices:notices.map(item=>({...item,policy:parseStoredJson(item.policy)}))};
+}
+
+// #228 快照分页：快照只带最近活跃的一页帖子，更早的帖子用游标继续取。
+// 最近活跃时间 = 帖子发布时间和最后一条公开回复时间中较晚的一个，与前端 lastActivityAt 的算法一致。
+export const postPage = {first:100, max:200};
+const activity = `activity AS (
+  SELECT p.id,CASE WHEN r.latest>COALESCE(p.published,p.date) THEN r.latest ELSE COALESCE(p.published,p.date) END AS active
+  FROM posts p LEFT JOIN (
+    SELECT post,MAX(COALESCE(published,date)) AS latest FROM replies
+    WHERE id IN (SELECT id FROM public_replies) GROUP BY post
+  ) r ON r.post=p.id
+  WHERE p.decision='allow'
+)`;
+
+function activityPage(db, limit, cursor = null) {
+  const filter = cursor ? "WHERE active<? OR (active=? AND id<?)" : "";
+  const keys = cursor ? [cursor[0],cursor[0],cursor[1]] : [];
+  return db.prepare(`${publicReplies}, ${activity}
+    SELECT id,active FROM activity ${filter} ORDER BY active DESC,id DESC LIMIT ${limit+1}`).bind(...keys);
+}
+
+function pageResult(rows, limit) {
+  const shown = rows.slice(0,limit), last = shown.at(-1);
+  return {ids:shown.map(row=>row.id), cursor:rows.length>limit ? JSON.stringify([last.active,last.id]) : null};
+}
+
+export function readCursor(value) {
+  if (value == null || value === "") return null;
+  let cursor;
+  try { cursor = JSON.parse(value); } catch { cursor = null; }
+  if (!Array.isArray(cursor) || cursor.length!==2 || !cursor.every(item=>typeof item==="string" && item.length<=200)) {
+    throw new Problem(400,"列表位置已失效，请刷新后重试。");
+  }
+  return cursor;
+}
+
+// 取一页更早的帖子（带全部公开回复），供「加载更早的帖子」和按需拉全量使用。
+export async function postsAfter(db, actor, cursor, limit) {
+  const [{results}] = await db.batch([activityPage(db,limit,cursor)]);
+  const {ids,cursor:next} = pageResult(results,limit);
+  return {posts:await loadPosts(db,actor,ids),cursor:next};
+}
+
+// 按编号取单帖：直达链接、收藏或通知指向的帖子不在已加载的页里时使用。
+export async function readThread(db, actor, id) {
+  const [post] = await loadPosts(db,actor,[id]);
+  if (!post) throw new Problem(404,"帖子暂时不可查看。");
+  return {post};
+}
+
+async function loadPosts(db, actor, ids) {
+  if (!ids.length) return [];
+  const marks = ids.map(() => "?").join(",");
+  const [{results:posts},{results:replies}] = await db.batch([
+    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.pinned,p.attachment
+      FROM posts p LEFT JOIN community_profiles a ON a.owner=p.owner
+      WHERE p.decision='allow' AND p.id IN (${marks})`).bind(...ids),
+    db.prepare(`${publicReplies} SELECT ${visibleFields("r")},r.post,r.parent,r.attachment
+      FROM replies r LEFT JOIN community_profiles a ON a.owner=r.owner
+      WHERE r.id IN (SELECT id FROM public_replies) AND r.post IN (${marks}) ORDER BY r.date,r.id`).bind(...ids),
+  ]);
   const byId = new Map(), answerIds = new Set();
   const now = Date.now(), cutoff = now - 7 * 86400000;
   const participants = new Map();
@@ -135,6 +201,7 @@ export async function snapshot(db, actor, access, authMode) {
   }
   for (const reply of replies) {
     const post = byId.get(reply.post);
+    if (!post) continue;
     const occurred=eventMillis(reply.date);
     post.lastActivityAt=Math.max(post.lastActivityAt,occurred);
     if (occurred>=cutoff && occurred<=now) {
@@ -150,10 +217,8 @@ export async function snapshot(db, actor, access, authMode) {
     if (!answerIds.has(p.accepted)) p.accepted=null;
     p.recentParticipants=participants.get(p.id)?.size ?? 0;
   }
-  const circles = storedCircles.map(circle => circleView(circle, authMode === "preview"));
-  return {...session,resources:seed.resources,circles,posts,
-    saved:saved.map(item=>item.post).filter(id=>byId.has(id)),
-    notices:notices.map(item=>({...item,policy:parseStoredJson(item.policy)}))};
+  // 按传入的顺序（最近活跃）返回，翻页时不打乱。
+  return ids.map(id=>byId.get(id)).filter(Boolean);
 }
 
 export function parseStoredJson(value) {

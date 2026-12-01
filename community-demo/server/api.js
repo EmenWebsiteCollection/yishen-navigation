@@ -5,7 +5,7 @@ import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNav
 import { moderate } from "./moderate.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, reviewItem, reviewQueue } from "./review.js";
-import { circleNameKey, circleView, getPost, ownProfile, Problem, publicReplies, ready, reference, seed, snapshot, textField } from "./storage.js";
+import { circleNameKey, circleView, getPost, ownProfile, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
 
 const root = "/api/community";
 const jsonLimit = 32768;
@@ -224,6 +224,20 @@ export async function api(request,env) {
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);
       return json({...queue,mentorAccess:await mentorPilotStatus(db,env)});
+    }
+    // #228 分页：GET /posts 按最近活跃取更早的一页，GET /posts/<编号> 取单帖。
+    // 参数按服务端分页的形状预留（sort、cursor、limit），暂时只支持 sort=active。
+    const thread = /^\/api\/community\/posts\/([\w-]+)$/.exec(path);
+    if (request.method==="GET" && (path===root+"/posts" || thread)) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      if (!usesNavigation) await ready(db,examples);
+      if (thread) return json(await readThread(db,actor,thread[1]));
+      const params = new URL(request.url).searchParams;
+      if ((params.get("sort") ?? "active") !== "active") throw new Problem(400,"暂不支持这种排序。");
+      const limit = Number(params.get("limit") ?? postPage.first);
+      if (!Number.isInteger(limit) || limit<1 || limit>postPage.max) throw new Problem(400,"每页帖子数量超出范围。");
+      return json(await postsAfter(db,actor,readCursor(params.get("cursor")),limit));
     }
     const profile = /^\/api\/community\/profiles\/([a-f0-9-]{36})$/.exec(path);
     const avatar = /^\/api\/community\/avatars\/([a-f0-9-]{36})$/.exec(path);

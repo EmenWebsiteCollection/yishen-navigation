@@ -209,6 +209,17 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal((await request(root+"/posts/"+post+"/save",{cookies:reader,data:{saved:true}})).status,200);
   const {id:replyId}=await answered.json();
   assert.equal((await request(root+"/posts/"+post+"/accept",{cookies:writer,data:{replyId}})).status,200);
+  // #228 分页：PostgreSQL 上按最近活跃翻页，游标接着取下一页，单帖可以直达。
+  const firstPage=await (await request(root+"/posts?limit=1",{cookies:reader})).json();
+  assert.deepEqual(firstPage.posts.map(item=>item.id),[post]);
+  assert.ok(firstPage.cursor);
+  const secondPage=await (await request(root+"/posts?limit=1&cursor="+encodeURIComponent(firstPage.cursor),{cookies:reader})).json();
+  assert.deepEqual(secondPage.posts.map(item=>item.title),["试点交流安排"]);
+  assert.equal(secondPage.cursor,null);
+  assert.equal((await (await request(root+"/posts/"+post,{cookies:reader})).json()).post.accepted,replyId);
+  const pagedSnapshot=await (await request(root,{cookies:reader})).json();
+  assert.equal(pagedSnapshot.postsCursor,null);
+  assert.deepEqual(pagedSnapshot.saved,[post]);
   const filePath=root+"/posts/"+post+"/attachment";
   const received=await request(filePath,{cookies:reader});
   assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);
