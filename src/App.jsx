@@ -79,11 +79,12 @@ import { ChunkPrefetch } from "./components/ChunkPrefetch.jsx";
 import { useDevice } from "./hooks/useDevice.js";
 import { AppShell } from "./components/AppShell.jsx";
 import { YiliMascot } from "./components/YiliMascot.jsx";
+import { LoginRequired } from "./components/LoginRequired.jsx";
 
 const PrivateRoute = ({ children }) => {
   const { user, loading, isAnonymous } = useAuth();
-  // 不阻塞渲染，让子组件自行处理未登录状态
-  if (!loading && (!user || isAnonymous)) return <Navigate to="/" replace />;
+  // 保持加载期间行为不变；加载完成后在原地址显示登录提示。
+  if (!loading && (!user || isAnonymous)) return <LoginRequired />;
   return children;
 };
 
