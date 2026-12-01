@@ -95,6 +95,54 @@ test("受邀成员直接发帖互回，支持重试、采纳、收藏和旧审�
   assert.deepEqual((await guest()).data.posts,[]);
 });
 
+test("作者和审核员可以关闭回复，审核员关闭的作者不能重开",async ()=>{
+  const env=reviewerEnv(), reviewer=client(env,"operator"), a=client(env,"a"), b=client(env,"b"), c=client(env,"c");
+  for (const member of [a,b,c]) await enroll(reviewer,member);
+  const created=await a(endpoint,{type:"question",title:"实验报告格式",body:"图表编号怎么写？",token:"lock-post"});
+  const post=endpoint+"/"+created.data.id;
+  const answer=await b(post+"/replies",{body:"按章节编号。",token:"before-lock"});
+  assert.equal(answer.status,201,JSON.stringify(answer.data));
+  const lockState=async ()=>(await b()).data.posts.find(p=>p.id===created.data.id).locked;
+  const events=async ()=>(await env.DB.prepare("SELECT action FROM moderation_events WHERE target=? ORDER BY rowid")
+    .bind(created.data.id).all()).results.map(event=>event.action);
+  assert.equal(await lockState(),null);
+
+  assert.equal((await c(post+"/lock",{locked:true})).status,403);
+  assert.equal((await a(post+"/lock",{locked:"yes"})).status,400);
+
+  // 作者关闭：新回答和追问都被拒；重复关闭无害；采纳、收藏照常；不写审核流水。
+  assert.deepEqual((await a(post+"/lock",{locked:true})).data,{locked:"author"});
+  assert.deepEqual((await a(post+"/lock",{locked:true})).data,{locked:"author"});
+  assert.equal(await lockState(),"author");
+  const blocked=await c(post+"/replies",{body:"我也想补充。",token:"after-lock"});
+  assert.deepEqual([blocked.status,blocked.data.error],[409,"作者已关闭回复。"]);
+  assert.equal((await a(post+"/replies",{body:"追问一下。",token:"follow-lock",parent:answer.data.id})).status,409);
+  assert.equal((await b(post+"/replies",{body:"按章节编号。",token:"before-lock"})).data.id,answer.data.id);
+  assert.equal((await a(post+"/accept",{replyId:answer.data.id})).status,200);
+  assert.equal((await c(post+"/save",{saved:true})).status,200);
+  assert.deepEqual(await events(),[]);
+
+  assert.deepEqual((await a(post+"/lock",{locked:false})).data,{locked:null});
+  assert.equal((await c(post+"/replies",{body:"我也想补充。",token:"after-lock"})).status,201);
+
+  // 审核员关闭：作者不能重开，作者再关闭也不改变状态；只有审核员能重开，每次实际变化写一条流水。
+  assert.deepEqual((await reviewer(post+"/lock",{locked:true})).data,{locked:"reviewer"});
+  assert.deepEqual((await reviewer(post+"/lock",{locked:true})).data,{locked:"reviewer"});
+  const held=await b(post+"/replies",{body:"再补一句。",token:"reviewer-lock"});
+  assert.deepEqual([held.status,held.data.error],[409,"版务已关闭回复。"]);
+  assert.equal((await a(post+"/lock",{locked:false})).status,403);
+  assert.deepEqual((await a(post+"/lock",{locked:true})).data,{locked:"reviewer"});
+  assert.deepEqual((await reviewer(post+"/lock",{locked:false})).data,{locked:null});
+  assert.deepEqual((await reviewer(post+"/lock",{locked:false})).data,{locked:null});
+  assert.deepEqual(await events(),["replies_locked","replies_unlocked"]);
+
+  // 审核员可以把作者的关闭改成版务关闭。
+  assert.deepEqual((await a(post+"/lock",{locked:true})).data,{locked:"author"});
+  assert.deepEqual((await reviewer(post+"/lock",{locked:true})).data,{locked:"reviewer"});
+  assert.equal((await a(post+"/lock",{locked:false})).status,403);
+  assert.deepEqual(await events(),["replies_locked","replies_unlocked","replies_locked"]);
+});
+
 test("本机示例只在预览中生成，列表与回答标记示例身份",async ()=>{
   const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1"};
   const reader=client(env,"reader");

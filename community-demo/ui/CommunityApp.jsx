@@ -312,6 +312,10 @@ function App() {
     await request('/api/community/posts/'+current.id+'/accept',{replyId});
     await sync();
   }
+  async function lock(locked) {
+    await request('/api/community/posts/'+current.id+'/lock',{locked});
+    await sync();
+  }
   async function showReview() {
     const items=await request('/api/community/review');
     setOverlay({kind:'review',items});
@@ -396,7 +400,7 @@ function App() {
         saveProfile={fields => saveProfile('/api/community/profile',fields)}
         uploadAvatar={image => saveProfile('/api/community/profile/avatar',image)}/> :
         current ? <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
-        onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept}
+        onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onLock={lock}
         onContent={contentAction} onVerify={() => setOverlay({kind:'verify'})} onProfile={openProfile}
         onLogin={target => signIn({kind:'reply',target})}
         onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/> :
