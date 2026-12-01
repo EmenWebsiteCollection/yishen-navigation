@@ -1,7 +1,7 @@
 // src/services/discovery.js
 // Issue #39 P1：发现系统服务层（rail 推荐 / 每日随机 / 编辑精选 / 灵感地图关系）
 import { supabase } from './supabase.js';
-import { sortRailFallback, dedupeByAuthor, passesRandomGate } from './discovery-logic.js';
+import { sortRailFallback, dedupeByAuthor, passesRandomGate, singleTagArray } from './discovery-logic.js';
 import { isAdmin } from './works.js';
 
 // 展平 works_discovery 行 → 前端作品对象（与 works.js mapWork 保持字段一致）
@@ -47,6 +47,23 @@ const RPC_FIELDS = `
   seeking_collab, derivative_allowed, commercial_use, ai_degree, audience, content_warning,
   created_at, updated_at, user_id, like_count, comment_count, favorite_count, username, avatar_url
 `;
+
+export async function getTaggedWorks(tag, { offset = 0, pageSize = 12 } = {}) {
+  const { data, error } = await supabase
+    .from('works_discovery')
+    .select(RPC_FIELDS)
+    .eq('visibility', 'public')
+    .contains('tags', singleTagArray(tag))
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .range(offset, offset + pageSize);
+  if (error) throw error;
+  const rows = data || [];
+  return {
+    works: rows.slice(0, pageSize).map(mapDiscoveryWork),
+    nextOffset: rows.length > pageSize ? offset + pageSize : null,
+  };
+}
 
 /**
  * 获取一个发现 rail

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth.js';
-import { getDiscoveryRail, getRandomWork } from '../services/discovery.js';
+import { getDiscoveryRail, getRandomWork, getTaggedWorks } from '../services/discovery.js';
 import { initialDiscoveryState, discoveryLoadReducer, discoveryView } from '../services/discovery-load-state.js';
 import { DISCOVERY_RAILS } from '../services/discovery-logic.js';
 import { WorkCard } from '../components/WorkCard.jsx';
@@ -13,14 +13,15 @@ export function DiscoverPage() {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const rail = searchParams.get('rail') || 'latest';
-  const tag = searchParams.get('tag') || '';
+  const tag = (searchParams.get('tag') || '').trim();
   const [result, dispatch] = useReducer(discoveryLoadReducer, initialDiscoveryState);
   const requestId = useRef(0);
   const userId = user?.id || null;
   const queryKey = JSON.stringify([rail, tag, userId]);
-  const { works, seen, error } = result;
+  const { works, seen, error, nextOffset } = result;
   const view = discoveryView(result, queryKey);
   const loading = view === 'loading' || result.loading;
+  const hasMore = tag ? nextOffset !== null : works.length >= PAGE_SIZE;
   const [randomWork, setRandomWork] = useState(null);
   const [randomLoading, setRandomLoading] = useState(false);
   const [randomHint, setRandomHint] = useState('');
@@ -30,20 +31,19 @@ export function DiscoverPage() {
     const id = ++requestId.current;
     dispatch({ type: 'start', id, key: queryKey, append });
     try {
-      const list = await getDiscoveryRail(railId, {
-        userId,
-        limit: PAGE_SIZE,
-        excludeIds: append ? seen : [],
-      });
-      const filtered = tag
-        ? list.filter((work) => (work.tags || []).some((item) => item.toLowerCase() === tag.toLowerCase()))
-        : list;
-      dispatch({ type: 'success', id, works: filtered });
+      const page = tag
+        ? await getTaggedWorks(tag, { offset: append ? nextOffset : 0, pageSize: PAGE_SIZE })
+        : { works: await getDiscoveryRail(railId, {
+          userId,
+          limit: PAGE_SIZE,
+          excludeIds: append ? seen : [],
+        }) };
+      dispatch({ type: 'success', id, ...page });
     } catch (err) {
       console.error(err);
       dispatch({ type: 'failure', id, error: '加载失败，请稍后重试。' });
     }
-  }, [userId, tag, seen, queryKey]);
+  }, [userId, tag, seen, nextOffset, queryKey]);
 
   useEffect(() => {
     loadRail(rail, false);
@@ -85,7 +85,6 @@ export function DiscoverPage() {
   const switchRail = (id) => {
     const next = new URLSearchParams(searchParams);
     next.set('rail', id);
-    if (tag) next.set('tag', tag);
     setSearchParams(next);
   };
 
@@ -95,12 +94,12 @@ export function DiscoverPage() {
         <PageHero
           emoji="览"
           title="作品发现"
-          subtitle="不只是按点赞数推荐——这里有多条入口，让每一件认真创作的作品都有机会被看见。"
+          subtitle={tag ? '按标签浏览公开作品。' : '不只是按点赞数推荐——这里有多条入口，让每一件认真创作的作品都有机会被看见。'}
           className="ym-stagger-item"
           style={{ animationDelay: '0ms' }}
         />
 
-        <section className="ym-discovery-random ym-glass-panel ym-stagger-item" style={{ animationDelay: '60ms' }}>
+        {!tag && <section className="ym-discovery-random ym-glass-panel ym-stagger-item" style={{ animationDelay: '60ms' }}>
           <div className="ym-discovery-random-head">
             <div>
               <h2 className="ym-discovery-random-title">今天看点不一样的</h2>
@@ -117,9 +116,9 @@ export function DiscoverPage() {
             </div>
           )}
           {randomHint && !randomWork && <p className="ym-discovery-random-copy ym-random-hint">{randomHint}</p>}
-        </section>
+        </section>}
 
-        <div className="ym-filter-rail ym-stagger-item" aria-label="发现入口" style={{ animationDelay: '120ms' }}>
+        {!tag && <div className="ym-filter-rail ym-stagger-item" aria-label="发现入口" style={{ animationDelay: '120ms' }}>
           {visibleRails.map((item) => (
             <button
               key={item.id}
@@ -131,7 +130,7 @@ export function DiscoverPage() {
               {item.label}
             </button>
           ))}
-        </div>
+        </div>}
 
         {tag && (
           <div className="ym-active-filter">
@@ -151,6 +150,8 @@ export function DiscoverPage() {
             {error}
             <button type="button" className="ym-btn ym-btn-sm" onClick={() => loadRail(rail, works.length > 0)}>重试</button>
           </div>
+        ) : view === 'empty' && tag ? (
+          <div className="ym-empty"><h3>没有带此标签的公开作品</h3></div>
         ) : view === 'empty' ? (
             <div className="ym-empty">
               <h3>{rail === 'zero_comment' ? '当前没有零评论作品' : '这个入口暂时还没有作品'}</h3>
@@ -162,7 +163,7 @@ export function DiscoverPage() {
             <div className="ym-grid ym-grid-wide">
               {works.map((work, i) => <WorkCard key={work.id} work={work} className="ym-stagger-item" style={{ animationDelay: `${(i % 12) * 60}ms` }} />)}
             </div>
-            {works.length >= PAGE_SIZE && (
+            {hasMore && (
               <div className="ym-load-more">
                 <button type="button" className="ym-btn ym-btn-lg" onClick={() => loadRail(rail, true)} disabled={loading}>
                   {loading ? '加载中…' : '加载更多'}
