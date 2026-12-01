@@ -1,24 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { reportReasons, safeWebUrl } from "../shared/content.js";
+import { navigationAccountSettings, navigationPasswordRecovery } from "../shared/routes.js";
 import {normalizeOtpContact, otpChannels, otpSent, otpUnavailable} from "../../shared/account-otp.js";
-
-export function Dialog({ title, close, children }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const node = ref.current;
-    const opener = document.activeElement;
-    node.showModal();
-    return () => {
-      node.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({preventScroll:true});
-    };
-  }, []);
-  return <div className="ym-co"><dialog className="ym-co-dialog" ref={ref} aria-label={title}
-    onCancel={event => {event.preventDefault(); close();}}>
-    <button className="ym-co-close" onClick={close} aria-label="关闭">×</button>
-    <h2>{title}</h2>{children}
-  </dialog></div>;
-}
+import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 
 export function PolicyContext({ policy }) {
   if (!policy) return null;
@@ -86,8 +70,7 @@ export function NavigationLogin({ signIn, otpUrl }) {
           }}/></label>
         {sent && <label>6 位验证码<input name="code" type="text" inputMode="numeric" autoComplete="one-time-code"
           pattern="[0-9]{6}" maxLength={6} required value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,""))}/></label>}
-        {notice && <p role="status" className="ym-co-muted">{notice}</p>}
-        {error && <p role="alert" className="ym-co-notice">{error}</p>}
+        <FormStatus error={error} message={notice}/>
         <div className="ym-co-form-actions">
           <button type="button" className={sent?"ym-co-secondary":"ym-co-primary"} disabled={seconds>0}
             onClick={()=>run(null,false)}>{seconds>0?seconds+" 秒后可重发":sent?"重新发送":"发送验证码"}</button>
@@ -96,6 +79,10 @@ export function NavigationLogin({ signIn, otpUrl }) {
         <p className="ym-co-muted">验证码只用于登录已有依门账号。注册和更换联系方式请到依门主站。</p>
       </fieldset>
     </form>}
+    <div className="ym-co-account-links">
+      <a href={navigationPasswordRecovery} target="_blank" rel="noreferrer">找回密码</a>
+      <a href={navigationAccountSettings} target="_blank" rel="noreferrer">主站账号安全</a>
+    </div>
   </>;
 }
 
@@ -113,9 +100,9 @@ function Form({ run, label, inviteActions, children }) {
   }
   return <form className="ym-co-form" onSubmit={submit} aria-busy={busy}>
     <fieldset disabled={busy}>{children}
-      {error && <p className="ym-co-notice" role="alert">{error}</p>}
+      <FormStatus error={error}/>
       <div className="ym-co-form-actions">
-        <button className="ym-co-primary" type="submit">{busy ? "处理中…" : label}</button>
+        <Button variant="primary" type="submit">{busy ? "处理中…" : label}</Button>
         {inviteActions && <>
           <button className="ym-co-quiet" type="submit" name="action" value="revoke">撤销未用邀请</button>
           <button className="ym-co-quiet" type="submit" name="action" value="suspend">停用成员</button>
@@ -147,7 +134,7 @@ function RepliesToMe({ state, openPost }) {
   </div> : <p className="ym-co-muted">有同学回复你时，会显示在这里。</p>;
 }
 
-export function VerificationDialog({ user, code, close, verify }) {
+export function VerificationForm({ user, code, verify }) {
   const number = useRef(null);
   const [copyStatus,setCopyStatus] = useState("");
   async function copyNumber() {
@@ -160,17 +147,18 @@ export function VerificationDialog({ user, code, close, verify }) {
       setCopyStatus("已选中编号，可以手动复制。");
     }
   }
-  return <Dialog title="加入试点" close={close}>
+  return <>
     <p>{code ? "确认加入后即可读帖和发言。" : "把加入编号发给邀请人，再填写对方发给你的邀请码。"}</p>
     <label className="ym-co-code">我的加入编号
       <input ref={number} value={user.id} readOnly onFocus={event => event.currentTarget.select()} />
     </label>
-    <button type="button" className="ym-co-quiet" onClick={copyNumber}>复制编号</button>
-    {copyStatus && <span role="status">{copyStatus}</span>}
+    <Button variant="quiet" onClick={copyNumber}>复制编号</Button>
+    <FormStatus message={copyStatus}/>
     <Form run={verify} label="确认加入">
-      <label>邀请码<input name="code" defaultValue={code || ""} autoComplete="one-time-code" autoCapitalize="characters" required maxLength={24}/></label>
+      <label>邀请码<input name="code" defaultValue={code || ""} autoComplete="one-time-code" autoCapitalize="characters"
+        spellCheck={false} required maxLength={24}/></label>
     </Form>
-  </Dialog>;
+  </>;
 }
 
 const stateLabels = {
@@ -219,7 +207,7 @@ export function CircleDialog({ close, create }) {
   </Dialog>;
 }
 
-export function ReviewDialog({ items, close, invite, review, dismiss, hide, error }) {
+export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
   const [issued, setIssued] = useState(null);
   const [copyStatus, setCopyStatus] = useState("");
   const inviteUrl = issued?.code ? new URL("/#invite=" + issued.code, window.location.origin).href : "";
@@ -234,7 +222,8 @@ export function ReviewDialog({ items, close, invite, review, dismiss, hide, erro
       setCopyStatus("点邀请链接输入框可选中并复制。");
     }
   }
-  return <Dialog title="审核台" close={close}>
+  return <section className="ym-co-panel ym-co-aside ym-co-review" aria-labelledby="ym-co-review-title">
+    <h1 id="ym-co-review-title">审核台</h1>
     <details className="ym-co-invite">
       <summary>邀请与成员</summary>
       {items.mentorAccess != null && <section className="ym-co-mentor-access" aria-labelledby="ym-co-mentor-access-title">
@@ -284,7 +273,7 @@ export function ReviewDialog({ items, close, invite, review, dismiss, hide, erro
         </div>
       </section>)}
     </div>
-  </Dialog>;
+  </section>;
 }
 
 function ReviewDecision({ item, review }) {

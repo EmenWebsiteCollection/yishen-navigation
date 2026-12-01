@@ -140,7 +140,6 @@
 .ym-thread-error { color: var(--ym-text-primary); font-weight: 650; }
 
 @media (max-width: 600px) {
-  .ym-co-detail-layout > .ym-co-content { order: -1; }
   .ym-thread-page { padding: 9px 10px 28px; }
   .ym-thread-page .ym-thread-followups { margin-inline-start: 8px; padding-inline-start: 8px; }
 }

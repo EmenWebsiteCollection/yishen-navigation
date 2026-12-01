@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { postsForResource } from '../shared/content.js';
+import { communityPage } from '../shared/routes.js';
 import './community.css';
+import { Button, Dialog, StatePanel } from './CommunityUI.jsx';
 import { CommunityShell, CommunityFeed, ComposeDialog, materialsView, navigation } from './CommunityHome.jsx';
 import { CommunityThread } from './CommunityThread.jsx';
 import { feedOrders, homeHighlights } from './feedSort.js';
-import { ActivityDialog, CircleDialog, ContentDialog, Dialog, NavigationLogin, ResourceLink, ReviewDialog, VerificationDialog } from './PilotDialogs.jsx';
-import { ProfilePage, profilePath } from './ProfilePage.jsx';
+import { ActivityDialog, CircleDialog, ContentDialog, NavigationLogin, ResourceLink, ReviewPanel, VerificationForm } from './PilotDialogs.jsx';
+import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 
 const demo = __YIMEN_PUBLIC_PREVIEW__ ? await import('../dev/public-preview.js') : null;
@@ -31,10 +33,8 @@ function authLink(mode, signOut = false, intent) {
 function locationState() {
   const url = new URL(window.location.href);
   const path = isPublicPreview ? url.searchParams.get('screen') || url.pathname : url.pathname;
-  const match = /^\/forum\/([\w-]+)\/?$/.exec(path);
-  const profile = /^\/u\/([a-f0-9-]{36})\/?$/.exec(path);
   const requested = url.searchParams.get('sort');
-  return {postId:match?.[1], profileId:profile?.[1], ownProfile:/^\/profile\/?$/.test(path),
+  return {...communityPage(path),
     view:url.searchParams.get('view') || 'all', query:url.searchParams.get('q') || '', topic:url.searchParams.get('topic') || '',
     order:Object.hasOwn(feedOrders,requested) ? requested : 'active', anchor:url.hash.slice(1), entry:window.history.state};
 }
@@ -94,12 +94,31 @@ function App() {
     try { return sessionStorage.getItem(inviteStorageKey) || ''; } catch { return ''; }
   });
   const [overlay,setOverlay] = useState(null), [notice,setNotice] = useState('');
+  const [reviewData,setReviewData] = useState(null);
   const [replyRevision,setReplyRevision] = useState(null);
   const revision = useRef(0), restored = useRef(null), resumed = useRef(false);
   const focusResults = useRef(false);
 
   const signedIn = Boolean(snapshot?.user);
   const admitted = Boolean(snapshot?.user?.admitted);
+  const reviewer = route.screen === 'review' && snapshot?.canReview ? snapshot.user?.id : null;
+  const refreshReview = useCallback(async (signal) => {
+    if (!reviewer) return;
+    try {
+      const items = await request('/api/community/review', undefined, signal);
+      if (!signal?.aborted) setReviewData({ reviewer, items, error: '' });
+    } catch (err) {
+      if (!signal?.aborted) setReviewData(previous => ({
+        reviewer, items: previous?.reviewer === reviewer ? previous.items : null, error: err.message,
+      }));
+    }
+  }, [reviewer]);
+  useEffect(() => {
+    const controller = new AbortController();
+    refreshReview(controller.signal);
+    return () => controller.abort();
+  }, [refreshReview]);
+
   useEffect(() => {
     function captureInvite() {
       const code = inviteInLocation();
@@ -108,21 +127,20 @@ function App() {
       window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search);
       setInviteCode(code);
       setRoute(locationState());
-      if (signedIn && !admitted) setOverlay(current => current?.kind==='verify' ? current : {kind:'verify'});
     }
     captureInvite();
     window.addEventListener('hashchange',captureInvite);
     return () => window.removeEventListener('hashchange',captureInvite);
-  }, [signedIn,admitted]);
+  }, []);
   useEffect(() => {
     if (!inviteCode || !signedIn) return;
     if (!admitted) {
-      setOverlay(current => current ?? {kind:'verify'});
+      if (route.screen !== 'join') setOverlay(current => current ?? {kind:'verify'});
       return;
     }
     try { sessionStorage.removeItem(inviteStorageKey); } catch { /* 私密浏览可能禁止访问。 */ }
     setInviteCode('');
-  }, [inviteCode,signedIn,admitted]);
+  }, [inviteCode,signedIn,admitted,route.screen]);
 
   const sync = useCallback(async () => {
     const version = ++revision.current;
@@ -190,13 +208,20 @@ function App() {
       focusResults.current = false;
       document.getElementById('ym-co-results')?.focus();
     }
+    if (route.entry?.internal) document.getElementById('ym-co-screen')?.focus({preventScroll:true});
   }, [route,loaded]);
 
-  if (!snapshot) return <div className="ym-co"><p role="status">{connection || '正在打开社区…'}
-    {connection && <button onClick={() => sync().catch(() => {})}>重试</button>}</p></div>;
+  if (!snapshot) return <main className="ym-co ym-co-admission">
+    <StatePanel title={connection ? '暂时无法打开社区' : '正在打开社区…'} heading="h1"
+      kind={connection ? 'error' : 'loading'} message={connection || '正在加载社区与账号状态。'}>
+      {connection && <Button onClick={() => sync().catch(() => {})}>重试</Button>}
+    </StatePanel>
+  </main>;
 
   const state = snapshot;
   const profileScreen = Boolean(route.profileId || route.ownProfile);
+  const standalonePage = ['join', 'review', 'missing', 'security'].includes(route.screen)
+    || (!admitted && route.screen !== 'home');
   const view = Object.hasOwn(labels,route.view) || state.circles.some(c => 'circle-'+c.id === route.view) ? route.view : 'all';
   const current = route.postId && state.posts.find(p => p.id === route.postId);
   const viewLabel = labels[view] || state.circles.find(c => 'circle-'+c.id === view)?.name || '社区首页';
@@ -234,10 +259,13 @@ function App() {
   }
   function signIn(intent) {setOverlay({kind:'account',intent});}
   async function selectDemo(name) {
+    const intent = overlay?.intent;
+    resumed.current = false;
     demo.selectPreviewAccount(name);
     const current = await sync();
-    go('/',{},true);
-    if (current.user && !current.user.admitted && !current.canReview) setOverlay({kind:'verify'});
+    if (current.user && !current.user.admitted && !current.canReview && !['join', 'review'].includes(route.screen)) {
+      setOverlay({kind:'verify',intent});
+    } else setOverlay(current.user?.admitted ? intent || null : null);
   }
   async function loginWithNavigation(fields) {
     const intent = overlay.intent;
@@ -245,10 +273,10 @@ function App() {
     const data = await sync();
     if (!data.user) throw new Error('登录没有生效，请重试。');
     if (data.user.admitted) setOverlay(intent || null);
-    else setOverlay({kind:'verify',intent});
+    else setOverlay(route.screen === 'join' || data.canReview && route.screen === 'review' ? null : {kind:'verify',intent});
   }
   async function logout() {
-    if (demo) return selectDemo('guest');
+    if (demo) {await selectDemo('guest'); go('/',{},true); return;}
     if (state.authMode !== 'supabase') {
       window.open(authLink(state.authMode,true),'_top');
       return;
@@ -258,9 +286,9 @@ function App() {
     await sync();
     go('/',{},true);
   }
-  function openProfile(id = state.user?.profile?.id) {
+  function openProfile(id) {
     const path = profilePath(id);
-    if (window.location.pathname !== path) go(path,{originLabel:current ? '原帖' : viewLabel});
+    if ((id ? route.profileId !== id : route.screen !== 'profile')) go(path,{originLabel:current ? '原帖' : viewLabel});
   }
   function close() {setOverlay(null);}
   function perform(action) {action().catch(err => setNotice(err.message));}
@@ -270,9 +298,10 @@ function App() {
     setOverlay(state.user.admitted ? intent : {kind:'verify',intent});
   }
   async function verify(fields) {
+    const intent = overlay?.intent;
     await request('/api/community/verify',fields);
     await sync();
-    setOverlay(overlay.intent || null);
+    setOverlay(intent || null);
     setNotice('已加入试点。');
   }
   async function saveProfile(path,fields) {
@@ -312,14 +341,11 @@ function App() {
     await request('/api/community/posts/'+current.id+'/accept',{replyId});
     await sync();
   }
-  async function showReview() {
-    const items=await request('/api/community/review');
-    setOverlay({kind:'review',items});
-  }
+  function showReview() { if (route.screen !== 'review') go('/review',{}); }
   async function manageInvitation(fields) {
     const result = await request('/api/community/invite',fields);
     if (Object.hasOwn(result,'mentorAccess')) {
-      setOverlay(current => current?.kind === 'review'
+      setReviewData(current => current?.reviewer === reviewer && current.items
         ? {...current,items:{...current.items,mentorAccess:result.mentorAccess}} : current);
     }
     return result;
@@ -328,21 +354,17 @@ function App() {
     setOverlay({kind:'activity'});
     sync().catch(() => {});
   }
-  async function updateReview() {
-    const items=await request('/api/community/review');
-    setOverlay(currentOverlay=>currentOverlay?.kind === 'review' ? {...currentOverlay,items,error:''} : currentOverlay);
-  }
   async function reviewItem(id,fields) {
     await request('/api/community/review/'+encodeURIComponent(id),fields);
     await sync();
-    await updateReview();
+    await refreshReview();
   }
   async function dismiss(id) {
     try {
       await request('/api/community/reports/'+encodeURIComponent(id)+'/dismiss',{});
-      await updateReview();
+      await refreshReview();
     } catch (err) {
-      setOverlay(value=>value?.kind === 'review' ? {...value,error:err.message} : value);
+      setReviewData(value=>value?.reviewer === reviewer ? {...value,error:err.message} : value);
     }
   }
   function revise(item) {
@@ -363,7 +385,7 @@ function App() {
     const {action,target,fromReview}=overlay;
     await request('/api/community/posts/'+encodeURIComponent(target.post)+'/'+action,{...fields,replyId:target.replyId});
     await sync();
-    if (fromReview) await showReview();
+    if (fromReview) {close(); await refreshReview();}
     else {
       close();
       setNotice({report:'已提交举报。',withdraw:'已撤回。',hide:'已下架。'}[action]);
@@ -371,40 +393,99 @@ function App() {
   }
   const resource = overlay?.kind === 'resource' && state.resources.find(r => r.id === overlay.id);
   const related = resource ? postsForResource(state.posts, resource.id) : [];
+  const status = connection || notice ? <>
+    {connection && <p role="alert">{connection} <Button onClick={() => sync().catch(() => {})}>重试</Button></p>}
+    {notice && <p role="status" className="ym-co-notice">{notice}</p>}
+  </> : null;
+
+  function openVerification() {setOverlay({kind:'verify'});}
+
+  function restrictedPage(title, message, action) {
+    return <main><StatePanel title={title} heading="h1" kind="restricted" message={message}>
+      {action}
+      <Button variant="quiet" onClick={backToSource}>返回社区</Button>
+    </StatePanel></main>;
+  }
+
+  function renderPage() {
+    if (route.screen === 'missing') return restrictedPage('找不到这个页面', '请检查链接，或回到社区首页。');
+
+    if (route.screen === 'join') {
+      if (!signedIn) return restrictedPage('加入试点', '请先用收到邀请时的依门账号登录。',
+        <Button variant="primary" onClick={() => signIn()}>登录加入</Button>);
+      if (admitted) return <main><StatePanel title="已加入试点" heading="h1" kind="success" message="可以浏览帖子并参与讨论。">
+        <Button variant="primary" onClick={() => go('/')}>进入社区</Button>
+      </StatePanel></main>;
+      return <main className="ym-co-panel ym-co-aside ym-co-join">
+        <h1>加入试点</h1>
+        <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>
+        <Button variant="quiet" onClick={backToSource}>返回社区</Button>
+      </main>;
+    }
+
+    if (route.screen === 'review') {
+      if (!signedIn) return restrictedPage('审核台', '请登录获授权的依门账号。',
+        <Button variant="primary" onClick={() => signIn()}>登录</Button>);
+      if (!reviewer) return restrictedPage('当前账号无审核权限', '仅审核人员可以查看邀请和举报队列。');
+      const queue = reviewData?.reviewer === reviewer ? reviewData : null;
+      return <main className="ym-co-page-stack">
+        <Button variant="quiet" className="ym-profile-back" onClick={backToSource}>← 返回社区</Button>
+        {queue?.items ? <ReviewPanel items={queue.items} error={queue.error}
+          invite={manageInvitation} review={reviewItem} dismiss={dismiss}
+          hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}/> :
+          <StatePanel heading="h1" title={queue?.error ? '暂时无法打开审核台' : '正在打开审核台…'}
+            kind={queue?.error ? 'error' : 'loading'} message={queue?.error || '正在加载审核队列。'}>
+            {queue?.error && <Button onClick={() => refreshReview()}>重试</Button>}
+          </StatePanel>}
+      </main>;
+    }
+
+    if (!signedIn && profileScreen) return restrictedPage('个人主页', '登录依门账号后可继续。',
+      <Button variant="primary" onClick={() => signIn()}>登录</Button>);
+    if (!admitted && (route.profileId || route.postId)) return restrictedPage(
+      route.postId ? '加入试点后查看帖子' : '加入试点后查看成员主页',
+      signedIn ? '当前账号暂无有效资格。填写邀请码后将继续打开当前页面。' : '用依门账号登录并加入试点后，将继续打开当前页面。',
+      <Button variant="primary" onClick={signedIn ? openVerification : () => signIn()}>{signedIn ? '填写邀请码' : '登录加入'}</Button>);
+
+    if (route.screen === 'security') return <AccountSecurity user={state.user} verify={openVerification}
+      openProfile={() => openProfile()} logout={() => perform(logout)}/>;
+    if (profileScreen) return <ProfilePage key={route.profileId ?? 'own'} user={state.user}
+      id={route.profileId} roleLabel={state.profiles[state.role].label} read={readProfile} back={backToSource}
+      openSecurity={() => go('/profile/security',{})}
+      saveProfile={fields => saveProfile('/api/community/profile',fields)}
+      uploadAvatar={image => saveProfile('/api/community/profile/avatar',image)}/>;
+
+    if (current) return <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
+      onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept}
+      onContent={contentAction} onVerify={openVerification} onProfile={openProfile}
+      onLogin={target => signIn({kind:'reply',target})}
+      onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/>;
+    if (route.postId) return restrictedPage('这条帖子暂时不可查看', '帖子可能已经撤回、下架，或链接已失效。');
+
+    return <CommunityFeed state={state} view={view} query={route.query} topic={route.topic} order={route.order} highlights={highlights}
+      onTopic={value => go(listUrl(view,route.query,route.order,value),{})}
+      onPost={openPost} onSave={save} onSearchAll={() => searchAll(route.query)}
+      onProfile={openProfile} onResource={id => setOverlay({kind:'resource',id})}/>;
+  }
+
   return <>
     {demo && <div className="ym-co ym-co-demo-bar">
-      <span><strong>D9 公开试玩</strong>　使用模拟身份，刷新恢复示例。</span>
+      <span><strong>内部测试</strong>　使用模拟身份，刷新恢复示例。</span>
       <button className="ym-co-secondary" type="button" onClick={() => signIn()}>切换模拟身份</button>
     </div>}
     <CommunityShell state={state} view={view} query={route.query} order={route.order} postId={route.postId} highlights={highlights}
-      profileScreen={profileScreen} ownProfile={route.ownProfile}
+      profileScreen={profileScreen} standalonePage={standalonePage} status={status}
       onView={(v, q = route.query) => go(listUrl(v,q,route.order,v === view ? route.topic : ''),{})}
       onQuery={q => go(listUrl(view,q,route.order,route.topic),{},true)} onSearch={submitSearch}
       onOrder={order => go(listUrl(view,route.query,order,route.topic),{scrollY:0})}
       onCompose={compose} onPost={openPost}
       onLogin={() => signIn()} onAccount={() => openProfile()} onActivity={showActivity}
       onCreateCircle={() => setOverlay({kind:'create-circle'})}
-      onVerify={() => setOverlay({kind:'verify'})} onReview={() => perform(showReview)}>
-      {connection && <p role="alert">{connection} <button onClick={() => sync().catch(() => {})}>重试</button></p>}
-      {notice && <p role="status" className="ym-co-notice">{notice}</p>}
-      {state.canReview && <div className="ym-co-hero-actions">
-        <button className="ym-co-quiet" onClick={() => perform(showReview)}>审核台</button>
+      onVerify={() => go('/join',{})} onReview={showReview}>
+      {state.canReview && route.screen === 'home' && <div className="ym-co-hero-actions">
+        <Button variant="quiet" onClick={showReview}>审核台</Button>
       </div>}
-      {profileScreen && state.user ? <ProfilePage key={route.profileId ?? 'own'} user={state.user}
-        id={route.profileId} roleLabel={state.profiles[state.role].label} read={readProfile} back={backToSource}
-        verify={() => setOverlay({kind:'verify'})} logout={() => perform(logout)}
-        saveProfile={fields => saveProfile('/api/community/profile',fields)}
-        uploadAvatar={image => saveProfile('/api/community/profile/avatar',image)}/> :
-        current ? <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
-        onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept}
-        onContent={contentAction} onVerify={() => setOverlay({kind:'verify'})} onProfile={openProfile}
-        onLogin={target => signIn({kind:'reply',target})}
-        onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/> :
-        route.postId ? <section className="ym-co-panel ym-co-aside"><p>这条帖子暂时不可查看。</p><button className="ym-co-quiet" onClick={backToSource}>返回社区</button></section> :
-          <CommunityFeed state={state} view={view} query={route.query} topic={route.topic} order={route.order} highlights={highlights}
-            onTopic={value => go(listUrl(view,route.query,route.order,value),{})}
-            onPost={openPost} onSave={save} onSearchAll={() => searchAll(route.query)}
-            onProfile={openProfile} onResource={id => setOverlay({kind:'resource',id})}/>}
+      {renderPage()}
     </CommunityShell>
     {overlay?.kind === 'account' &&
       <Dialog title={demo ? "选择模拟身份" : "登录社区"} close={close}>
@@ -422,21 +503,19 @@ function App() {
     {overlay?.kind === 'activity' && admitted && <ActivityDialog state={state} close={close} openPost={openPost}
       revise={revise} withdraw={item => contentAction('withdraw',{post:item.post,replyId:item.type==='reply' ? item.id : null})}/>}
     {overlay?.kind === 'create-circle' && admitted && <CircleDialog close={close} create={createCircle}/>}
-    {overlay?.kind === 'verify' && signedIn && !admitted && <VerificationDialog key={inviteCode} user={state.user} code={inviteCode}
-      close={close} verify={verify}/>}
-    {overlay?.kind === 'compose' && admitted && <div className="ym-co">
+    {overlay?.kind === 'verify' && signedIn && !admitted && <Dialog title="加入试点" close={close}>
+      <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>
+    </Dialog>}
+    {overlay?.kind === 'compose' && admitted &&
       <ComposeDialog state={state} view={view} postType={overlay.postType} initial={overlay.initial} onClose={close} onSubmit={publish}/>
-    </div>}
+    }
     {resource && <Dialog title={resource.name} close={close}><p>{resource.body}</p>
       <ResourceLink resource={resource}/>
       <h3>相关讨论</h3>{!related.length && <p>暂无相关帖子。</p>}
       {related.map(p =>
         <button key={p.id} className="ym-co-related" onClick={() => openPost(p.id,p.resource===resource.id?'':'reply-'+p.replies.find(r=>r.resource===resource.id).id)}>{p.title}</button>)}</Dialog>}
-    {overlay?.kind === 'review' && state.canReview && <ReviewDialog items={overlay.items} close={close} error={overlay.error}
-      invite={manageInvitation} review={reviewItem} dismiss={dismiss}
-      hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}/>}
     {overlay?.kind === 'content' && <ContentDialog action={overlay.action}
-      close={() => overlay.fromReview ? perform(showReview) : close()} submit={submitAction}/>}
+      close={close} submit={submitAction}/>}
   </>;
 }
 

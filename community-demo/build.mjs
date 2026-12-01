@@ -22,7 +22,7 @@ for (const file of ui.outputFiles) {
 const html = `<!doctype html>
 <html lang="zh-CN" data-community="public"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${publicPreview ? "依门社区 D9 · 公开试玩" : "依门社区 · 跨校交流"}</title><meta name="description" content="跨校聊课程、升学、科研和就业。">
+<title>${publicPreview ? "依门社区 · 内部测试" : "依门社区 · 跨校交流"}</title><meta name="description" content="跨校聊课程、升学、科研和就业。">
 <link rel="icon" href="data:,"><link rel="stylesheet" href="${urls.css}">
 </head><body><div id="root"></div><script type="module" src="${urls.js}"></script></body></html>`;
 

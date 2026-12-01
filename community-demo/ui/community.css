@@ -1,3 +1,5 @@
+@import "../../src/styles/tokens.css";
+
 body { margin: 0; }
 
 .ym-co {
@@ -882,193 +884,64 @@ body { margin: 0; }
   }
   .ym-profile-heading,.ym-profile-settings { padding-inline: 12px; }
 }
-:root {
-  --ym-radius-sm: 6px;
-  --ym-radius-md: 8px;
-  --ym-radius-lg: 12px;
-  --ym-font-display: "Noto Sans SC", -apple-system, "PingFang SC", sans-serif;
-  --ym-font-body: "Noto Sans SC", -apple-system, "PingFang SC", sans-serif;
-  --ym-transition: .18s ease;
-  --ym-select-bg: var(--ym-bg-card);
-  --ym-select-hover: color-mix(in srgb, var(--ym-bg-subtle) 76%, var(--ym-accent));
-  --ym-select-active: color-mix(in srgb, var(--ym-bg-card) 84%, var(--ym-accent));
-  --ym-select-border: var(--ym-border);
-  --ym-select-shadow: 0 12px 28px color-mix(in srgb, var(--ym-text-primary) 14%, transparent);
+
+.ym-co .ym-co-brand-home {
+  display: inline;
+  color: inherit;
+  font-size: inherit;
+  text-decoration: none;
 }
-:root,[data-theme=default] {
-  --ym-bg-page: #F6F7F8;
-  --ym-bg-card: #FFFFFF;
-  --ym-bg-subtle: #F1F2F3;
-  --ym-accent: #FB7299;
-  --ym-accent-hover: #F25D8F;
-  --ym-accent-text-on: #FFFFFF;
-  --ym-danger: #FA5555;
-  --ym-danger-hover: #E04343;
-  --ym-danger-bg: #FDECEC;
-  --ym-danger-text-on: #FFFFFF;
-  --ym-success: #00A1D6;
-  --ym-success-bg: #E8F5FB;
-  --ym-success-text-on: #FFFFFF;
-  --ym-text-primary: #18191C;
-  --ym-text-secondary: #61666D;
-  --ym-text-muted: #9499A0;
-  --ym-border: #E3E5E7;
-  --ym-border-strong: #FB7299;
-  --ym-focus-ring: rgba(251, 114, 153, .12);
+
+.ym-co .ym-co-brand-home:hover { text-decoration: underline; }
+.ym-co .ym-co-mobile-circles { display: none; }
+
+.ym-co-page-notice {
+  width: min(620px, calc(100% - 24px));
+  margin: 10px auto 0;
 }
-[data-theme=catppuccin] {
-  --ym-bg-page: #1E1E2E;
-  --ym-bg-card: #313244;
-  --ym-bg-subtle: #45475A;
-  --ym-accent: #89B4FA;
-  --ym-accent-hover: #6FA6F5;
-  --ym-accent-text-on: #1E1E2E;
-  --ym-danger: #F38BA8;
-  --ym-danger-hover: #E2738F;
-  --ym-danger-bg: #3A2430;
-  --ym-danger-text-on: #1E1E2E;
-  --ym-success: #A6E3A1;
-  --ym-success-bg: #22302A;
-  --ym-success-text-on: #1E1E2E;
-  --ym-text-primary: #CDD6F4;
-  --ym-text-secondary: #A6ADC8;
-  --ym-text-muted: #7F849C;
-  --ym-border: #45475A;
-  --ym-border-strong: #89B4FA;
-  --ym-focus-ring: rgba(137, 180, 250, .18);
+
+.ym-co-state {
+  display: grid;
+  gap: 8px;
+  padding: clamp(16px, 3vw, 26px);
+  overflow-wrap: anywhere;
 }
-[data-theme=tokyonight] {
-  --ym-bg-page: #16161E;
-  --ym-bg-card: #1A1B26;
-  --ym-bg-subtle: #292E42;
-  --ym-accent: #7AA2F7;
-  --ym-accent-hover: #5F8DF4;
-  --ym-accent-text-on: #16161E;
-  --ym-danger: #F7768E;
-  --ym-danger-hover: #E2607A;
-  --ym-danger-bg: #3A2A33;
-  --ym-danger-text-on: #16161E;
-  --ym-success: #9ECE6A;
-  --ym-success-bg: #2A382B;
-  --ym-success-text-on: #16161E;
-  --ym-text-primary: #C0CAF5;
-  --ym-text-secondary: #9AA5CE;
-  --ym-text-muted: #565F89;
-  --ym-border: #363B54;
-  --ym-border-strong: #7AA2F7;
-  --ym-focus-ring: rgba(122, 162, 247, .18);
+
+.ym-co-state p,.ym-co-security p,.ym-co-join > p { color: var(--ym-text-secondary); }
+.ym-co-state h1,.ym-co-admission h1 { font-size: clamp(21px, 4vw, 28px); }
+
+.ym-co-post-more,.ym-co-page-stack,.ym-co-join,.ym-co-review,.ym-co-security {
+  display: grid;
+  gap: 12px;
 }
-[data-theme=onedark] {
-  --ym-bg-page: #21252B;
-  --ym-bg-card: #282C34;
-  --ym-bg-subtle: #2C323C;
-  --ym-accent: #61AFEF;
-  --ym-accent-hover: #4A9CE2;
-  --ym-accent-text-on: #21252B;
-  --ym-danger: #E06C75;
-  --ym-danger-hover: #D05A64;
-  --ym-danger-bg: #3D2B30;
-  --ym-danger-text-on: #21252B;
-  --ym-success: #98C379;
-  --ym-success-bg: #2C3730;
-  --ym-success-text-on: #21252B;
-  --ym-text-primary: #ABB2BF;
-  --ym-text-secondary: #8A93A5;
-  --ym-text-muted: #5C6370;
-  --ym-border: #3E4451;
-  --ym-border-strong: #61AFEF;
-  --ym-focus-ring: rgba(97, 175, 239, .16);
+
+.ym-co-post-more {
+  justify-items: center;
+  padding: 12px 0;
+  color: var(--ym-text-secondary);
+  font-size: 14px;
 }
-[data-theme=dracula] {
-  --ym-bg-page: #21222C;
-  --ym-bg-card: #282A36;
-  --ym-bg-subtle: #303241;
-  --ym-accent: #BD93F9;
-  --ym-accent-hover: #A87FF1;
-  --ym-accent-text-on: #282A36;
-  --ym-danger: #FF5555;
-  --ym-danger-hover: #E14A4A;
-  --ym-danger-bg: #3D2A2E;
-  --ym-danger-text-on: #282A36;
-  --ym-success: #50FA7B;
-  --ym-success-bg: #26352B;
-  --ym-success-text-on: #282A36;
-  --ym-text-primary: #F8F8F2;
-  --ym-text-secondary: #B9B9C7;
-  --ym-text-muted: #6272A4;
-  --ym-border: #44475A;
-  --ym-border-strong: #BD93F9;
-  --ym-focus-ring: rgba(189, 147, 249, .2);
+
+.ym-co-account-links,.ym-co-security-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
 }
-[data-theme=macos] {
-  --ym-bg-page: #EEF5FB;
-  --ym-bg-card: #FBFDFF;
-  --ym-bg-subtle: #E4EEF8;
-  --ym-accent: #087BE8;
-  --ym-accent-hover: #006DD2;
-  --ym-accent-text-on: #FFFFFF;
-  --ym-danger: #FF3B30;
-  --ym-danger-hover: #E0342B;
-  --ym-danger-bg: #FDE7E5;
-  --ym-danger-text-on: #FFFFFF;
-  --ym-success: #34C759;
-  --ym-success-bg: #E4F5E9;
-  --ym-success-text-on: #FFFFFF;
-  --ym-text-primary: #172334;
-  --ym-text-secondary: #536579;
-  --ym-text-muted: #8394A8;
-  --ym-border: #C8D7E6;
-  --ym-border-strong: #7EAEE0;
-  --ym-focus-ring: rgba(8, 123, 232, .18);
-  --ym-glass-surface-0: rgba(244, 250, 255, .48);
-  --ym-glass-surface-1: rgba(248, 252, 255, .68);
-  --ym-glass-surface-2: rgba(252, 254, 255, .82);
-  --ym-glass-surface-interactive: rgba(249, 253, 255, .76);
-  --ym-glass-edge: rgba(255, 255, 255, .84);
-  --ym-glass-edge-muted: rgba(114, 151, 190, .22);
-  --ym-glass-edge-soft: rgba(255, 255, 255, .56);
-  --ym-glass-blur-nav: 22px;
-  --ym-glass-blur-surface: 16px;
-  --ym-glass-blur-control: 10px;
-  --ym-glass-shadow-panel: 0 24px 60px rgba(54, 86, 122, .12), 0 3px 12px rgba(54, 86, 122, .05);
-  --ym-glass-shadow-card: 0 14px 34px rgba(54, 86, 122, .09), 0 2px 8px rgba(54, 86, 122, .04);
-}
-[data-theme=macosdark] {
-  --ym-bg-page: #121625;
-  --ym-bg-card: #20273A;
-  --ym-bg-subtle: #2B334A;
-  --ym-accent: #A8C7FA;
-  --ym-accent-hover: #B9D2FF;
-  --ym-accent-secondary: #C5B9F3;
-  --ym-accent-warm: #F0B9A7;
-  --ym-accent-mint: #A8DCC5;
-  --ym-accent-gradient: linear-gradient(135deg, #9FC5F8 0%, #B5C2F7 48%, #C7B6EE 100%);
-  --ym-accent-gradient-hover: linear-gradient(135deg, #AED0FF 0%, #C0C9FF 48%, #D0BEF6 100%);
-  --ym-accent-text-on: #171B2A;
-  --ym-danger: #F0A6AF;
-  --ym-danger-hover: #F5B8BF;
-  --ym-danger-bg: #3A2733;
-  --ym-danger-text-on: #1C1720;
-  --ym-success: var(--ym-accent-mint);
-  --ym-success-bg: #20352F;
-  --ym-success-text-on: #13241E;
-  --ym-text-primary: #EDF1FC;
-  --ym-text-secondary: #BAC4DC;
-  --ym-text-muted: #8793AF;
-  --ym-border: #35405A;
-  --ym-border-strong: #9DBCEF;
-  --ym-focus-ring: rgba(174, 197, 255, .28);
-  --ym-glass-surface-0: rgba(25, 32, 51, .52);
-  --ym-glass-surface-1: rgba(31, 39, 60, .68);
-  --ym-glass-surface-2: rgba(40, 49, 73, .82);
-  --ym-glass-surface-interactive: rgba(45, 55, 81, .76);
-  --ym-glass-edge: rgba(222, 231, 255, .2);
-  --ym-glass-edge-muted: rgba(157, 184, 230, .25);
-  --ym-glass-edge-soft: rgba(255, 255, 255, .12);
-  --ym-glass-blur-nav: 22px;
-  --ym-glass-blur-surface: 18px;
-  --ym-glass-blur-control: 12px;
-  --ym-glass-shadow-panel: 0 28px 72px rgba(5, 8, 20, .42), 0 5px 18px rgba(8, 12, 28, .24), 0 0 40px rgba(150, 174, 238, .035);
-  --ym-glass-shadow-card: 0 18px 44px rgba(5, 8, 20, .34), 0 3px 12px rgba(8, 12, 28, .2), 0 0 28px rgba(161, 183, 244, .035);
-  color-scheme: dark;
+
+.ym-co-account-links { margin-block: 10px 2px; }
+.ym-co-account-links a { color: var(--co-accent); text-underline-offset: 3px; }
+.ym-co-join > .ym-co-quiet,.ym-co-join > button { justify-self: start; }
+.ym-co-security-heading { justify-content: space-between; }
+
+@media (max-width:600px) {
+  .ym-co-left { gap: 5px; overflow: visible; }
+  .ym-co-left .ym-co-nav { flex: 1; min-width: 0; overflow-x: auto; }
+  .ym-co .ym-co-mobile-circles { display: inline-flex; align-items: center; flex: none; padding-inline: 9px; }
+  .ym-co-right:not(.ym-co-right-open) { display: none; }
+  .ym-co-hero .ym-co-primary,.ym-co-form button,.ym-co-state button,.ym-co-post-more button {
+    min-height: 44px;
+  }
+  .ym-co-form input,.ym-co-form textarea,.ym-co-form select { font-size: 16px; }
+  .ym-co-review,.ym-co-join,.ym-co-security { padding: 14px 12px; }
 }
