@@ -463,13 +463,22 @@ function App() {
     await sync();
     await refreshReview();
   }
-  async function dismiss(id) {
-    try {
-      await request('/api/community/reports/'+encodeURIComponent(id)+'/dismiss',{});
-      await refreshReview();
-    } catch (err) {
-      setReviewData(value=>value?.reviewer === reviewer ? {...value,error:err.message} : value);
+  async function dismiss(ids) {
+    const done = [], failed = [];
+    for (const [index,id] of ids.entries()) {
+      try {
+        await request('/api/community/reports/'+encodeURIComponent(id)+'/dismiss',{});
+        done.push(id);
+      } catch (err) {
+        failed.push({id,message:err.message});
+        if (err.status === 429) {
+          failed.push(...ids.slice(index+1).map(next => ({id:next,message:err.message})));
+          break;
+        }
+      }
     }
+    await refreshReview();
+    return {done,failed};
   }
   async function revise(item) {
     if (item.type !== 'reply') return setOverlay({kind:'compose',initial:item});
@@ -547,7 +556,7 @@ function App() {
       return <main className="ym-co-page-stack">
         <Button variant="quiet" className="ym-profile-back" onClick={backToSource}>← 返回社区</Button>
         {queue?.items ? <ReviewPanel items={queue.items} error={queue.error}
-          invite={manageInvitation} review={reviewItem} dismiss={dismiss}
+          invite={manageInvitation} review={reviewItem} dismiss={dismiss} reload={() => refreshReview()}
           hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}/> :
           <StatePanel heading="h1" title={queue?.error ? '暂时无法打开审核台' : '正在打开审核台…'}
             kind={queue?.error ? 'error' : 'loading'} message={queue?.error || '正在加载审核队列。'}>

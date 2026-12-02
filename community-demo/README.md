@@ -53,6 +53,8 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 | 审核正反例与实际规则 | [test/community.test.mjs](test/community.test.mjs) · [server/moderate.js](server/moderate.js) · [server/rule-patterns.json](server/rule-patterns.json) |
 | 查询、示例、表结构与迁移 | [server/storage.js](server/storage.js) · [server/seed.json](server/seed.json) · [db/schema.ts](db/schema.ts) · [drizzle/](drizzle/) |
 
+审核台及话题、周报运营界面见[审核台与运营界面](docs/审核台与运营界面.md)。
+
 ## 构建与托管
 
 `npm run build` 生成 `dist/server/index.js`（本机 SQLite 和旧 D1 环境）与 `dist/supabase/index.js`（原站 Supabase 试点 Worker）。首轮使用原依门账号和邀请资格。今后启用手机核验时，由原依门账号维护同一份核验状态。

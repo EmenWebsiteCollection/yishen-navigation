@@ -3,15 +3,7 @@ import { reportReasons, safeWebUrl } from "../shared/content.js";
 import { navigationAccountSettings, navigationPasswordRecovery } from "../shared/routes.js";
 import {normalizeOtpContact, otpChannels, otpSent, otpUnavailable} from "../../shared/account-otp.js";
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
-
-export function PolicyContext({ policy }) {
-  if (!policy) return null;
-  const source = safeWebUrl(policy.source,true);
-  return <p className="ym-co-policy">
-    <strong>适用范围</strong>　{policy.school} · {policy.department} · {policy.cohort}
-    {source && <>　<a href={source} rel="noopener noreferrer" target="_blank">查看政策出处 ↗</a></>}
-  </p>;
-}
+import { PendingQueue, ReportsQueue } from "./ReviewQueues.jsx";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   const href = safeWebUrl(resource?.url);
@@ -207,7 +199,8 @@ export function CircleDialog({ close, create }) {
   </Dialog>;
 }
 
-export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
+export function ReviewPanel({ items, invite, review, dismiss, hide, error, reload }) {
+  const [current, setCurrent] = useState("invites");
   const [issued, setIssued] = useState(null);
   const [copyStatus, setCopyStatus] = useState("");
   const inviteUrl = issued?.code ? new URL("/#invite=" + issued.code, window.location.origin).href : "";
@@ -222,10 +215,18 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
       setCopyStatus("点邀请链接输入框可选中并复制。");
     }
   }
+  const sections = [["invites","邀请与成员"],["pending","发言审核"],["reports","举报队列"]];
   return <section className="ym-co-panel ym-co-aside ym-co-review" aria-labelledby="ym-co-review-title">
-    <h1 id="ym-co-review-title">审核台</h1>
-    <details className="ym-co-invite">
-      <summary>邀请与成员</summary>
+    <div className="ym-review-row-head">
+      <h1 id="ym-co-review-title">审核台</h1>
+      <Button onClick={reload}>刷新队列</Button>
+    </div>
+    <nav className="ym-co-hero-actions" aria-label="审核台版块">
+      {sections.map(([id,label]) => <Button key={id} aria-pressed={id===current}
+        onClick={() => setCurrent(id)}>{label}</Button>)}
+    </nav>
+    <FormStatus error={error}/>
+    <section className="ym-co-invite" aria-label="邀请与成员" hidden={current!=="invites"}>
       {items.mentorAccess != null && <section className="ym-co-mentor-access" aria-labelledby="ym-co-mentor-access-title">
         <h3 id="ym-co-mentor-access-title">宗主试点资格</h3>
         <p role="status">{items.mentorAccess ? "已开通。宗主可用原依门账号直接进入，直至停用。" : "预开通后，宗主用原依门账号登录即可加入试点。"}</p>
@@ -247,55 +248,10 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
       </>}
       {issued?.revoked && <p role="status">未用邀请已撤销。</p>}
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
-    </details>
-    {error && <p className="ym-co-notice" role="alert">{error}</p>}
-    <h3>待审核发言</h3>
-    {!items.pending.length && <p>暂无待审核发言。</p>}
-    <div className="ym-co-queue">
-      {items.pending.map(item => <section className="ym-co-queue-item" key={item.id}>
-        <h4>{item.title}{item.post !== item.id ? " · 回复" : ""}</h4>
-        <p className="ym-co-queue-text">{item.body}</p>
-        <PolicyContext policy={item.policy}/>
-        <small>{item.reason}</small>
-        <ReviewDecision item={item} review={review}/>
-      </section>)}
-    </div>
-    <h3>待处理举报</h3>
-    {!items.reports.length && <p>暂无待处理举报。</p>}
-    <div className="ym-co-queue">
-      {items.reports.map(item => <section className="ym-co-queue-item" key={item.id}>
-        <h4>{item.title}{item.reply ? " · 回复" : ""}</h4>
-        <p className="ym-co-queue-text">{item.body}</p>
-        <small>{reportReasons[item.reason]}</small>
-        <div className="ym-co-hero-actions">
-          <button type="button" className="ym-co-quiet" onClick={() => dismiss(item.id)}>保留内容</button>
-          <button type="button" className="ym-co-quiet" onClick={() => hide(item)}>下架</button>
-        </div>
-      </section>)}
-    </div>
+    </section>
+    {current==="pending" && <PendingQueue items={items.pending} review={review}/>}
+    {current==="reports" && <ReportsQueue items={items.reports} dismiss={dismiss} hide={hide}/>}
   </section>;
-}
-
-function ReviewDecision({ item, review }) {
-  const [reason, setReason] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  async function decide(verdict) {
-    if (busy) return;
-    if (verdict === "revise" && !reason.trim()) { setError("请填写退回原因。"); return; }
-    setBusy(true);
-    setError("");
-    try { await review(item.id,{verdict,reason}); }
-    catch (cause) { setError(cause.message); }
-    finally { setBusy(false); }
-  }
-  return <div className="ym-co-review-decision">
-    <label className="ym-co-code">退回原因<input value={reason} onChange={event => setReason(event.target.value)}
-      maxLength={180} disabled={busy}/></label>
-    <div className="ym-co-hero-actions">
-      <button type="button" className="ym-co-quiet" disabled={busy} onClick={() => decide("allow")}>通过</button>
-      <button type="button" className="ym-co-quiet" disabled={busy} onClick={() => decide("revise")}>退回修改</button>
-    </div>
-    {error && <p className="ym-co-notice" role="alert">{error}</p>}
-  </div>;
 }
 
 export function ContentDialog({ action, close, submit }) {

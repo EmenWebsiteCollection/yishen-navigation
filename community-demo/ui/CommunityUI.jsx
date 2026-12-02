@@ -1,4 +1,14 @@
 import React, { useEffect, useId, useRef } from "react";
+import { safeWebUrl } from "../shared/content.js";
+
+export function PolicyContext({ policy }) {
+  if (!policy) return null;
+  const source = safeWebUrl(policy.source,true);
+  return <p className="ym-co-policy">
+    <strong>适用范围</strong>　{policy.school} · {policy.department} · {policy.cohort}
+    {source && <>　<a href={source} rel="noopener noreferrer" target="_blank">查看政策出处 ↗</a></>}
+  </p>;
+}
 
 export function Button({ variant = "secondary", type = "button", className = "", ...props }) {
   return <button type={type} className={`ym-co-${variant} ${className}`.trim()} {...props}/>;

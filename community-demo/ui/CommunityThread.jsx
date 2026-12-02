@@ -1,7 +1,8 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { postsForResource, safeWebUrl } from "../shared/content.js";
 import { AttachmentField } from "./AttachmentField.jsx";
-import { PolicyContext, ResourceLink } from "./PilotDialogs.jsx";
+import { ResourceLink } from "./PilotDialogs.jsx";
+import { PolicyContext } from "./CommunityUI.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
 import "./thread.css";
 
