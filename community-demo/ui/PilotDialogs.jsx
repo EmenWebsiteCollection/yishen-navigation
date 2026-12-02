@@ -199,8 +199,7 @@ export function CircleDialog({ close, create }) {
   </Dialog>;
 }
 
-export function ReviewPanel({ items, invite, review, dismiss, hide, error, reload }) {
-  const [current, setCurrent] = useState("invites");
+export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
   const [issued, setIssued] = useState(null);
   const [copyStatus, setCopyStatus] = useState("");
   const inviteUrl = issued?.code ? new URL("/#invite=" + issued.code, window.location.origin).href : "";
@@ -215,11 +214,13 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error, reloa
       setCopyStatus("点邀请链接输入框可选中并复制。");
     }
   }
+  const [current, setCurrent] = useState("invites");
+  const { refresh, refreshing, loadPage, decide } = review;
   const sections = [["invites","邀请与成员"],["pending","发言审核"],["reports","举报队列"]];
   return <section className="ym-co-panel ym-co-aside ym-co-review" aria-labelledby="ym-co-review-title">
     <div className="ym-review-row-head">
       <h1 id="ym-co-review-title">审核台</h1>
-      <Button onClick={reload}>刷新队列</Button>
+      <Button onClick={refresh} disabled={refreshing}>{refreshing ? "正在刷新…" : "刷新队列"}</Button>
     </div>
     <nav className="ym-co-hero-actions" aria-label="审核台版块">
       {sections.map(([id,label]) => <Button key={id} aria-pressed={id===current}
@@ -249,8 +250,10 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error, reloa
       {issued?.revoked && <p role="status">未用邀请已撤销。</p>}
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
     </section>
-    {current==="pending" && <PendingQueue items={items.pending} review={review}/>}
-    {current==="reports" && <ReportsQueue items={items.reports} dismiss={dismiss} hide={hide}/>}
+    {current==="pending" && <PendingQueue items={items.pending} review={decide}
+      cursor={items.cursors?.pending} load={cursor => loadPage("pending",cursor)} refreshing={refreshing}/>}
+    {current==="reports" && <ReportsQueue items={items.reports} dismiss={dismiss} hide={hide}
+      cursor={items.cursors?.reports} load={cursor => loadPage("reports",cursor)} refreshing={refreshing}/>}
   </section>;
 }
 

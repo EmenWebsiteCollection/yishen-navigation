@@ -271,6 +271,10 @@ export async function api(request,env) {
       if (!Number.isInteger(limit) || limit<1 || limit>postPage.max) throw new Problem(400,"每页帖子数量超出范围。");
       return json(await postsAfter(db,actor,readCursor(params.get("cursor")),limit));
     }
+    if (request.method==="GET" && path===root+"/review/page") {
+      const params = new URL(request.url).searchParams;
+      return json(await reviewQueue(db,actor,{kind:params.get("queue") ?? "",rawCursor:params.get("cursor")}));
+    }
     const profile = /^\/api\/community\/profiles\/([a-f0-9-]{36})$/.exec(path);
     const avatar = /^\/api\/community\/avatars\/([a-f0-9-]{36})$/.exec(path);
     const attachment = /^\/api\/community\/posts\/([\w-]+)(?:\/replies\/([\w-]+))?\/attachment$/.exec(path);

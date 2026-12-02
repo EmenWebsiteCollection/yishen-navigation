@@ -98,6 +98,7 @@ function App() {
   });
   const [overlay,setOverlay] = useState(null), [notice,setNotice] = useState('');
   const [reviewData,setReviewData] = useState(null);
+  const reviewRead = useRef(0), reviewActor = useRef(null);
   const [replyRevision,setReplyRevision] = useState(null);
   const revision = useRef(0), restored = useRef(null), resumed = useRef(false);
   const focusResults = useRef(false);
@@ -171,13 +172,17 @@ function App() {
   const signedIn = Boolean(snapshot?.user);
   const admitted = Boolean(snapshot?.user?.admitted);
   const reviewer = route.screen === 'review' && snapshot?.canReview ? snapshot.user?.id : null;
+  reviewActor.current = reviewer;
   const refreshReview = useCallback(async (signal) => {
-    if (!reviewer) return;
+    if (!reviewer || reviewActor.current !== reviewer) return;
+    const round = ++reviewRead.current;
+    setReviewData(previous => previous?.reviewer === reviewer
+      ? {...previous,loading:true} : {reviewer,items:null,error:'',loading:true});
     try {
       const items = await request('/api/community/review', undefined, signal);
-      if (!signal?.aborted) setReviewData({ reviewer, items, error: '' });
+      if (!signal?.aborted && round === reviewRead.current) setReviewData({ reviewer, items, error: '' });
     } catch (err) {
-      if (!signal?.aborted) setReviewData(previous => ({
+      if (!signal?.aborted && round === reviewRead.current) setReviewData(previous => ({
         reviewer, items: previous?.reviewer === reviewer ? previous.items : null, error: err.message,
       }));
     }
@@ -185,8 +190,36 @@ function App() {
   useEffect(() => {
     const controller = new AbortController();
     refreshReview(controller.signal);
-    return () => controller.abort();
+    return () => { controller.abort(); ++reviewRead.current; };
   }, [refreshReview]);
+
+  async function loadReviewPage(kind,cursor) {
+    if (reviewData?.loading || reviewActor.current !== reviewer) return;
+    const round = reviewRead.current;
+    const params = new URLSearchParams({queue:kind,cursor});
+    const page = await request('/api/community/review/page?'+params);
+    if (round !== reviewRead.current) return;
+    if (!Array.isArray(page[kind]) || !page.cursors || !Object.hasOwn(page.cursors,kind)) {
+      throw new Error('审核队列暂时无法继续加载，请刷新后重试。');
+    }
+    setReviewData(previous => {
+      const items = previous?.items;
+      if (previous?.reviewer !== reviewer || items?.cursors?.[kind] !== cursor) return previous;
+      const seen = new Set(items[kind].map(item => item.id));
+      const more = page[kind].filter(item => !seen.has(item.id));
+      return {...previous,items:{...items,[kind]:[...items[kind],...more],
+        cursors:{...items.cursors,[kind]:page.cursors[kind]}}};
+    });
+  }
+
+  function retireReviewItems(kind,ids) {
+    if (!ids.length || reviewActor.current !== reviewer) return;
+    ++reviewRead.current;
+    const handled = new Set(ids);
+    setReviewData(previous => previous?.reviewer === reviewer && previous.items
+      ? {...previous,loading:false,items:{...previous.items,
+        [kind]:previous.items[kind].filter(item => !handled.has(item.id))}} : previous);
+  }
 
   useEffect(() => {
     function captureInvite() {
@@ -460,12 +493,13 @@ function App() {
   }
   async function reviewItem(id,fields) {
     await request('/api/community/review/'+encodeURIComponent(id),fields);
-    await sync();
-    await refreshReview();
+    retireReviewItems('pending',[id]);
+    sync().catch(() => {});
   }
   async function dismiss(ids) {
     const done = [], failed = [];
     for (const [index,id] of ids.entries()) {
+      if (reviewActor.current !== reviewer) break;
       try {
         await request('/api/community/reports/'+encodeURIComponent(id)+'/dismiss',{});
         done.push(id);
@@ -477,7 +511,7 @@ function App() {
         }
       }
     }
-    await refreshReview();
+    retireReviewItems('reports',done);
     return {done,failed};
   }
   async function revise(item) {
@@ -555,8 +589,9 @@ function App() {
       const queue = reviewData?.reviewer === reviewer ? reviewData : null;
       return <main className="ym-co-page-stack">
         <Button variant="quiet" className="ym-profile-back" onClick={backToSource}>← 返回社区</Button>
-        {queue?.items ? <ReviewPanel items={queue.items} error={queue.error}
-          invite={manageInvitation} review={reviewItem} dismiss={dismiss} reload={() => refreshReview()}
+        {queue?.items ? <ReviewPanel key={reviewer} items={queue.items} error={queue.error}
+          invite={manageInvitation} dismiss={dismiss}
+          review={{decide:reviewItem,refresh:() => refreshReview(),loadPage:loadReviewPage,refreshing:queue.loading}}
           hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}/> :
           <StatePanel heading="h1" title={queue?.error ? '暂时无法打开审核台' : '正在打开审核台…'}
             kind={queue?.error ? 'error' : 'loading'} message={queue?.error || '正在加载审核队列。'}>

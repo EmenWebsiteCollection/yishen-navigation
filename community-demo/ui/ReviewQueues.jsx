@@ -2,10 +2,13 @@ import React, { useState } from "react";
 import { reportReasons } from "../shared/content.js";
 import { Button, Dialog, FormStatus, PolicyContext, StatePanel } from "./CommunityUI.jsx";
 
-function QueueFilter({ query, change }) {
-  return <label className="ym-co-code">筛选当前队列
-    <input type="search" value={query} maxLength={100} onChange={event => change(event.target.value)} placeholder="搜索标题或原因"/>
-  </label>;
+function QueueFilter({ query, change, count, cursor }) {
+  return <>
+    <label className="ym-co-code">筛选已加载记录
+      <input type="search" value={query} maxLength={100} onChange={event => change(event.target.value)} placeholder="搜索标题或原因"/>
+    </label>
+    {cursor && <p role="status" className="ym-co-muted">已加载 {count} 条，后面还有待处理记录。</p>}
+  </>;
 }
 
 function matching(items, query, reasonFor = item => item.reason) {
@@ -13,13 +16,35 @@ function matching(items, query, reasonFor = item => item.reason) {
   return items.filter(item => [item.title, reasonFor(item)].some(value => value?.toLowerCase().includes(keyword)));
 }
 
-export function PendingQueue({ items, review }) {
+function QueueMore({ cursor, load, refreshing }) {
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState(null);
+  if (!cursor) return null;
+  async function next() {
+    setBusy(true);
+    setError(null);
+    try { await load(cursor); }
+    catch (cause) { setError({cursor,message:cause.message}); }
+    finally { setBusy(false); }
+  }
+  return <div className="ym-co-form">
+    <FormStatus error={error?.cursor === cursor ? error.message : ""}/>
+    <Button onClick={next} disabled={busy || refreshing}>{busy ? "正在加载…" : "加载更多"}</Button>
+  </div>;
+}
+
+function emptyQueueTitle(items, cursor, type) {
+  if (items.length) return "已加载记录中没有匹配结果";
+  return cursor ? "当前已加载记录已处理" : "暂无" + type;
+}
+
+export function PendingQueue({ items, review, cursor, load, refreshing }) {
   const [query, setQuery] = useState("");
   const visible = matching(items, query);
   return <section className="ym-review-workspace" aria-labelledby="ym-review-pending-title">
     <h2 id="ym-review-pending-title">待审核发言</h2>
-    <QueueFilter query={query} change={setQuery}/>
-    {!visible.length && <StatePanel title={items.length ? "没有匹配结果" : "暂无待审核发言"}/>}
+    <QueueFilter query={query} change={setQuery} count={items.length} cursor={cursor}/>
+    {!visible.length && <StatePanel title={emptyQueueTitle(items,cursor,"待审核发言")}/>}
     {visible.map(item => <article className="ym-co-queue-item" key={item.id}>
       <h3>{item.title}{item.post !== item.id ? " · 回复" : ""}</h3>
       <p className="ym-co-queue-text">{item.body}</p>
@@ -27,6 +52,7 @@ export function PendingQueue({ items, review }) {
       <small>{item.reason}</small>
       <ReviewDecision item={item} review={review}/>
     </article>)}
+    <QueueMore cursor={cursor} load={load} refreshing={refreshing}/>
   </section>;
 }
 
@@ -57,7 +83,7 @@ function ReviewDecision({ item, review }) {
   </div>;
 }
 
-export function ReportsQueue({ items, dismiss, hide }) {
+export function ReportsQueue({ items, dismiss, hide, cursor, load, refreshing }) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState([]);
   const [confirmation, setConfirmation] = useState([]);
@@ -85,9 +111,10 @@ export function ReportsQueue({ items, dismiss, hide }) {
   }
   return <section className="ym-review-workspace" aria-labelledby="ym-review-reports-title">
     <h2 id="ym-review-reports-title">待处理举报</h2>
-    <QueueFilter query={query} change={value => { setQuery(value); setSelected([]); }}/>
+    <QueueFilter query={query} change={value => { setQuery(value); setSelected([]); }}
+      count={items.length} cursor={cursor}/>
     {!confirmation.length && <FormStatus error={error} message={message}/>}
-    {!visible.length ? <StatePanel title={items.length ? "没有匹配结果" : "暂无待处理举报"}/> : <>
+    {!visible.length ? <StatePanel title={emptyQueueTitle(items,cursor,"待处理举报")}/> : <>
       <div className="ym-co-hero-actions">
         <label className="ym-co-check"><input type="checkbox" checked={active.length === visible.length}
           onChange={event => setSelected(event.target.checked ? visible.map(item => item.id) : [])}/>选择当前结果</label>
@@ -111,6 +138,7 @@ export function ReportsQueue({ items, dismiss, hide }) {
         </tr>)}</tbody>
       </table>
     </>}
+    <QueueMore cursor={cursor} load={load} refreshing={refreshing}/>
     {confirmation.length > 0 && <Dialog title="确认保留内容" close={() => setConfirmation([])} busy={busy}>
       <p>将关闭选中的 {confirmation.length} 条举报，并保留对应发言。</p>
       <ul className="ym-review-confirm-list">{confirmation.map(item => <li key={item.id}>{item.title}</li>)}</ul>

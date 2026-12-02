@@ -637,3 +637,53 @@ test("快照只带最近活跃的一页，更早的帖子按游标继续取，�
   assert.equal((await a(endpoint+"/"+ids[1])).status,404);
   assert.deepEqual((await a()).data.saved,[]);
 });
+
+test("审核与举报队列按稳定游标遍历同时间记录，处置后可继续加载",async ()=>{
+  const env=reviewerEnv(), monitor=client(env,"operator"), member=client(env,"member");
+  const operator=(await monitor()).data.user.id;
+  const date="2026-12-02T02:00:00.000Z";
+  const later="2026-12-02T02:01:00.000Z";
+  const earlier="2026-12-02T01:59:00.000Z";
+  const post=(id,decision,when,owner="author")=>env.DB.prepare(`INSERT INTO posts(id,type,author,author_name,
+    title,body,date,owner,decision) VALUES(?,'discussion','author','测试作者',?,'测试内容',?,?,?)`)
+    .bind(id,id,when,owner,decision);
+  const report=(id,postId,when,closed=0)=>env.DB.prepare(`INSERT INTO reports(id,post,reporter,reason,date,closed)
+    VALUES(?,?,?,'spam',?,?)`).bind(id,postId,id,when,closed);
+  const suffix=Array.from({length:104},(_,index)=>String(index).padStart(3,"0"));
+  const pendingIds=suffix.map(id=>"p-test-"+id), reportIds=suffix.map(id=>"f-test-"+id);
+  await env.DB.batch([
+    post("p-public","allow",date),
+    post("p-hidden","hidden",date),
+    post("p-own","review",date,operator),
+    ...pendingIds.map(id=>post(id,"review",date)),
+    ...reportIds.map(id=>report(id,"p-public",date)),
+    report("f-hidden","p-hidden",date),
+    report("f-closed","p-public",date,1),
+    env.DB.prepare(`INSERT INTO replies(id,post,owner,author,author_name,date,body,decision)
+      VALUES('r-test','p-public','author','author','测试作者',?,'待审核的旧回复','review')`).bind(date),
+  ]);
+  const path=root+"/review";
+  const first=(await monitor(path)).data;
+  assert.deepEqual(first.pending.map(item=>item.id),pendingIds.slice(0,100));
+  assert.deepEqual(first.reports.map(item=>item.id),reportIds.slice(0,100));
+  assert.ok(first.cursors.pending && first.cursors.reports);
+  const pageUrl=(kind,cursor)=>path+"/page?"+new URLSearchParams({queue:kind,cursor});
+  assert.equal((await member(pageUrl("reports",first.cursors.reports))).status,403);
+  assert.equal((await monitor(pageUrl("pending",first.cursors.reports))).status,400);
+  assert.equal((await monitor(pageUrl("reports","reports:not-json"))).status,400);
+  assert.equal((await monitor(path+"/page?queue=unknown")).status,400);
+  assert.equal((await monitor(path+"/page")).status,400);
+  assert.equal((await monitor(path+"/"+pendingIds[99],{verdict:"allow"})).status,200);
+  assert.equal((await monitor(root+"/reports/"+reportIds[99]+"/dismiss",{})).status,200);
+  await env.DB.batch([post("p-earlier","review",earlier),post("p-later","review",later),report("f-later","p-public",later)]);
+  const pending=(await monitor(pageUrl("pending",first.cursors.pending))).data;
+  const reports=(await monitor(pageUrl("reports",first.cursors.reports))).data;
+  assert.deepEqual(pending.pending.map(item=>item.id),[...pendingIds.slice(100),"r-test","p-later"]);
+  assert.deepEqual(reports.reports.map(item=>item.id),[...reportIds.slice(100),"f-later"]);
+  assert.equal(pending.reports,undefined);
+  assert.deepEqual(pending.cursors,{pending:null});
+  assert.deepEqual(reports.cursors,{reports:null});
+  const refreshed=(await monitor(path)).data;
+  assert.equal(refreshed.pending[0].id,"p-earlier");
+  assert.ok(!refreshed.reports.some(item=>item.id===reportIds[99]));
+});

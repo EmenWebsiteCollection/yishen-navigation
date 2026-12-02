@@ -233,6 +233,18 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.deepEqual(await (await lock(operator,false)).json(),{locked:null});
   const lockEvents = await pg.query("SELECT action FROM yimen_community.moderation_events WHERE target=$1",[post]);
   assert.deepEqual(lockEvents.rows.map(row=>row.action).sort(),["replies_locked","replies_unlocked"]);
+  await pg.query(`INSERT INTO yimen_community.reports(id,post,reporter,reason,date)
+    SELECT 'report-' || lpad(i::text,3,'0'),$1,'reporter-' || i,'spam','2026-12-02T02:00:00Z'
+    FROM generate_series(1,102) AS i`,[post]);
+  const reviewPage=await (await request(root+"/review",{cookies:operator})).json();
+  assert.equal(reviewPage.reports.length,100);
+  assert.equal(reviewPage.reports.at(-1).id,"report-100");
+  assert.ok(reviewPage.cursors.reports);
+  const nextReports=await (await request(root+"/review/page?"+new URLSearchParams({
+    queue:"reports",cursor:reviewPage.cursors.reports,
+  }),{cookies:operator})).json();
+  assert.deepEqual(nextReports.reports.map(item=>item.id),["report-101","report-102"]);
+  assert.equal(nextReports.cursors.reports,null);
   const filePath=root+"/posts/"+post+"/attachment";
   const received=await request(filePath,{cookies:reader});
   assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);
