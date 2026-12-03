@@ -3,10 +3,6 @@ import patterns from "./rule-patterns.json" with { type: "json" };
 const expression = key => new RegExp(patterns[key], "i");
 const compile = entries => entries.map(([pattern, reason]) => [new RegExp(pattern, "i"), reason]);
 const rules = compile(patterns.RULES);
-const reviewRules = patterns.REVIEW_RULES.map(({name,groups}) => ({name,groups:groups.map(group=>new Set(group))}));
-const phrases = [...new Set(patterns.REVIEW_RULES.flatMap(rule=>rule.groups.flat()))]
-  .sort((a,b)=>b.length-a.length).map(phrase=>phrase.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));
-const wordPattern = new RegExp([...phrases,"\\p{N}+","\\p{L}"].join("|"),"gu");
 const termWindow = 14;
 export const riskReviewPrefix = "风险待复核 · ";
 export const priorityReviewPrefix = "优先复核 · ";
@@ -59,24 +55,33 @@ export function moderate(...fields) {
   return {decision:"allow", reason:""};
 }
 
-export function moderatePublication(title,body,...metadata) {
-  const preflight = moderate(title,body,...metadata);
-  if (preflight.decision === "revise") return preflight;
-  const text = [title,body].map(field => field.normalize("NFKC"));
-  const seekingHelp = askingForHelp(text);
-  const segments = text.flatMap(field => {
-    const ownWords = seekingHelp ? field.replace(quotation,(match,...groups) => {
-      const [index,source] = groups.slice(-2);
-      return attributedQuote(source,index) ? "。" : match;
-    }) : field;
-    return sentences(ownWords).map(sentence=>compact(sentence).match(wordPattern) ?? []);
-  });
-  const categories = reviewRules.filter(({groups})=>segments.some(tokens=>tokens.some((token,index)=>{
-    if (!groups.some(group=>group.has(token))) return false;
-    const nearby = tokens.slice(index,index+termWindow);
-    return groups.every(group=>nearby.some(word=>group.has(word)));
-  }))).map(({name})=>name);
-  if (!categories.length) return preflight;
-  const priority = categories.length > 1;
-  return {decision:"review",priority,reason:(priority ? priorityReviewPrefix : riskReviewPrefix) + categories.join("、")};
+export function createPublicationModerator(entries) {
+  const reviewRules = entries.map(({name,groups}) => ({name,groups:groups.map(group=>new Set(group))}));
+  const phrases = [...new Set(entries.flatMap(rule=>rule.groups.flat()))].sort((a,b)=>b.length-a.length)
+    .map(phrase=>phrase.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));
+  const wordPattern = new RegExp([...phrases,"\\p{N}+","\\p{L}"].join("|"),"gu");
+
+  return function moderatePublication(title,body,...metadata) {
+    const preflight = moderate(title,body,...metadata);
+    if (preflight.decision === "revise") return preflight;
+    const text = [title,body].map(field => field.normalize("NFKC"));
+    const seekingHelp = askingForHelp(text);
+    const segments = text.flatMap(field => {
+      const ownWords = seekingHelp ? field.replace(quotation,(match,...groups) => {
+        const [index,source] = groups.slice(-2);
+        return attributedQuote(source,index) ? "。" : match;
+      }) : field;
+      return sentences(ownWords).map(sentence=>compact(sentence).match(wordPattern) ?? []);
+    });
+    const categories = reviewRules.filter(({groups})=>segments.some(tokens=>tokens.some((token,index)=>{
+      if (!groups.some(group=>group.has(token))) return false;
+      const nearby = tokens.slice(index,index+termWindow);
+      return groups.every(group=>nearby.some(word=>group.has(word)));
+    }))).map(({name})=>name);
+    if (!categories.length) return preflight;
+    const priority = categories.length > 1;
+    return {decision:"review",priority,reason:(priority ? priorityReviewPrefix : riskReviewPrefix) + categories.join("、")};
+  };
 }
+
+export const moderatePublication = createPublicationModerator(patterns.REVIEW_RULES);
