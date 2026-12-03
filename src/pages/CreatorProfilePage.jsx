@@ -1,12 +1,12 @@
 // src/pages/CreatorProfilePage.jsx
-// 创作者主页（公开）：品牌展示 + 统计 + 作品集 + 创作时间线
+// 创作者主页（公开）：品牌展示 + 统计 + 作品集 + 创作时间线 + 论坛主页预对接
 import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth.js';
 import { getProfile, getCreatorStats } from '../services/users.js';
 import { getWorksByUser, workTypeLabel } from '../services/works.js';
 import { getFollowerCount, getFollowingCount } from '../services/follows.js';
-
+import { buildCreatorSubpath, resolveForumBridgeState } from '../services/profile-bridge.js';
 import { getPartitions } from '../services/partitions.js';
 import '../styles/global.css';
 
@@ -73,14 +73,14 @@ const WorkCard = ({ work }) => (
 
 export function CreatorProfilePage() {
   const { id } = useParams();
-  const { user } = useAuth();
+  const { user, isAnonymous } = useAuth();
   const [profile, setProfile] = useState(null);
   const [stats, setStats] = useState({ work_count: 0, like_count: 0, favorite_count: 0, comment_count: 0, followerCount: 0, followingCount: 0 });
   const [works, setWorks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const isSelf = user && user.id === id;
+  const isSelf = Boolean(user && !isAnonymous && user.id === id);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -89,13 +89,15 @@ export function CreatorProfilePage() {
     try {
       const p = await getProfile(id);
       if (!p) {
+        setProfile(null);
         setError('用户不存在');
         return;
       }
       setProfile(p);
+      // 公开作者页始终只展示公开作品集（不传 currentUserId），保证本人预览与访客视图一致
       const [s, { works: list }, followerCount, followingCount] = await Promise.all([
         getCreatorStats(id),
-        getWorksByUser(id, { currentUserId: user?.id, pageSize: 100 }),
+        getWorksByUser(id, { pageSize: 100 }),
         getFollowerCount(id),
         getFollowingCount(id),
       ]);
@@ -108,7 +110,7 @@ export function CreatorProfilePage() {
     } finally {
       setLoading(false);
     }
-  }, [id, user?.id]);
+  }, [id]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -125,16 +127,35 @@ export function CreatorProfilePage() {
     };
   }, [profile?.bg_color, profile?.accent_color]);
 
-  if (error || (!loading && !profile)) {
+  if (loading && !profile) {
     return (
-      <div style={{ maxWidth: '560px', margin: '60px auto', padding: '32px 28px', backgroundColor: 'var(--ym-bg-card)', borderRadius: 'var(--ym-radius-lg)', border: '1px solid var(--ym-border)', textAlign: 'center' }}>
-        <p style={{ color: 'var(--ym-danger)' }}>{error || '用户不存在'}</p>
-        <Link to="/" style={{ color: 'var(--ym-accent)', fontSize: '14px', marginTop: '12px', display: 'inline-block', textDecoration: 'none' }}>返回首页</Link>
+      <div className="ym-space-body" style={{ paddingTop: '48px' }}>
+        <div className="ym-profile-loading" aria-label="正在加载创作者主页" aria-busy="true">
+          <div className="ym-profile-loading__row" />
+          <div className="ym-profile-loading__row" />
+          <div className="ym-profile-loading__row" />
+        </div>
       </div>
     );
   }
-  // 加载中渲染空壳
-  if (!profile) return <div />;
+
+  if (error || !profile) {
+    return (
+      <div style={{ maxWidth: '560px', margin: '60px auto', padding: '32px 28px', backgroundColor: 'var(--ym-bg-card)', borderRadius: 'var(--ym-radius-lg)', border: '1px solid var(--ym-border)', textAlign: 'center' }}>
+        <p style={{ color: 'var(--ym-danger)', marginBottom: '16px' }}>{error || '用户不存在'}</p>
+        <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+          {error !== '用户不存在' && (
+            <button type="button" className="ym-btn ym-btn-primary ym-btn-sm" onClick={load}>
+              重新加载
+            </button>
+          )}
+          <Link to="/" className="ym-btn ym-btn-secondary ym-btn-sm" style={{ textDecoration: 'none' }}>
+            返回首页
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const username = profile.username || '未命名用户';
   const featuredWorks = works.filter((w) => w.featured).slice(0, 6);
@@ -145,7 +166,16 @@ export function CreatorProfilePage() {
     return acc;
   }, {});
   const years = Object.keys(timeline).sort((a, b) => Number(b) - Number(a));
-  const socials = profile.socials || [];
+  const socials = Array.isArray(profile.socials) ? profile.socials : [];
+  const hasTags = Boolean(profile.expertise?.length || profile.tools?.length || profile.style_tags?.length);
+  const hasExternalLinks = Boolean(socials.length > 0 || profile.website_link);
+
+  const forumBridge = resolveForumBridgeState({
+    forumBaseUrl: import.meta.env.VITE_COMMUNITY_URL || '',
+    forumProfileId: profile.forum_profile_id || null,
+    isSelf,
+    canViewForum: Boolean(user && !isAnonymous),
+  });
 
   return (
     <div>
@@ -161,7 +191,7 @@ export function CreatorProfilePage() {
       </div>
 
       <div className="ym-space-body">
-        {/* 头部：头像 + 用户名 + 介绍 */}
+        {/* 头部：头像 + 用户名 + 简介 + 本人快捷入口 */}
         <div className="ym-space-head">
           <div className="ym-space-avatar">
             <img
@@ -175,48 +205,53 @@ export function CreatorProfilePage() {
             <h1 style={{ fontFamily: 'var(--ym-font-display)', fontSize: '24px', fontWeight: '500', color: 'var(--ym-text-primary)', margin: 0 }}>
               {username}
             </h1>
-            {profile.bio && (
-              <p style={{ fontSize: '14px', color: 'var(--ym-text-secondary)', margin: '6px 0 0', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
-                {profile.bio}
-              </p>
-            )}
+            <p style={{ fontSize: '14px', color: profile.bio ? 'var(--ym-text-secondary)' : 'var(--ym-text-muted)', margin: '6px 0 0', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+              {profile.bio || '这位创作者还没有填写个人简介。'}
+            </p>
           </div>
           {isSelf && (
-            <Link to="/profile" className="ym-btn ym-btn-primary ym-btn-sm">
-              编辑资料
-            </Link>
+            <div className="ym-space-head-actions">
+              <Link to="/profile?tab=settings" className="ym-btn ym-btn-primary ym-btn-sm">
+                编辑资料
+              </Link>
+              <Link to="/profile" className="ym-btn ym-btn-secondary ym-btn-sm">
+                个人中心
+              </Link>
+            </div>
           )}
         </div>
 
         {/* 画像标签 */}
-        {(profile.expertise?.length || profile.tools?.length || profile.style_tags?.length) ? (
+        {hasTags && (
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '16px' }}>
-            {profile.expertise?.map((t) => <TagChip key={t}>擅长·{t}</TagChip>)}
-            {profile.tools?.map((t) => <TagChip key={t}>工具·{t}</TagChip>)}
-            {profile.style_tags?.map((t) => <TagChip key={t}>风格·{t}</TagChip>)}
+            {profile.expertise?.map((t) => <TagChip key={`exp-${t}`}>擅长·{t}</TagChip>)}
+            {profile.tools?.map((t) => <TagChip key={`tool-${t}`}>工具·{t}</TagChip>)}
+            {profile.style_tags?.map((t) => <TagChip key={`style-${t}`}>风格·{t}</TagChip>)}
           </div>
-        ) : null}
+        )}
 
-        {/* 统计卡 */}
+        {/* 统计卡：粉丝与关注使用 React Router Link 保留站点子路径 */}
         <div className="ym-stats">
           {[
             { label: '作品', value: stats.work_count },
             { label: '获赞', value: stats.like_count },
             { label: '被收藏', value: stats.favorite_count },
             { label: '评论', value: stats.comment_count },
-            { label: '粉丝', value: stats.followerCount, link: `/user/${id}/followers` },
-            { label: '关注', value: stats.followingCount, link: `/user/${id}/following` },
-          ].map((s) => (
-            <div
-              key={s.label}
-              className="ym-stat"
-              style={{ cursor: s.link ? 'pointer' : 'default' }}
-              onClick={() => { if (s.link) window.location.href = s.link; }}
-            >
-              <b>{s.value}</b>
-              <span>{s.label}</span>
-            </div>
-          ))}
+            { label: '粉丝', value: stats.followerCount, link: buildCreatorSubpath(id, 'followers') },
+            { label: '关注', value: stats.followingCount, link: buildCreatorSubpath(id, 'following') },
+          ].map((s) =>
+            s.link ? (
+              <Link key={s.label} to={s.link} className="ym-stat ym-stat-link">
+                <b>{s.value}</b>
+                <span>{s.label}</span>
+              </Link>
+            ) : (
+              <div key={s.label} className="ym-stat">
+                <b>{s.value}</b>
+                <span>{s.label}</span>
+              </div>
+            )
+          )}
         </div>
 
         {/* 状态与商务信息 */}
@@ -226,7 +261,6 @@ export function CreatorProfilePage() {
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '10px' }}>
               <TagChip>合作：{profile.collab_status === 'open' ? '开放' : profile.collab_status === 'limited' ? '有限' : '暂不合作'}</TagChip>
               <TagChip>委托：{profile.commission_status === 'open' ? '接受中' : '暂不接受'}</TagChip>
-              {profile.website_link && <TagChip>🛍 {profile.website_link}</TagChip>}
             </div>
             {profile.current_project && (
               <div style={{ padding: '14px 16px', backgroundColor: 'var(--ym-bg-card)', borderRadius: 'var(--ym-radius-md)', border: '1px solid var(--ym-border)', marginBottom: '10px' }}>
@@ -250,23 +284,60 @@ export function CreatorProfilePage() {
         ) : null}
 
         {/* 外链 */}
-        {(socials.length > 0 || profile.website_link) ? (
+        <SectionTitle>外链</SectionTitle>
+        {hasExternalLinks ? (
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            {socials.map((s, i) => (
+              <a
+                key={`${s.platform || 'link'}-${i}`}
+                href={s.url}
+                target="_blank"
+                rel="noreferrer"
+                style={{ padding: '6px 14px', backgroundColor: 'var(--ym-bg-card)', border: '1px solid var(--ym-border)', borderRadius: 'var(--ym-radius-sm)', color: 'var(--ym-text-secondary)', textDecoration: 'none', fontSize: '13px', maxWidth: '100%', overflowWrap: 'anywhere' }}
+              >
+                {s.platform || '链接'} ↗
+              </a>
+            ))}
+            {profile.website_link && (
+              <a
+                href={profile.website_link}
+                target="_blank"
+                rel="noreferrer"
+                style={{ padding: '6px 14px', backgroundColor: 'var(--ym-bg-card)', border: '1px solid var(--ym-border)', borderRadius: 'var(--ym-radius-sm)', color: 'var(--ym-text-secondary)', textDecoration: 'none', fontSize: '13px', maxWidth: '100%', overflowWrap: 'anywhere' }}
+              >
+                个人网站 / 商店 ↗
+              </a>
+            )}
+          </div>
+        ) : (
+          <div style={{ padding: '14px 16px', backgroundColor: 'var(--ym-bg-card)', borderRadius: 'var(--ym-radius-md)', border: '1px solid var(--ym-border)', color: 'var(--ym-text-muted)', fontSize: '13px' }}>
+            暂无公开外链
+          </div>
+        )}
+
+        {/* 论坛主页与论坛公开动态预留位 */}
+        {forumBridge.visible && (
           <>
-            <SectionTitle>外链</SectionTitle>
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              {socials.map((s, i) => (
-                <a key={i} href={s.url} target="_blank" rel="noreferrer" style={{ padding: '6px 14px', backgroundColor: 'var(--ym-bg-card)', border: '1px solid var(--ym-border)', borderRadius: 'var(--ym-radius-sm)', color: 'var(--ym-text-secondary)', textDecoration: 'none', fontSize: '13px' }}>
-                  {s.platform || '链接'} ↗
-                </a>
-              ))}
-              {profile.website_link && (
-                <a href={profile.website_link} target="_blank" rel="noreferrer" style={{ padding: '6px 14px', backgroundColor: 'var(--ym-bg-card)', border: '1px solid var(--ym-border)', borderRadius: 'var(--ym-radius-sm)', color: 'var(--ym-text-secondary)', textDecoration: 'none', fontSize: '13px' }}>
-                  个人网站 / 商店 ↗
-                </a>
-              )}
+            <SectionTitle>依门论坛</SectionTitle>
+            <div className="ym-forum-bridge-card">
+              <div className="ym-forum-bridge-card__body">
+                <div className="ym-forum-bridge-card__title">论坛主页与公开动态</div>
+                <p className="ym-forum-bridge-card__desc">{forumBridge.description}</p>
+              </div>
+              <div className="ym-forum-bridge-card__actions">
+                {forumBridge.external ? (
+                  <a href={forumBridge.href} target="_blank" rel="noreferrer" className="ym-btn ym-btn-secondary ym-btn-sm">
+                    {forumBridge.label}
+                  </a>
+                ) : (
+                  <Link to={forumBridge.href} className="ym-btn ym-btn-secondary ym-btn-sm">
+                    {forumBridge.label}
+                  </Link>
+                )}
+              </div>
             </div>
           </>
-        ) : null}
+        )}
 
         {/* 代表作品 */}
         {featuredWorks.length > 0 && (
@@ -281,7 +352,9 @@ export function CreatorProfilePage() {
         {/* 完整作品集 / 创作时间线 */}
         <SectionTitle>作品集 · 创作时间线</SectionTitle>
         {works.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '40px', color: 'var(--ym-text-muted)' }}>还没有公开作品</div>
+          <div style={{ textAlign: 'center', padding: '36px 20px', backgroundColor: 'var(--ym-bg-card)', borderRadius: 'var(--ym-radius-md)', border: '1px solid var(--ym-border)', color: 'var(--ym-text-muted)', fontSize: '14px' }}>
+            {isSelf ? '还没有公开作品；私有作品可在个人中心管理。' : '还没有公开作品'}
+          </div>
         ) : (
           years.map((year) => (
             <div key={year} style={{ marginBottom: '20px' }}>
@@ -299,7 +372,7 @@ export function CreatorProfilePage() {
 
         {/* 成就与平台记录 */}
         <SectionTitle>成就与平台记录</SectionTitle>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px' }}>
           {[
             { label: '加入时间', value: profile.created_at ? new Date(profile.created_at).toLocaleDateString('zh-CN') : '-' },
             { label: '公开作品', value: stats.work_count },

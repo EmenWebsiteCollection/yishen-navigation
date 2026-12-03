@@ -116,3 +116,85 @@ textarea {
 .ym-account-security-row p { overflow-wrap: anywhere; }
 .ym-account-proof { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ym-border); }
 .ym-account-proof > .ym-btn { justify-self: start; }
+
+/* 个人主页改版与论坛预对接样式 (#270) */
+.ym-space-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ym-space-uid-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background-color: var(--ym-bg-subtle);
+  border: 1px solid var(--ym-border);
+  color: var(--ym-text-secondary);
+}
+
+.ym-space-uid-pill strong {
+  color: var(--ym-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ym-space-uid-retry {
+  border: 0;
+  background: transparent;
+  color: var(--ym-accent);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.ym-stat-link {
+  text-decoration: none;
+  color: inherit;
+  transition: border-color var(--ym-transition), transform var(--ym-transition);
+}
+
+.ym-stat-link:hover {
+  border-color: var(--ym-border-strong);
+  transform: translateY(-2px);
+}
+
+.ym-forum-bridge-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  background-color: var(--ym-bg-card);
+  border: 1px solid var(--ym-border);
+  border-radius: var(--ym-radius-md);
+}
+
+.ym-forum-bridge-card__body {
+  flex: 1;
+  min-width: 220px;
+}
+
+.ym-forum-bridge-card__title {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ym-text-primary);
+  margin-bottom: 4px;
+}
+
+.ym-forum-bridge-card__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ym-text-secondary);
+}
+
+@media (max-width: 600px) {
+  .ym-space-head-actions {
+    width: 100%;
+  }
+}
