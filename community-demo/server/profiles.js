@@ -24,13 +24,22 @@ export async function editProfile(db,actor,data) {
   if (/^u_[a-f0-9]{20}$/.test(handle) && handle !== current.handle) {
     throw new Problem(400,"请选择其他社区 ID。");
   }
-  const verdict = moderate(name,handle);
+  let bio = current.bio ?? "";
+  if (data.bio !== undefined) {
+    if (typeof data.bio !== "string") throw new Problem(400,"请检查个人简介格式。");
+    const normalizedBio = data.bio.normalize("NFC").replace(/\r\n?/g,"\n").trim();
+    if ([...normalizedBio].length > 300 || /[\p{Cc}\p{Cf}]/u.test(normalizedBio.replace(/\n/g, ""))) {
+      throw new Problem(400,"个人简介请控制在 300 个字以内，且不要包含特殊控制字符。");
+    }
+    bio = normalizedBio;
+  }
+  const verdict = moderate(name,handle,bio);
   if (verdict.decision !== "allow") throw new Problem(422,verdict.reason);
-  const saved = await db.prepare(`UPDATE community_profiles SET display_name=?,handle=?
+  const saved = await db.prepare(`UPDATE community_profiles SET display_name=?,handle=?,bio=?
     WHERE owner=? AND ${activeMember}
       AND NOT EXISTS (SELECT 1 FROM community_profiles WHERE handle=? AND owner<>?)
     RETURNING ${profileColumns}`)
-    .bind(name,handle,actor.id,...memberBindings(actor),handle,actor.id).first();
+    .bind(name,handle,bio,actor.id,...memberBindings(actor),handle,actor.id).first();
   if (!saved) {
     await requireMember(db,actor);
     throw new Problem(409,"这个社区 ID 已被使用，请换一个。");
