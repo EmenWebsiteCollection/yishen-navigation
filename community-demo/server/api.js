@@ -2,7 +2,8 @@ import { attachmentLimit, safeWebUrl } from "../shared/content.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
-import { moderate, moderatePublication, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
+import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
+import { screenPublication } from "./publication-screen.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, reviewItem, reviewQueue } from "./review.js";
 import { circleNameKey, circleView, getPost, ownProfile, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
@@ -110,7 +111,9 @@ async function write(db,actor,data,post,file,store) {
   const resource=reference(data.resource,seed.resources);
   const policy=post ? null : readPolicy(data);
   const attachment=file ? await inspectAttachment(file) : null;
-  const verdict=moderatePublication(title,body,attachment?.name ?? "",...Object.values(policy ?? {}));
+  const verdict=await screenPublication({
+    title,body,metadata:[attachment?.name ?? "",...Object.values(policy ?? {})],
+  });
   if (verdict.decision==="revise") throw new Problem(422,verdict.reason);
   const id=(post?"r-":"p-")+crypto.randomUUID(), date=new Date().toISOString();
   const author=await ownProfile(db,actor);
