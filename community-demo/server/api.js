@@ -2,7 +2,7 @@ import { attachmentLimit, safeWebUrl } from "../shared/content.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
-import { moderate, moderatePublication } from "./moderate.js";
+import { moderate, moderatePublication, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, reviewItem, reviewQueue } from "./review.js";
 import { circleNameKey, circleView, getPost, ownProfile, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
@@ -88,6 +88,15 @@ function readPolicy(data) {
   return {school,department,cohort,source};
 }
 
+// 在写入事务内复核近 24 小时的待办。同账号风险写入借用已存在的限频行串行，
+// 这样并发提交也按成功保存的记录计数，重复提交沿用原记录。
+const recentRisk = `SELECT COUNT(*) FROM (
+  SELECT id FROM posts WHERE owner=? AND date>=? AND decision='review' AND (reason LIKE ? OR reason LIKE ?)
+  UNION ALL
+  SELECT id FROM replies WHERE owner=? AND date>=? AND decision='review' AND (reason LIKE ? OR reason LIKE ?)
+  LIMIT 2
+) recent`;
+
 async function write(db,actor,data,post,file,store) {
   const token=textField(data,"token",128);
   const previous=post
@@ -105,7 +114,14 @@ async function write(db,actor,data,post,file,store) {
   if (verdict.decision==="revise") throw new Problem(422,verdict.reason);
   const id=(post?"r-":"p-")+crypto.randomUUID(), date=new Date().toISOString();
   const author=await ownProfile(db,actor);
-  const base=[id,actor.role,author.name,actor.id,date,body,resource,token,verdict.decision,verdict.reason];
+  const considerHistory=verdict.decision==="review" && !verdict.priority;
+  const reasonSql=considerHistory ? `CASE WHEN (${recentRisk}) >= 2 THEN ? ELSE ? END` : "?";
+  const cutoff=new Date(Date.parse(date)-86_400_000).toISOString();
+  const history=[actor.id,cutoff,riskReviewPrefix+"%",priorityReviewPrefix+"%"];
+  const reasons=considerHistory
+    ? [...history,...history,priorityReviewPrefix+"近 24 小时多次待复核；"+verdict.reason.slice(riskReviewPrefix.length),verdict.reason]
+    : [verdict.reason];
+  const base=[id,actor.role,author.name,actor.id,date,body,resource,token,verdict.decision,...reasons];
   const publishedAt=verdict.decision==="allow" ? date : null;
   const material=attachment ? JSON.stringify(attachment) : null;
   const access=memberBindings(actor);
@@ -113,7 +129,7 @@ async function write(db,actor,data,post,file,store) {
   if (post) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?
+      SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?
       WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts WHERE id=? AND decision='allow' AND locked IS NULL)
         AND (CAST(? AS text) IS NULL OR ? IN (SELECT id FROM public_replies WHERE post=?))
       ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,publishedAt,...access,post.id,parent,parent,post.id);
@@ -126,7 +142,7 @@ async function write(db,actor,data,post,file,store) {
       throw new Problem(400,"请选择已有圈子。");
     }
     insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle,policy,attachment,published)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${activeMember} ON CONFLICT(owner,token) DO NOTHING`)
+      SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?,?,? WHERE ${activeMember} ON CONFLICT(owner,token) DO NOTHING`)
       .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...access);
   }
   if (attachment) {
@@ -140,7 +156,10 @@ async function write(db,actor,data,post,file,store) {
   }
   let published;
   try {
-    const [,result]=await db.batch([insert,previous]);
+    const statements=verdict.decision==="review"
+      ? [db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),insert,previous]
+      : [insert,previous];
+    const result=(await db.batch(statements)).at(-1);
     published=result.results[0];
   } catch (error) {
     if (!attachment) throw error;

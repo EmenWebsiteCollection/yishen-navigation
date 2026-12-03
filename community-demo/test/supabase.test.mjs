@@ -244,8 +244,17 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal(risk.decision,"review");
   const riskAttachment=root+"/posts/"+post+"/replies/"+risk.id+"/attachment";
   assert.equal((await request(riskAttachment,{cookies:reader})).status,404);
+  const furtherRisk=async token=>(await request(root+"/posts/"+post+"/replies",{
+    cookies:writer,data:{body:"网传考试取消。",token},
+  })).json();
+  const secondRisk=await furtherRisk("second-risk");
+  assert.match(secondRisk.reason,/^风险待复核/);
+  const thirdRisk=await furtherRisk("third-risk");
+  assert.match(thirdRisk.reason,/^优先复核.*近 24 小时/);
   const held=(await (await request(root+"/review",{cookies:operator})).json()).pending;
-  assert.deepEqual(held.map(item=>item.id),[risk.id]);
+  assert.equal(held[0].id,thirdRisk.id);
+  assert.equal(held[0].level,"priority");
+  assert.deepEqual(new Set(held.slice(1).map(item=>item.id)),new Set([risk.id,secondRisk.id]));
   assert.equal((await request(root+"/review/"+risk.id,{cookies:operator,data:{verdict:"allow"}})).status,200);
   assert.equal((await request(riskAttachment,{cookies:reader})).status,200);
   await pg.query(`INSERT INTO yimen_community.reports(id,post,reporter,reason,date)

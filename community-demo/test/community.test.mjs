@@ -191,7 +191,42 @@ test("发言风险规则匹配组合语境，保留普通交流和脱敏引用�
     ["招募信息","实习要求预付报名费，请拨打１３９００００００００。","revise"],
   ];
   for (const [title,body,decision] of cases) assert.equal(moderatePublication(title,body).decision,decision,title);
-  assert.match(moderatePublication("推免内部名额","实习要求预付报名费。").reason,/升学.*求职/);
+  const multi=moderatePublication("推免内部名额","实习要求预付报名费。");
+  assert.equal(multi.priority,true);
+  assert.match(multi.reason,/^优先复核.*升学.*求职/);
+  assert.equal(moderatePublication("求职消息","实习预付报名费。实习预付报名费。").priority,false);
+  assert.equal(moderatePublication("讨论实习","预付报名费。").decision,"allow");
+  assert.equal(moderatePublication("","预付报名费针对实习。").decision,"review");
+});
+
+test("近期跨帖和回复累计提级，过期、已处理和重试不累计",async ()=>{
+  const env=reviewerEnv();
+  const a=client(env,"writer"), b=client(env,"other"), reviewer=client(env,"operator");
+  await enroll(reviewer,a);
+  await enroll(reviewer,b);
+  const safe=await b(endpoint,{type:"question",title:"跨校交流",body:"如何找暑期实习？",token:"safe-thread"});
+  const thread=endpoint+"/"+safe.data.id;
+  const fields={type:"discussion",title:"本机风险样例",body:"实习需要预付报名费。",token:"risk-1"};
+  const [first,retry]=await Promise.all([a(endpoint,fields),a(endpoint,fields)]);
+  assert.equal(first.status,201);
+  assert.deepEqual(retry.data,first.data);
+  assert.match(first.data.reason,/^风险待复核/);
+  const second=await a(thread+"/replies",{body:fields.body,token:"risk-2"});
+  assert.match(second.data.reason,/^风险待复核/);
+  const third=await a(endpoint,{...fields,token:"risk-3"});
+  assert.match(third.data.reason,/^优先复核.*近 24 小时/);
+  const unrelated=await b(endpoint,{...fields,token:"risk-other"});
+  assert.match(unrelated.data.reason,/^风险待复核/);
+  const queue=(await reviewer(root+"/review")).data.pending;
+  assert.equal(queue[0].id,third.data.id);
+  assert.equal(queue[0].level,"priority");
+  assert.ok(queue.slice(1).every(item=>item.level==="risk"));
+  assert.equal((await a(endpoint,{...fields,body:"先查官方招聘网站。",token:"safe-new"})).data.decision,"allow");
+  await env.DB.prepare("UPDATE posts SET date=? WHERE id=?")
+    .bind(new Date(Date.now()-25*60*60_000).toISOString(),first.data.id).run();
+  assert.equal((await reviewer(root+"/review/"+second.data.id,{verdict:"allow"})).status,200);
+  const later=await a(endpoint,{...fields,token:"risk-4"});
+  assert.match(later.data.reason,/^风险待复核/);
 });
 
 test("风险发言仅作者与审核员可见，通过后公开，退回、撤回与重试沿用原流程",async ()=>{
@@ -710,6 +745,8 @@ test("审核与举报队列按稳定游标遍历同时间记录，处置后可�
     post("p-hidden","hidden",date),
     post("p-own","review",date,operator),
     ...pendingIds.map(id=>post(id,"review",date)),
+    post("p-priority","review",later),
+    env.DB.prepare("UPDATE posts SET reason='优先复核 · 本机测试' WHERE id='p-priority'"),
     ...reportIds.map(id=>report(id,"p-public",date)),
     report("f-hidden","p-hidden",date),
     report("f-closed","p-public",date,1),
@@ -718,26 +755,27 @@ test("审核与举报队列按稳定游标遍历同时间记录，处置后可�
   ]);
   const path=root+"/review";
   const first=(await monitor(path)).data;
-  assert.deepEqual(first.pending.map(item=>item.id),pendingIds.slice(0,100));
+  assert.deepEqual(first.pending.map(item=>item.id),["p-priority",...pendingIds.slice(0,99)]);
   assert.deepEqual(first.reports.map(item=>item.id),reportIds.slice(0,100));
   assert.ok(first.cursors.pending && first.cursors.reports);
   const pageUrl=(kind,cursor)=>path+"/page?"+new URLSearchParams({queue:kind,cursor});
   assert.equal((await member(pageUrl("reports",first.cursors.reports))).status,403);
   assert.equal((await monitor(pageUrl("pending",first.cursors.reports))).status,400);
+  assert.equal((await monitor(pageUrl("pending","pending:"+JSON.stringify([date,pendingIds[98]])))).status,400);
   assert.equal((await monitor(pageUrl("reports","reports:not-json"))).status,400);
   assert.equal((await monitor(path+"/page?queue=unknown")).status,400);
   assert.equal((await monitor(path+"/page")).status,400);
-  assert.equal((await monitor(path+"/"+pendingIds[99],{verdict:"allow"})).status,200);
+  assert.equal((await monitor(path+"/"+pendingIds[98],{verdict:"allow"})).status,200);
   assert.equal((await monitor(root+"/reports/"+reportIds[99]+"/dismiss",{})).status,200);
   await env.DB.batch([post("p-earlier","review",earlier),post("p-later","review",later),report("f-later","p-public",later)]);
   const pending=(await monitor(pageUrl("pending",first.cursors.pending))).data;
   const reports=(await monitor(pageUrl("reports",first.cursors.reports))).data;
-  assert.deepEqual(pending.pending.map(item=>item.id),[...pendingIds.slice(100),"r-test","p-later"]);
+  assert.deepEqual(pending.pending.map(item=>item.id),[...pendingIds.slice(99),"r-test","p-later"]);
   assert.deepEqual(reports.reports.map(item=>item.id),[...reportIds.slice(100),"f-later"]);
   assert.equal(pending.reports,undefined);
   assert.deepEqual(pending.cursors,{pending:null});
   assert.deepEqual(reports.cursors,{reports:null});
   const refreshed=(await monitor(path)).data;
-  assert.equal(refreshed.pending[0].id,"p-earlier");
+  assert.deepEqual(refreshed.pending.slice(0,2).map(item=>item.id),["p-priority","p-earlier"]);
   assert.ok(!refreshed.reports.some(item=>item.id===reportIds[99]));
 });

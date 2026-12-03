@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { reportReasons } from "../shared/content.js";
-import { Button, Dialog, FormStatus, PolicyContext, StatePanel } from "./CommunityUI.jsx";
+import { Badge, Button, Dialog, FormStatus, PolicyContext, StatePanel } from "./CommunityUI.jsx";
 
 function QueueFilter({ query, change, count, cursor }) {
   return <>
@@ -43,14 +43,19 @@ export function PendingQueue({ items, review, cursor, load, refreshing }) {
   const visible = matching(items, query);
   return <section className="ym-review-workspace" aria-labelledby="ym-review-pending-title">
     <h2 id="ym-review-pending-title">待复核发言</h2>
-    <p className="ym-co-muted">这里显示命中风险规则的发言和历史待办。通过后才会公开。</p>
+    <p className="ym-co-muted">优先复核排在前面，同级按提交时间处理。发言通过后才会公开。</p>
     <QueueFilter query={query} change={setQuery} count={items.length} cursor={cursor}/>
     {!visible.length && <StatePanel title={emptyQueueTitle(items,cursor,"待复核发言")}/>}
     {visible.map(item => <article className="ym-co-queue-item" key={item.id}>
-      <h3>{item.title}{item.post !== item.id ? " · 回复" : ""}</h3>
+      <div className="ym-review-row-head">
+        <h3>{item.title}{item.post !== item.id ? " · 回复" : ""}</h3>
+        <Badge tone={item.level === "priority" ? "pink" : item.level === "risk" ? "amber" : undefined}>
+          {item.level === "priority" ? "优先复核" : item.level === "risk" ? "风险待复核" : "历史待办"}
+        </Badge>
+      </div>
       <p className="ym-co-queue-text">{item.body}</p>
       <PolicyContext policy={item.policy}/>
-      <small>{item.reason}</small>
+      <small>{item.level && item.level !== "legacy" ? item.reason.split(" · ").at(-1) : item.reason}</small>
       <ReviewDecision item={item} review={review}/>
     </article>)}
     <QueueMore cursor={cursor} load={load} refreshing={refreshing}/>

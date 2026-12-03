@@ -3,7 +3,13 @@ import patterns from "./rule-patterns.json" with { type: "json" };
 const expression = key => new RegExp(patterns[key], "i");
 const compile = entries => entries.map(([pattern, reason]) => [new RegExp(pattern, "i"), reason]);
 const rules = compile(patterns.RULES);
-const reviewRules = compile(patterns.REVIEW_RULES);
+const reviewRules = patterns.REVIEW_RULES.map(({name,groups}) => ({name,groups:groups.map(group=>new Set(group))}));
+const phrases = [...new Set(patterns.REVIEW_RULES.flatMap(rule=>rule.groups.flat()))]
+  .sort((a,b)=>b.length-a.length).map(phrase=>phrase.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));
+const wordPattern = new RegExp([...phrases,"\\p{N}+","\\p{L}"].join("|"),"gu");
+const termWindow = 14;
+export const riskReviewPrefix = "风险待复核 · ";
+export const priorityReviewPrefix = "优先复核 · ";
 const idNumber = expression("ID_NUMBER"), phone = expression("PHONE_DISCLOSURE");
 const admissionSale = expression("ADMISSION_SALE"), privateMedia = expression("PRIVATE_MEDIA_LINK");
 const attribution = expression("ATTRIBUTION"), help = expression("HELP");
@@ -63,11 +69,14 @@ export function moderatePublication(title,body,...metadata) {
       const [index,source] = groups.slice(-2);
       return attributedQuote(source,index) ? "。" : match;
     }) : field;
-    return sentences(ownWords).map(compact);
+    return sentences(ownWords).map(sentence=>compact(sentence).match(wordPattern) ?? []);
   });
-  const reasons = reviewRules.filter(([pattern]) => segments.some(segment => pattern.test(segment)))
-    .map(([,reason]) => reason);
-  return reasons.length
-    ? {decision:"review",reason:"风险待复核 · " + reasons.join("、")}
-    : preflight;
+  const categories = reviewRules.filter(({groups})=>segments.some(tokens=>tokens.some((token,index)=>{
+    if (!groups.some(group=>group.has(token))) return false;
+    const nearby = tokens.slice(index,index+termWindow);
+    return groups.every(group=>nearby.some(word=>group.has(word)));
+  }))).map(({name})=>name);
+  if (!categories.length) return preflight;
+  const priority = categories.length > 1;
+  return {decision:"review",priority,reason:(priority ? priorityReviewPrefix : riskReviewPrefix) + categories.join("、")};
 }
