@@ -1,0 +1,272 @@
+[
+  {
+    "schema": "public",
+    "table": "groups",
+    "name": "groups_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "sql/001_works_generalization.sql"
+  },
+  {
+    "schema": "public",
+    "table": "groups",
+    "name": "groups_update_own",
+    "command": "UPDATE",
+    "roles": "public",
+    "permissive": true,
+    "source": "sql/001_works_generalization.sql"
+  },
+  {
+    "schema": "public",
+    "table": "groups",
+    "name": "groups_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "sql/001_works_generalization.sql"
+  },
+  {
+    "schema": "public",
+    "table": "works",
+    "name": "works_update_own",
+    "command": "UPDATE",
+    "roles": "public",
+    "permissive": true,
+    "source": "sql/001_works_generalization.sql"
+  },
+  {
+    "schema": "public",
+    "table": "works",
+    "name": "works_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "sql/001_works_generalization.sql"
+  },
+  {
+    "schema": "public",
+    "table": "work_relations",
+    "name": "work_relations_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_discovery.sql"
+  },
+  {
+    "schema": "public",
+    "table": "work_relations",
+    "name": "work_relations_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_discovery.sql"
+  },
+  {
+    "schema": "public",
+    "table": "ideas",
+    "name": "ideas_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_idea_camp.sql"
+  },
+  {
+    "schema": "public",
+    "table": "ideas",
+    "name": "ideas_update_own",
+    "command": "UPDATE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_idea_camp.sql"
+  },
+  {
+    "schema": "public",
+    "table": "ideas",
+    "name": "ideas_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_idea_camp.sql"
+  },
+  {
+    "schema": "public",
+    "table": "idea_favorites",
+    "name": "idea_favorites_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_idea_camp.sql"
+  },
+  {
+    "schema": "public",
+    "table": "idea_favorites",
+    "name": "idea_favorites_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_idea_camp.sql"
+  },
+  {
+    "schema": "public",
+    "table": "idea_comments",
+    "name": "idea_comments_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_idea_camp.sql"
+  },
+  {
+    "schema": "public",
+    "table": "idea_comments",
+    "name": "idea_comments_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_idea_camp.sql"
+  },
+  {
+    "schema": "public",
+    "table": "idea_updates",
+    "name": "idea_updates_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_idea_camp.sql"
+  },
+  {
+    "schema": "public",
+    "table": "idea_updates",
+    "name": "idea_updates_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_add_idea_camp.sql"
+  },
+  {
+    "schema": "public",
+    "table": "works",
+    "name": "works_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260808_backend_security_fix.sql"
+  },
+  {
+    "schema": "storage",
+    "table": "objects",
+    "name": "work_deploys_owner_insert",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260809_add_work_deploys.sql"
+  },
+  {
+    "schema": "public",
+    "table": "website_likes",
+    "name": "website_likes_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "website_likes",
+    "name": "website_likes_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "favorites",
+    "name": "favorites_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "favorites",
+    "name": "favorites_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "follows",
+    "name": "follows_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "follows",
+    "name": "follows_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "work_revisions",
+    "name": "work_revisions_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "work_revisions",
+    "name": "work_revisions_update_own",
+    "command": "UPDATE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "comment_feedback",
+    "name": "comment_feedback_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "user_memories",
+    "name": "user_memories_insert_own",
+    "command": "INSERT",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "user_memories",
+    "name": "user_memories_update_own",
+    "command": "UPDATE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  },
+  {
+    "schema": "public",
+    "table": "user_memories",
+    "name": "user_memories_delete_own",
+    "command": "DELETE",
+    "roles": "public",
+    "permissive": true,
+    "source": "supabase/migrations/20260817_restrict_anon_read.sql"
+  }
+]
