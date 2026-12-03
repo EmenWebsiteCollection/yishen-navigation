@@ -2,6 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import baseMigration from "../../supabase/migrations/20261129000100_community_pilot.sql";
 import mentorMigration from "../../supabase/migrations/20261130000100_community_pilot_mentor_access.sql";
 import lockMigration from "../../supabase/migrations/20261201000100_community_post_locked.sql";
+import identityMigration from "../../supabase/migrations/20261203000100_community_identity.sql";
 import { api } from "../server/api.js";
 import { identity } from "../server/membership.js";
 import { createPostgresDatabase } from "../server/postgres-db.js";
@@ -48,6 +49,7 @@ async function start() {
   await engine.exec(baseMigration);
   await engine.exec(mentorMigration);
   await engine.exec(lockMigration);
+  await engine.exec(identityMigration);
   // 示例帖子和回复使用独立的浏览器数据库。
   await engine.exec(`
     ALTER TABLE yimen_community.posts ALTER COLUMN owner DROP NOT NULL;
@@ -74,6 +76,7 @@ async function start() {
     DB, AVATARS: createObjectStore(), ATTACHMENTS: createObjectStore(),
     YIMEN_PREVIEW_ACCOUNTS: "1",
     COMMUNITY_ACCOUNT_NUMBERS_ENABLED: "1",
+    COMMUNITY_IDENTITY_GROUPS: "依门内部测试群",
     COMMUNITY_MENTORS: "mentor@example.test",
     COMMUNITY_PREVIEW_MENTOR_ID: "public-preview/mentor",
     COMMUNITY_DEVELOPERS: "dev@example.test",

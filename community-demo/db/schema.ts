@@ -56,7 +56,23 @@ export const pilotMembers = sqliteTable("pilot_members", {
   attempts: integer("attempts").notNull().default(0),
   verifiedAt: integer("verified_at"),
   mentorGranted: integer("mentor_granted").notNull().default(0),
+  applicationInvite: text("application_invite"),
 });
+
+export const identityApplications = sqliteTable("identity_applications", {
+  id: text("id").notNull().unique(),
+  owner: text("owner").primaryKey().notNull(),
+  groupName: text("group_name").notNull(),
+  groupNickname: text("group_nickname").notNull(),
+  uid: text("uid"),
+  joinCode: text("join_code"),
+  status: text("status").notNull(),
+  evidence: text("evidence"),
+  evidenceCount: integer("evidence_count").notNull().default(0),
+  note: text("note").notNull().default(""),
+  revision: text("revision").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, table => [index("identity_pending").on(table.status,table.updatedAt,table.id)]);
 
 export const accountNumbers = sqliteTable("account_numbers", {
   uid: integer("uid").primaryKey({autoIncrement:true}),

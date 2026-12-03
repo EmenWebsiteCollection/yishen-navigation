@@ -48,10 +48,12 @@ test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀�
   assert.deepEqual(first.data.user,repeated.data.user);
   assert.equal((await b()).data.user.uid,"0000002");
   const {uid,joinCode,id}=first.data.user;
-  assert.match(joinCode,/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){2}$/);
+  assert.match(joinCode,/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  await env.DB.prepare("UPDATE account_numbers SET join_code=? WHERE owner=?").bind("K7MP2W4NX8R6",(await b()).data.user.id).run();
   const path=root+"/invite";
   assert.equal((await b(path,{account:uid,action:"status"})).status,403);
   assert.equal((await reviewer(path,{account:"9999999",action:"status"})).status,404);
+  assert.equal((await reviewer(path,{account:"k7mp 2w4n x8r6",action:"status"})).data.status,"available");
   const issued=await reviewer(path,{account:joinCode.toLowerCase()});
   assert.equal(issued.status,200);
   assert.equal((await reviewer(path,{account:uid,action:"status"})).data.status,"pending");

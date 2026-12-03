@@ -12,12 +12,15 @@ const migration = new URL("../../supabase/migrations/20261129000100_community_pi
 const mentorMigration = new URL("../../supabase/migrations/20261130000100_community_pilot_mentor_access.sql",import.meta.url);
 const lockMigration = new URL("../../supabase/migrations/20261201000100_community_post_locked.sql",import.meta.url);
 const numbersMigration = new URL("../../supabase/migrations/20261202000100_shared_account_numbers.sql",import.meta.url);
+const identityMigration = new URL("../../supabase/migrations/20261203000100_community_identity.sql",import.meta.url);
+const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_short_join_codes.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
   reader:{id:"00000000-0000-4000-8000-000000000002",email:"reader@nav.local"},
   writer:{id:"00000000-0000-4000-8000-000000000003",email:"writer@nav.local"},
   mentor:{id:"00000000-0000-4000-8000-000000000004",email:"mentor@nav.local"},
+  applicant:{id:"00000000-0000-4000-8000-000000000006",email:"applicant@nav.local"},
 };
 
 function postgresDatabase(engine) {
@@ -110,6 +113,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     VALUES ('legacy-fixture','operator',0,42)`);
   await pg.exec(await readFile(mentorMigration,"utf8"));
   await pg.exec(await readFile(lockMigration,"utf8"));
+  await pg.exec(await readFile(identityMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
   assert.ok(lockChecks.rows.some(({rule})=>rule.includes("locked") && rule.includes("author") && rule.includes("reviewer")));
@@ -120,6 +124,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     SET ROLE authenticated`);
   assert.deepEqual((await pg.query("SELECT name FROM storage.objects")).rows,[{name:"old-object"}]);
   await assert.rejects(pg.query("SELECT id FROM yimen_community.posts"),{code:"42501"});
+  await assert.rejects(pg.query("SELECT evidence FROM yimen_community.identity_applications"),{code:"42501"});
   await pg.exec("RESET ROLE; SET ROLE yimen_community_runtime");
 
   const files = mockSupabase(context);
@@ -181,8 +186,13 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const numberedReader=await readAccount(reader);
   assert.equal(numberedReader.uid,"0000001");
   assert.match(numberedReader.joinCode,/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){2}$/);
+  await pg.exec("RESET ROLE");
+  await pg.exec(await readFile(shortCodesMigration,"utf8"));
+  await pg.exec("SET ROLE yimen_community_runtime");
+  assert.equal((await readAccount(reader)).joinCode,numberedReader.joinCode);
   const numberedWriter=await readAccount(writer);
   assert.equal(numberedWriter.uid,"0000002");
+  assert.match(numberedWriter.joinCode,/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   assert.deepEqual(await navigationUid(users.writer.id),[{uid:numberedWriter.uid}]);
   await assert.rejects(pg.query("SELECT user_id FROM yimen_account.account_numbers"),{code:"42501"});
   assert.equal((await submitOtp("email","verified@example.test","999999")).status,400);
@@ -248,6 +258,31 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED="1";
   assert.equal((await readAccount(writer)).uid,numberedWriter.uid);
   assert.equal((await readAccount(writer)).joinCode,numberedWriter.joinCode);
+  const applicant = await signIn("applicant");
+  const identity = root+"/identity";
+  assert.equal((await request(identity,{cookies:applicant})).status,404);
+  env.COMMUNITY_IDENTITY_GROUPS="依门测试群";
+  const proof = new FormData();
+  proof.set("groupName","依门测试群");
+  proof.set("groupNickname","申请人");
+  proof.set("evidence",new File([Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/B8AAwMCAO+jXMwAAAAASUVORK5CYII=","base64",
+  )],"proof.png"));
+  const submitted = await request(identity,{cookies:applicant,body:proof});
+  assert.equal(submitted.status,200,JSON.stringify(await submitted.clone().json()));
+  const {application} = await submitted.json();
+  const reviewIdentity = identity+"/applications/"+application.id;
+  assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:writer})).status,404);
+  const approval = await request(reviewIdentity,{cookies:operator,data:{action:"approve",revision:application.revision}});
+  assert.equal(approval.status,200,JSON.stringify(await approval.clone().json()));
+  assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:operator})).status,404);
+  const accept = identity+"/invitations/"+application.id+"/accept";
+  assert.equal((await readAccount(applicant)).admitted,false);
+  assert.equal((await request(accept,{cookies:writer,data:{}})).status,409);
+  assert.equal((await request(accept,{cookies:applicant,data:{}})).status,200);
+  assert.equal((await readAccount(applicant)).admitted,true);
+  delete env.COMMUNITY_IDENTITY_GROUPS;
+  assert.equal((await readAccount(applicant)).admitted,true);
   const renewed = await request(root,{cookies:"__Host-yimen-access=expired; __Host-yimen-refresh=refresh-reader"});
   assert.equal((await renewed.json()).user.admitted,true);
   assert.ok(renewed.headers.getSetCookie()[0].includes("fresh-reader"));

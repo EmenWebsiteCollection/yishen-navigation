@@ -64,6 +64,13 @@
       "when": 1796167012588,
       "tag": "0008_community_account_numbers",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796269883398,
+      "tag": "0009_identity_applications",
+      "breakpoints": true
     }
   ]
 }

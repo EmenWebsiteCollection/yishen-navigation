@@ -7,9 +7,10 @@ import { Button, Dialog, StatePanel } from './CommunityUI.jsx';
 import { CommunityShell, CommunityFeed, ComposeDialog, materialsView, navigation } from './CommunityHome.jsx';
 import { CommunityThread } from './CommunityThread.jsx';
 import { feedOrders, homeHighlights } from './feedSort.js';
-import { ActivityDialog, CircleDialog, ContentDialog, NavigationLogin, ResourceLink, ReviewPanel, VerificationForm } from './PilotDialogs.jsx';
+import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLogin, ResourceLink, ReviewPanel, VerificationForm } from './PilotDialogs.jsx';
 import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
+import { IdentityApplication } from './IdentityApplications.jsx';
 
 const demo = __YIMEN_PUBLIC_PREVIEW__ ? await import('../dev/public-preview.js') : null;
 
@@ -59,6 +60,18 @@ async function request(path, fields, signal) {
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.error || '暂时无法完成，请重试。'), {status:response.status});
   return data;
+}
+
+async function readIdentityEvidence(path, signal) {
+  const response = await (demo?.fetchPreview ?? fetch)(path,{cache:'no-store',signal});
+  if (!response.ok) throw new Error('这张认证截图已不可查看。');
+  const file = await response.blob();
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('暂时无法显示截图。'));
+    reader.readAsDataURL(file);
+  });
 }
 
 const pageSize = {older:100, all:200};
@@ -574,14 +587,28 @@ function App() {
     if (route.screen === 'missing') return restrictedPage('找不到这个页面', '请检查链接，或回到社区首页。');
 
     if (route.screen === 'join') {
-      if (!signedIn) return restrictedPage('加入试点', '请先用收到邀请时的依门账号登录。',
+      if (!signedIn) return restrictedPage('加入试点', '请用依门账号登录后提交申请或接受邀请。',
         <Button variant="primary" onClick={() => signIn()}>登录加入</Button>);
       if (admitted) return <main><StatePanel title="已加入试点" heading="h1" kind="success" message="可以浏览帖子并参与讨论。">
         <Button variant="primary" onClick={() => go('/')}>进入社区</Button>
       </StatePanel></main>;
       return <main className="ym-co-panel ym-co-aside ym-co-join">
         <h1>加入试点</h1>
-        <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>
+        {state.identityGroups ? <>
+          <IdentityApplication key={state.user.id} groups={state.identityGroups} request={request}
+            readEvidence={readIdentityEvidence} admitted={async () => {
+            await sync();
+            setNotice('已加入依门社区。');
+          }}/>
+          <details className="ym-co-identity-legacy">
+            <summary>查看 UID 和加入代码</summary>
+            <JoinIdentity user={state.user}/>
+          </details>
+          <details className="ym-co-identity-legacy" open={inviteCode ? true : undefined}>
+            <summary>使用已有邀请码</summary>
+            <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify} showIdentity={false}/>
+          </details>
+        </> : <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>}
         <Button variant="quiet" onClick={backToSource}>返回社区</Button>
       </main>;
     }
@@ -594,6 +621,7 @@ function App() {
       return <main className="ym-co-page-stack">
         <Button variant="quiet" className="ym-profile-back" onClick={backToSource}>← 返回社区</Button>
         {queue?.items ? <ReviewPanel key={reviewer} items={queue.items} error={queue.error}
+          identity={state.identityGroups ? {request,readEvidence:readIdentityEvidence} : null}
           invite={manageInvitation} dismiss={dismiss}
           review={{decide:reviewItem,refresh:() => refreshReview(),loadPage:loadReviewPage,refreshing:queue.loading}}
           hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}/> :
@@ -675,6 +703,9 @@ function App() {
       revise={revise} withdraw={item => contentAction('withdraw',{post:item.post,replyId:item.type==='reply' ? item.id : null})}/>}
     {overlay?.kind === 'create-circle' && admitted && <CircleDialog close={close} create={createCircle}/>}
     {overlay?.kind === 'verify' && signedIn && !admitted && <Dialog title="加入试点" close={close}>
+      {state.identityGroups && <Button variant="primary" onClick={() => go('/join',{})}>
+        查看我的申请与邀请
+      </Button>}
       <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>
     </Dialog>}
     {overlay?.kind === 'compose' && admitted &&

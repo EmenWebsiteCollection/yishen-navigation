@@ -723,6 +723,11 @@ body { margin: 0; }
 .ym-co-activity-content .ym-co-related:last-child { border-bottom: 0; }
 .ym-co-dialog > h3 { margin-top: 14px; }
 .ym-co-queue-item h4 { margin: 0 0 4px; }
+.ym-co-identity { display: grid; gap: 12px; }
+.ym-co-identity h2,.ym-co-identity h3 { margin: 0; font-size: 1rem; }
+.ym-co-identity-legacy summary { cursor: pointer; }
+.ym-co-identity-evidence { display: grid; gap: 8px; margin-block: 12px; }
+.ym-co-identity-evidence img { display: block; max-width: 100%; height: auto; object-fit: contain; }
 .ym-co-queue-item .ym-co-queue-text { margin: 6px 0; white-space: pre-wrap; }
 .ym-co-thread {
   margin-top: 13px!important;

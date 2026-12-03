@@ -5,6 +5,7 @@ import {normalizeOtpContact, otpChannels, otpSent, otpUnavailable} from "../../s
 import { formatJoinCode, formatUid, invitationTarget } from "../../shared/account-numbers.js";
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { PendingQueue, ReportsQueue } from "./ReviewQueues.jsx";
+import { IdentityReviewQueue } from "./IdentityApplications.jsx";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   const href = safeWebUrl(resource?.url);
@@ -153,10 +154,10 @@ export function JoinIdentity({ user }) {
   </>;
 }
 
-export function VerificationForm({ user, code, verify }) {
+export function VerificationForm({ user, code, verify, showIdentity = true }) {
   return <>
     <p>{code ? "确认加入后即可读帖和发言。" : "把" + (user.joinCode ? "加入代码" : "加入编号") + "发给邀请人，再填写对方发给你的邀请码。"}</p>
-    <JoinIdentity user={user}/>
+    {showIdentity && <JoinIdentity user={user}/>}
     <Form run={verify} label="确认加入">
       <label>邀请码<input name="code" defaultValue={code || ""} autoComplete="one-time-code" autoCapitalize="characters"
         spellCheck={false} required maxLength={24}/></label>
@@ -213,11 +214,12 @@ export function CircleDialog({ close, create }) {
 
 const inviteStatuses = {
   available:"尚未发放邀请", member:"已加入试点", pending:"等待兑换", inactive:"暂无有效邀请或资格",
+  application:"已有站内邀请",
 };
 const inviteActions = {issue:"生成邀请链接",replace:"换发邀请",revoke:"撤销未用邀请",suspend:"停用成员"};
 const inviteEffects = {
   replace:"生成新码后，原邀请码会失效。",
-  revoke:"撤销后，此账号将无法使用原邀请码加入。",
+  revoke:"撤销后，此账号将无法接受这份邀请。",
   suspend:"停用后，此账号将失去社区试点资格。",
 };
 
@@ -257,7 +259,7 @@ function InviteLookup({ invite, update }) {
     {found && <section className="ym-co-queue-item">
       <strong>{found.label}</strong>
       <p role="status">{inviteStatuses[found.status]}</p>
-      {found.status === "pending" && <p>兑换截止 {new Intl.DateTimeFormat("zh-CN",{
+      {["pending","application"].includes(found.status) && <p>兑换截止 {new Intl.DateTimeFormat("zh-CN",{
         timeZone:"Asia/Shanghai",dateStyle:"medium",timeStyle:"short",
       }).format(found.expiresAt)}（北京时间）</p>}
       {["available","inactive"].includes(found.status) &&
@@ -267,6 +269,8 @@ function InviteLookup({ invite, update }) {
           <Button onClick={() => setConfirmation("replace")}>{inviteActions.replace}</Button>
           <Button onClick={() => setConfirmation("revoke")}>{inviteActions.revoke}</Button>
         </>}
+        {found.status === "application" &&
+          <Button onClick={() => setConfirmation("revoke")}>{inviteActions.revoke}</Button>}
         {found.status === "member" && !found.mentor &&
           <Button onClick={() => setConfirmation("suspend")}>{inviteActions.suspend}</Button>}
       </div>
@@ -279,7 +283,7 @@ function InviteLookup({ invite, update }) {
   </>;
 }
 
-export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
+export function ReviewPanel({ items, invite, review, dismiss, hide, error, identity }) {
   const [issued, setIssued] = useState(null);
   const [copyStatus, setCopyStatus] = useState("");
   function updateInvitation(result) {
@@ -301,6 +305,7 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
   const [current, setCurrent] = useState("invites");
   const { refresh, refreshing, loadPage, decide } = review;
   const sections = [["invites","邀请与成员"],["pending","风险审核"],["reports","举报队列"]];
+  if (identity) sections.splice(1,0,["identity","身份核验"]);
   return <section className="ym-co-panel ym-co-aside ym-co-review" aria-labelledby="ym-co-review-title">
     <div className="ym-review-row-head">
       <h1 id="ym-co-review-title">审核台</h1>
@@ -334,6 +339,7 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
       {issued?.revoked && <p role="status">未用邀请已撤销。</p>}
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
     </section>
+    {current==="identity" && identity && <IdentityReviewQueue {...identity}/>}
     {current==="pending" && <PendingQueue items={items.pending} review={decide}
       cursor={items.cursors?.pending} load={cursor => loadPage("pending",cursor)} refreshing={refreshing}/>}
     {current==="reports" && <ReportsQueue items={items.reports} dismiss={dismiss} hide={hide}

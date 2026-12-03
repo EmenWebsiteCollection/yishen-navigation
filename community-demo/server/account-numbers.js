@@ -1,4 +1,4 @@
-import { formatJoinCode, formatUid, invitationTarget, joinCodeAlphabet, uidLimit } from "../../shared/account-numbers.js";
+import { formatJoinCode, formatUid, invitationTarget, joinCodeAlphabet, joinCodeLength, uidLimit } from "../../shared/account-numbers.js";
 import { Problem, textField } from "./storage.js";
 
 export const accountNumbersEnabled = env => env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED === "1";
@@ -9,7 +9,7 @@ async function previewNumbers(db, owner) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const existing = await lookup.first();
     if (existing) return existing;
-    const code = Array.from(crypto.getRandomValues(new Uint8Array(12)), value => joinCodeAlphabet[value % 32]).join("");
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(joinCodeLength)), value => joinCodeAlphabet[value % 32]).join("");
     const inserted = await db.prepare(`INSERT INTO account_numbers(owner,join_code) VALUES(?,?)
       ON CONFLICT DO NOTHING RETURNING ${fields}`).bind(owner,code).first();
     if (inserted) return inserted;
