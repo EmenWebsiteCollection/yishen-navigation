@@ -1,4 +1,5 @@
 import { attachmentLimit, safeWebUrl } from "../shared/content.js";
+import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
@@ -273,12 +274,16 @@ export async function api(request,env) {
       if (access && !usesNavigation) await ready(db,examples);
       const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
       const data=await snapshot(db,actor,access,authMode);
+      if (actor && accountNumbersEnabled(env) && !session?.user?.is_anonymous) {
+        try { Object.assign(data.user,await ownAccountNumbers(db,env,actor,session?.user)); }
+        catch { data.user.accountNumbersUnavailable=true; }
+      }
       if (usesNavigation) data.navigationOtpUrl=navigationOtpUrl(env);
       return withNavigationCookies(json(data),session?.cookies ?? []);
     }
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);
-      return json({...queue,mentorAccess:await mentorPilotStatus(db,env)});
+      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env)});
     }
     // #228 分页：GET /posts 按最近活跃取更早的一页，GET /posts/<编号> 取单帖。
     // 参数按服务端分页的形状预留（sort、cursor、limit），暂时只支持 sort=active。

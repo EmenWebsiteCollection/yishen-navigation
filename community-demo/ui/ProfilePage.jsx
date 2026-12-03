@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { navigationAccountSettings, navigationPasswordRecovery } from "../shared/routes.js";
 import { Badge, Button, FormStatus, StatePanel } from "./CommunityUI.jsx";
+import { JoinIdentity } from "./PilotDialogs.jsx";
 import { pageUrl } from "./pageUrl.js";
 
 export const profilePath = id => id ? "/u/" + encodeURIComponent(id) : "/profile";
@@ -108,6 +109,7 @@ export function AccountSecurity({ user, verify, logout, openProfile }) {
         <Badge tone={user.admitted ? "teal" : undefined}>{user.admitted ? "已加入试点" : "暂无有效资格"}</Badge>
       </div>
       <p>{user.admitted ? "手机号和邮箱由依门账号统一管理。" : "可填写新的邀请，资格已过期或停用时请联系邀请人。"}</p>
+      {(user.joinCode || user.accountNumbersUnavailable) && <JoinIdentity user={user}/>}
       <div className="ym-co-account-links">
         <a href={navigationAccountSettings} target="_blank" rel="noreferrer">绑定或更换联系方式</a>
         <a href={navigationPasswordRecovery} target="_blank" rel="noreferrer">找回密码</a>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { reportReasons, safeWebUrl } from "../shared/content.js";
 import { navigationAccountSettings, navigationPasswordRecovery } from "../shared/routes.js";
 import {normalizeOtpContact, otpChannels, otpSent, otpUnavailable} from "../../shared/account-otp.js";
+import { formatJoinCode, formatUid, invitationTarget } from "../../shared/account-numbers.js";
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { PendingQueue, ReportsQueue } from "./ReviewQueues.jsx";
 
@@ -78,11 +79,11 @@ export function NavigationLogin({ signIn, otpUrl }) {
   </>;
 }
 
-function Form({ run, label, inviteActions, children }) {
+function Form({ run, label, inviteActions, disabled, children }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   async function submit(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || disabled) return;
     const fields = Object.fromEntries(new FormData(event.currentTarget, event.nativeEvent.submitter));
     setBusy(true);
     setError("");
@@ -91,7 +92,7 @@ function Form({ run, label, inviteActions, children }) {
     finally { setBusy(false); }
   }
   return <form className="ym-co-form" onSubmit={submit} aria-busy={busy}>
-    <fieldset disabled={busy}>{children}
+    <fieldset disabled={busy || disabled}>{children}
       <FormStatus error={error}/>
       <div className="ym-co-form-actions">
         <Button variant="primary" type="submit">{busy ? "处理中…" : label}</Button>
@@ -126,13 +127,15 @@ function RepliesToMe({ state, openPost }) {
   </div> : <p className="ym-co-muted">有同学回复你时，会显示在这里。</p>;
 }
 
-export function VerificationForm({ user, code, verify }) {
+export function JoinIdentity({ user }) {
   const number = useRef(null);
   const [copyStatus,setCopyStatus] = useState("");
+  const value = user.joinCode || user.id;
+  const label = user.joinCode ? "加入代码" : "加入编号";
   async function copyNumber() {
     try {
-      await navigator.clipboard.writeText(user.id);
-      setCopyStatus("已复制加入编号。");
+      await navigator.clipboard.writeText(value);
+      setCopyStatus("已复制" + label + "。");
     } catch {
       number.current.focus();
       number.current.select();
@@ -140,12 +143,20 @@ export function VerificationForm({ user, code, verify }) {
     }
   }
   return <>
-    <p>{code ? "确认加入后即可读帖和发言。" : "把加入编号发给邀请人，再填写对方发给你的邀请码。"}</p>
-    <label className="ym-co-code">我的加入编号
-      <input ref={number} value={user.id} readOnly onFocus={event => event.currentTarget.select()} />
+    {user.uid && <p>依门 UID <strong>{user.uid}</strong></p>}
+    {user.accountNumbersUnavailable && <p>加入代码暂时无法读取，可先使用原加入编号。</p>}
+    <label className="ym-co-code">我的{label}
+      <input ref={number} value={value} readOnly onFocus={event => event.currentTarget.select()} />
     </label>
-    <Button variant="quiet" onClick={copyNumber}>复制编号</Button>
+    <Button variant="quiet" onClick={copyNumber}>{user.joinCode ? "复制加入代码" : "复制编号"}</Button>
     <FormStatus message={copyStatus}/>
+  </>;
+}
+
+export function VerificationForm({ user, code, verify }) {
+  return <>
+    <p>{code ? "确认加入后即可读帖和发言。" : "把" + (user.joinCode ? "加入代码" : "加入编号") + "发给邀请人，再填写对方发给你的邀请码。"}</p>
+    <JoinIdentity user={user}/>
     <Form run={verify} label="确认加入">
       <label>邀请码<input name="code" defaultValue={code || ""} autoComplete="one-time-code" autoCapitalize="characters"
         spellCheck={false} required maxLength={24}/></label>
@@ -200,9 +211,81 @@ export function CircleDialog({ close, create }) {
   </Dialog>;
 }
 
+const inviteStatuses = {
+  available:"尚未发放邀请", member:"已加入试点", pending:"等待兑换", inactive:"暂无有效邀请或资格",
+};
+const inviteActions = {issue:"生成邀请链接",replace:"换发邀请",revoke:"撤销未用邀请",suspend:"停用成员"};
+const inviteEffects = {
+  replace:"生成新码后，原邀请码会失效。",
+  revoke:"撤销后，此账号将无法使用原邀请码加入。",
+  suspend:"停用后，此账号将失去社区试点资格。",
+};
+
+function InviteLookup({ invite, update }) {
+  const [found, setFound] = useState(null);
+  const [confirmation, setConfirmation] = useState(null);
+  const [acting, setActing] = useState(false);
+  function forget() {
+    setFound(null);
+    update(null);
+  }
+  async function lookup({account}) {
+    forget();
+    const result = await invite({account,action:"status"});
+    const target = invitationTarget(account);
+    const label = target.uid ? "UID " + formatUid(target.uid) : target.joinCode
+      ? "加入代码 " + formatJoinCode(target.joinCode) : "原加入编号末八位 " + target.owner.slice(-8);
+    setFound({account,label,...result});
+  }
+  async function act(action) {
+    setActing(true);
+    try {
+      const result = await invite({account:found.account,action:action === "replace" ? "issue" : action});
+      setFound({...found,status:result.code ? "pending" : "inactive",expiresAt:result.expiresAt});
+      update(result);
+      setConfirmation(null);
+    } finally {
+      setActing(false);
+    }
+  }
+  return <>
+    <Form label="查询状态" run={lookup} disabled={acting}>
+      <label>加入代码、UID 或旧加入编号
+        <input name="account" required maxLength={80} autoComplete="off" spellCheck={false} onChange={forget}/>
+      </label>
+    </Form>
+    {found && <section className="ym-co-queue-item">
+      <strong>{found.label}</strong>
+      <p role="status">{inviteStatuses[found.status]}</p>
+      {found.status === "pending" && <p>兑换截止 {new Intl.DateTimeFormat("zh-CN",{
+        timeZone:"Asia/Shanghai",dateStyle:"medium",timeStyle:"short",
+      }).format(found.expiresAt)}（北京时间）</p>}
+      {["available","inactive"].includes(found.status) &&
+        <Form label={inviteActions.issue} run={() => act("issue")}/>}
+      <div className="ym-co-form-actions">
+        {found.status === "pending" && <>
+          <Button onClick={() => setConfirmation("replace")}>{inviteActions.replace}</Button>
+          <Button onClick={() => setConfirmation("revoke")}>{inviteActions.revoke}</Button>
+        </>}
+        {found.status === "member" && !found.mentor &&
+          <Button onClick={() => setConfirmation("suspend")}>{inviteActions.suspend}</Button>}
+      </div>
+    </section>}
+    {confirmation && <Dialog title={inviteActions[confirmation]} close={() => setConfirmation(null)} busy={acting}>
+      <p>{found.label}</p>
+      <p>{inviteEffects[confirmation]}</p>
+      <Form label={"确认" + inviteActions[confirmation]} run={() => act(confirmation)}/>
+    </Dialog>}
+  </>;
+}
+
 export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
   const [issued, setIssued] = useState(null);
   const [copyStatus, setCopyStatus] = useState("");
+  function updateInvitation(result) {
+    setIssued(result);
+    setCopyStatus("");
+  }
   const inviteUrl = issued?.code ? new URL("/#invite=" + issued.code, window.location.origin).href : "";
   async function copyInvite() {
     try {
@@ -235,13 +318,13 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
         <Form label={items.mentorAccess ? "停用宗主资格" : "预开通宗主"} run={() =>
           invite({action:items.mentorAccess ? "stop-mentor" : "open-mentor"})}/>
       </section>}
-      <Form label="生成邀请链接" inviteActions run={async fields => {
-        setIssued(null);
-        setCopyStatus("");
-        setIssued(await invite(fields));
-      }}>
-        <label>对方的加入编号<input name="account" required minLength={64} maxLength={64} autoComplete="off" /></label>
-      </Form>
+      {items.accountNumbersEnabled ? <InviteLookup invite={invite} update={updateInvitation}/> :
+        <Form label="生成邀请链接" inviteActions run={async fields => {
+          updateInvitation(null);
+          updateInvitation(await invite(fields));
+        }}>
+          <label>对方的加入编号<input name="account" required minLength={64} maxLength={64} autoComplete="off" /></label>
+        </Form>}
       {inviteUrl && <>
         <label className="ym-co-code">邀请链接<input value={inviteUrl} readOnly onFocus={event => event.currentTarget.select()}/></label>
         <p>请私发给对方。打开链接，用提供编号的依门账号登录后确认加入。7 天内可用一次。</p>
