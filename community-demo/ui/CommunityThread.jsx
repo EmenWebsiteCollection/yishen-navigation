@@ -230,7 +230,9 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       const remaining = { ...drafts.entries };
       delete remaining[targetKey];
       store({ target: "", entries: remaining });
-      if (result.decision !== "allow") setMessage(result.reason || "已提交审核，通过后显示。");
+      if (result.decision !== "allow") setMessage(result.decision === "review"
+        ? "已提交复核，通过后显示。可在「我的发言」查看进度。"
+        : result.reason || "可在「我的发言」查看处理结果。");
       else {
         setMessage(targetKey ? "跟帖已发布" : question ? "回答已发布" : "回复已发布");
         requestAnimationFrame(() => document.getElementById("reply-" + result.id)?.focus());

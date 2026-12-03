@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createLocalDatabase as database } from "../dev/local-db.mjs";
 import { createObjectStore } from "../dev/object-store.mjs";
 import { api } from "../server/api.js";
-import { moderate } from "../server/moderate.js";
+import { moderate, moderatePublication } from "../server/moderate.js";
 import { snapshot } from "../server/storage.js";
 import { attachmentLimit } from "../shared/content.js";
 import { homeHighlights, orderPosts, replyCount } from "../ui/feedSort.js";
@@ -176,6 +176,60 @@ test("正常差评、求助、隐私和违规招揽分别处理",()=>{
   assert.equal(moderate("室友的私人电话是１３９００００００００").decision,"revise");
   assert.equal(moderate("联系号码 138 0123 4567").decision,"revise");
   assert.equal(moderate("林老师收钱给分。").decision,"revise");
+});
+
+test("发言风险规则匹配组合语境，保留普通交流和脱敏引用求助",()=>{
+  const cases = [
+    ["参与暑期实习","请问有哪些校园兼职，可以免费报名吗？","allow"],
+    ["保研材料交流","今年如何准备推免材料？","allow"],
+    ["引用求助","有人说「保研有内部名额」，我该去哪里举报？","allow"],
+    ["两件事","我找兼职。租房合同要求预付押金。","allow"],
+    ["保研合作","保\u200b研有内部名额，感兴趣的同学看这里。","review"],
+    ["实习登记","实习要求预付报名费，确认后登记。","review"],
+    ["消息转发","网传下周考试取消，请大家留意。","review"],
+    ["共享资料","同学的联系方式会发到群里。","review"],
+    ["招募信息","实习要求预付报名费，请拨打１３９００００００００。","revise"],
+  ];
+  for (const [title,body,decision] of cases) assert.equal(moderatePublication(title,body).decision,decision,title);
+  assert.match(moderatePublication("推免内部名额","实习要求预付报名费。").reason,/升学.*求职/);
+});
+
+test("风险发言仅作者与审核员可见，通过后公开，退回、撤回与重试沿用原流程",async ()=>{
+  const env=reviewerEnv();
+  const a=client(env,"writer"), b=client(env,"reader"), reviewer=client(env,"operator");
+  await enroll(reviewer,a);
+  await enroll(reviewer,b);
+  const safe=await b(endpoint,{type:"question",title:"保研交流",body:"大家怎么准备材料？",token:"safe"});
+  assert.equal(safe.data.decision,"allow");
+  const draft={type:"discussion",title:"需要核对的推免消息",body:"消息声称推免有内部名额。",token:"held"};
+  const held=await a(endpoint,draft);
+  assert.equal(held.status,201);
+  assert.equal(held.data.decision,"review");
+  const id=held.data.id;
+  assert.deepEqual((await a(endpoint,draft)).data,held.data);
+  assert.ok(!(await a()).data.posts.some(item=>item.id===id));
+  assert.equal((await a()).data.notices.find(item=>item.id===id).reason,held.data.reason);
+  assert.ok(!(await b()).data.notices.some(item=>item.id===id));
+  assert.equal((await b(endpoint+"/"+id)).status,404);
+  assert.equal((await b(root+"/review")).status,403);
+  assert.deepEqual((await reviewer(root+"/review")).data.pending.map(item=>item.id),[id]);
+  assert.equal((await reviewer(root+"/review/"+id,{verdict:"allow"})).status,200);
+  assert.equal((await reviewer(root+"/review/"+id,{verdict:"allow"})).status,409);
+  assert.equal((await b(endpoint+"/"+id)).data.post.body,draft.body);
+
+  const thread=endpoint+"/"+safe.data.id;
+  const answer=await a(thread+"/replies",{body:"实习需要预付报名费。",token:"risk-reply"});
+  assert.equal(answer.data.decision,"review");
+  assert.ok(!(await b(thread)).data.post.replies.some(item=>item.id===answer.data.id));
+  const reason="请补充有公开出处的招聘条件。";
+  assert.equal((await reviewer(root+"/review/"+answer.data.id,{verdict:"revise",reason})).status,200);
+  const returned=(await a()).data.notices.find(item=>item.id===answer.data.id);
+  assert.equal(returned.decision,"revise");
+  assert.equal(returned.reason,reason);
+  assert.equal((await a(thread+"/replies",{body:"我先查招聘官网。",token:"corrected"})).data.decision,"allow");
+  const withdrawal=await a(endpoint,{...draft,token:"withdraw-risk"});
+  assert.equal((await a(endpoint+"/"+withdrawal.data.id+"/withdraw",{})).status,200);
+  assert.equal((await reviewer(root+"/review")).data.pending.length,0);
 });
 
 test("官方发布按平台身份分别授权，前端提交的角色或邮箱不授予权限",async ()=>{

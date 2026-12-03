@@ -454,7 +454,11 @@ function App() {
     const result = await request('/api/community/posts',publicationPayload(fields,token,file));
     await sync();
     if (result.decision === 'allow') openPost(result.id);
-    else {setOverlay(null);setNotice(result.reason || '已提交，等待审核。');}
+    else {
+      setOverlay(null);
+      setNotice(result.decision === 'review' ? '已提交复核。可在「我的动态 → 我的发言」查看进度。'
+        : result.reason || '可在「我的动态 → 我的发言」查看处理结果。');
+    }
     return result;
   }
   async function reply(fields,token,file) {

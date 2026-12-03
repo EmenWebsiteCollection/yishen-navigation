@@ -154,7 +154,7 @@ export function VerificationForm({ user, code, verify }) {
 }
 
 const stateLabels = {
-  allow:"已发布", review:"待审核", revise:"需修改", withdrawn:"已撤回", hidden:"已下架", closed:"原帖或上级回复已撤下",
+  allow:"已发布", review:"待复核", revise:"需修改", withdrawn:"已撤回", hidden:"已下架", closed:"原帖或上级回复已撤下",
 };
 
 function MyPosts({ notices, revise, withdraw, openPost }) {
@@ -162,7 +162,8 @@ function MyPosts({ notices, revise, withdraw, openPost }) {
   return <div className="ym-co-queue">
       {notices.map(item => <section className="ym-co-queue-item" key={item.id}>
         <h3>{item.title}{item.type === "reply" ? " · 回复" : ""}</h3>
-        <p><strong>{stateLabels[item.decision]}</strong>{item.decision === "revise" && <>　{item.reason}</>}</p>
+        <p><strong>{stateLabels[item.decision]}</strong></p>
+        {["review","revise"].includes(item.decision) && item.reason && <p>{item.reason}</p>}
         <small>{item.date?.split("T")[0]}</small>
         {["review","revise"].includes(item.decision) && <p className="ym-co-queue-text">{item.body}</p>}
         {item.decision === "allow" && <button type="button" className="ym-co-quiet"
@@ -216,7 +217,7 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
   }
   const [current, setCurrent] = useState("invites");
   const { refresh, refreshing, loadPage, decide } = review;
-  const sections = [["invites","邀请与成员"],["pending","发言审核"],["reports","举报队列"]];
+  const sections = [["invites","邀请与成员"],["pending","风险审核"],["reports","举报队列"]];
   return <section className="ym-co-panel ym-co-aside ym-co-review" aria-labelledby="ym-co-review-title">
     <div className="ym-review-row-head">
       <h1 id="ym-co-review-title">审核台</h1>

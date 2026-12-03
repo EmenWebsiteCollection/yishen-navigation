@@ -42,9 +42,10 @@ export function PendingQueue({ items, review, cursor, load, refreshing }) {
   const [query, setQuery] = useState("");
   const visible = matching(items, query);
   return <section className="ym-review-workspace" aria-labelledby="ym-review-pending-title">
-    <h2 id="ym-review-pending-title">待审核发言</h2>
+    <h2 id="ym-review-pending-title">待复核发言</h2>
+    <p className="ym-co-muted">这里显示命中风险规则的发言和历史待办。通过后才会公开。</p>
     <QueueFilter query={query} change={setQuery} count={items.length} cursor={cursor}/>
-    {!visible.length && <StatePanel title={emptyQueueTitle(items,cursor,"待审核发言")}/>}
+    {!visible.length && <StatePanel title={emptyQueueTitle(items,cursor,"待复核发言")}/>}
     {visible.map(item => <article className="ym-co-queue-item" key={item.id}>
       <h3>{item.title}{item.post !== item.id ? " · 回复" : ""}</h3>
       <p className="ym-co-queue-text">{item.body}</p>

@@ -2,7 +2,7 @@ import { attachmentLimit, safeWebUrl } from "../shared/content.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
-import { moderate } from "./moderate.js";
+import { moderate, moderatePublication } from "./moderate.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, reviewItem, reviewQueue } from "./review.js";
 import { circleNameKey, circleView, getPost, ownProfile, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
@@ -101,21 +101,22 @@ async function write(db,actor,data,post,file,store) {
   const resource=reference(data.resource,seed.resources);
   const policy=post ? null : readPolicy(data);
   const attachment=file ? await inspectAttachment(file) : null;
-  const verdict=moderate(title,body,attachment?.name ?? "",...Object.values(policy ?? {}));
-  if (verdict.decision!=="allow") throw new Problem(422,verdict.reason);
+  const verdict=moderatePublication(title,body,attachment?.name ?? "",...Object.values(policy ?? {}));
+  if (verdict.decision==="revise") throw new Problem(422,verdict.reason);
   const id=(post?"r-":"p-")+crypto.randomUUID(), date=new Date().toISOString();
   const author=await ownProfile(db,actor);
-  const base=[id,actor.role,author.name,actor.id,date,body,resource,token];
+  const base=[id,actor.role,author.name,actor.id,date,body,resource,token,verdict.decision,verdict.reason];
+  const publishedAt=verdict.decision==="allow" ? date : null;
   const material=attachment ? JSON.stringify(attachment) : null;
   const access=memberBindings(actor);
   let insert;
   if (post) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
-      SELECT ?,?,?,?,?,?,?,?,'allow','',?,?,?,?
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?
       WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts WHERE id=? AND decision='allow' AND locked IS NULL)
         AND (CAST(? AS text) IS NULL OR ? IN (SELECT id FROM public_replies WHERE post=?))
-      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,date,...access,post.id,parent,parent,post.id);
+      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,publishedAt,...access,post.id,parent,parent,post.id);
   } else {
     const type=textField(data,"type",32);
     if (!Object.hasOwn(seed.types,type)) throw new Problem(400,"请选择内容类型。");
@@ -125,8 +126,8 @@ async function write(db,actor,data,post,file,store) {
       throw new Problem(400,"请选择已有圈子。");
     }
     insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle,policy,attachment,published)
-      SELECT ?,?,?,?,?,?,?,?,'allow','',?,?,?,?,?,? WHERE ${activeMember} ON CONFLICT(owner,token) DO NOTHING`)
-      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,date,...access);
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${activeMember} ON CONFLICT(owner,token) DO NOTHING`)
+      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...access);
   }
   if (attachment) {
     if (!store) throw new Problem(503,"附件存储暂未连接。");

@@ -1,7 +1,9 @@
 import patterns from "./rule-patterns.json" with { type: "json" };
 
 const expression = key => new RegExp(patterns[key], "i");
-const rules = patterns.RULES.map(([pattern, reason]) => [new RegExp(pattern, "i"), reason]);
+const compile = entries => entries.map(([pattern, reason]) => [new RegExp(pattern, "i"), reason]);
+const rules = compile(patterns.RULES);
+const reviewRules = compile(patterns.REVIEW_RULES);
 const idNumber = expression("ID_NUMBER"), phone = expression("PHONE_DISCLOSURE");
 const admissionSale = expression("ADMISSION_SALE"), privateMedia = expression("PRIVATE_MEDIA_LINK");
 const attribution = expression("ATTRIBUTION"), help = expression("HELP");
@@ -10,6 +12,9 @@ const allegation = expression("ALLEGATION"), fakeNotice = expression("FAKE_NOTIC
 const quotation = new RegExp(patterns.QUOTATION, "g");
 const compact = text => text.replace(/[^\p{L}\p{N}]/gu, "");
 const revise = reason => ({decision: "revise", reason});
+const sentences = text => text.split(/[。.!?;\n]+/);
+const askingForHelp = texts => texts.some(text => help.test(text.replace(quotation," ")));
+const attributedQuote = (source,index) => attribution.test(source.slice(Math.max(0,index-28),index));
 
 function directMessage(text) {
   for (const sentence of text.split(/[。!?;\n]+/)) {
@@ -28,12 +33,12 @@ export function moderate(...fields) {
     if (idNumber.test(value) || phone.test(value)) return revise("请先遮盖证件号码或手机号码，再提交。");
     if (privateMedia.test(field)) return revise("请移除可以访问私密影像的链接，再发布求助或投诉。");
   }
-  const seekingHelp = texts.some(text => help.test(text.replace(quotation, " ")));
+  const seekingHelp = askingForHelp(texts);
   for (let text of texts) {
     let quoted = false, activeContact = false;
     if (seekingHelp) text = text.replace(quotation, (...args) => {
       const match = args[0], index = args.at(-2), source = args.at(-1);
-      if (!attribution.test(source.slice(Math.max(0, index - 28), index))) return match;
+      if (!attributedQuote(source,index)) return match;
       quoted = true;
       if (contact.test(match) && directMessage(match)) activeContact = true;
       return " ";
@@ -46,4 +51,23 @@ export function moderate(...fields) {
   if (texts.some(text => allegation.test(text))) return revise("请隐去可识别个人的信息，再描述经过或发起求助。");
   if (texts.some(text => fakeNotice.test(text))) return revise("请以个人名义讨论通知，并引用可核对的校方出处。");
   return {decision:"allow", reason:""};
+}
+
+export function moderatePublication(title,body,...metadata) {
+  const preflight = moderate(title,body,...metadata);
+  if (preflight.decision === "revise") return preflight;
+  const text = [title,body].map(field => field.normalize("NFKC"));
+  const seekingHelp = askingForHelp(text);
+  const segments = text.flatMap(field => {
+    const ownWords = seekingHelp ? field.replace(quotation,(match,...groups) => {
+      const [index,source] = groups.slice(-2);
+      return attributedQuote(source,index) ? "。" : match;
+    }) : field;
+    return sentences(ownWords).map(compact);
+  });
+  const reasons = reviewRules.filter(([pattern]) => segments.some(segment => pattern.test(segment)))
+    .map(([,reason]) => reason);
+  return reasons.length
+    ? {decision:"review",reason:"风险待复核 · " + reasons.join("、")}
+    : preflight;
 }

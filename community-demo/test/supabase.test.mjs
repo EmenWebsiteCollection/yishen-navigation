@@ -233,6 +233,21 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.deepEqual(await (await lock(operator,false)).json(),{locked:null});
   const lockEvents = await pg.query("SELECT action FROM yimen_community.moderation_events WHERE target=$1",[post]);
   assert.deepEqual(lockEvents.rows.map(row=>row.action).sort(),["replies_locked","replies_unlocked"]);
+  const riskForm=new FormData();
+  riskForm.set("content",JSON.stringify({
+    body:"网传下周考试取消，请留意。",parent:replyId,token:"risk-followup",
+  }));
+  riskForm.set("attachment",new File([bytes],"情况说明.pdf",{type:"application/pdf"}));
+  const riskResponse=await request(root+"/posts/"+post+"/replies",{cookies:writer,body:riskForm});
+  assert.equal(riskResponse.status,201);
+  const risk=await riskResponse.json();
+  assert.equal(risk.decision,"review");
+  const riskAttachment=root+"/posts/"+post+"/replies/"+risk.id+"/attachment";
+  assert.equal((await request(riskAttachment,{cookies:reader})).status,404);
+  const held=(await (await request(root+"/review",{cookies:operator})).json()).pending;
+  assert.deepEqual(held.map(item=>item.id),[risk.id]);
+  assert.equal((await request(root+"/review/"+risk.id,{cookies:operator,data:{verdict:"allow"}})).status,200);
+  assert.equal((await request(riskAttachment,{cookies:reader})).status,200);
   await pg.query(`INSERT INTO yimen_community.reports(id,post,reporter,reason,date)
     SELECT 'report-' || lpad(i::text,3,'0'),$1,'reporter-' || i,'spam','2026-12-02T02:00:00Z'
     FROM generate_series(1,102) AS i`,[post]);
