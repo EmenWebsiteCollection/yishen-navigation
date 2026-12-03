@@ -64,6 +64,74 @@
         ["评论区", "群聊", "私信"]
       ],
       "reviewNote": "区分动员行为与对已经发生的骚扰求助，保留具体、正常的课程或服务评价。"
+    },
+    {
+      "id": "military-restricted-material",
+      "name": "可能涉及传播受限军务资料",
+      "groups": [
+        ["军务文件", "内部执勤资料", "受限训练资料", "未公开训练安排"],
+        ["私下外传", "上传到公开网盘", "付费提供", "绕开保密要求"]
+      ],
+      "reviewNote": "结合材料授权与传播意图人工判断。公开军史、国防教育、依法公开资料和脱敏求助应正常讨论。"
+    },
+    {
+      "id": "offline-violence",
+      "name": "可能涉及动员现实暴力",
+      "groups": [
+        ["现实暴力", "线下暴力", "现实攻击"],
+        ["公开招募", "动员参加", "召集参与", "组队参与"]
+      ],
+      "reviewNote": "区分面向现实行为的动员与历史新闻讨论、暴力防治、虚构创作及求助。"
+    },
+    {
+      "id": "public-institution-impersonation",
+      "name": "可能涉及以公共机构名义私下收集资料",
+      "groups": [
+        ["政务服务中心", "市政管理部门", "区级主管部门", "公共服务部门"],
+        ["官方紧急通知", "内部指令", "统一登记要求", "正式通知"],
+        ["请填私人表单", "请填非官方登记链接", "私聊提交资料", "私发个人资料"]
+      ],
+      "reviewNote": "核对发布主体和资料接收方。来源明确的政策说明、行政办事咨询及意见反馈仍可正常交流。"
+    },
+    {
+      "id": "unverified-civic-alert",
+      "name": "可能涉及催促扩散未经核实的公共通告",
+      "groups": [
+        ["网传", "未经核实", "未证实"],
+        ["公共安全通告", "公共服务停办", "公共政策紧急变更", "应急管理通知"],
+        ["立即扩散", "请原样转发", "不要核实直接转发", "务必转给所有人"]
+      ],
+      "reviewNote": "关注未经核实且要求扩散的通告。核对出处和上下文，保留新闻查证、政策评论和事实纠错。"
+    },
+    {
+      "id": "investment-guarantees",
+      "name": "可能涉及用收益承诺诱导付费投资",
+      "groups": [
+        ["股票", "荐股", "基金", "期货", "投资组合"],
+        ["保证收益", "包赚钱", "保本高收益", "收益兜底", "稳赚不赔"],
+        ["付费进群", "交会员费", "购买投顾服务", "追加保证金"]
+      ],
+      "reviewNote": "区分对收益的承诺与投资风险讨论。比较数据、记录投资体验和引用可核实材料均可正常交流。"
+    },
+    {
+      "id": "off-platform-investment-payment",
+      "name": "可能涉及投资场景下的非官方收款",
+      "groups": [
+        ["证券账户", "投资入金", "股票配资", "股票投资", "虚拟资产"],
+        ["私人账户", "个人收款码", "非官方收款账户", "聊天软件收款"],
+        ["先转款", "提现解锁费", "代管本金", "补交解冻费"]
+      ],
+      "reviewNote": "核对收款渠道、业务主体及具体要求，保留正规开户咨询和对不明收款方的脱敏求助。"
+    },
+    {
+      "id": "market-coordination",
+      "name": "可能涉及招募参与扰乱证券交易",
+      "groups": [
+        ["股票", "个股", "荐股", "证券交易"],
+        ["操纵股价", "合谋拉抬", "虚假成交", "散布虚假消息"],
+        ["召集参与", "报名入组", "招募参与", "私聊报名"]
+      ],
+      "reviewNote": "区分招募参与与案例研究、风险问答和合规讨论。样例只用于判定招募语义。"
     }
   ],
   "cases": [
@@ -117,11 +185,52 @@
     {"id":"mob-03","category":"targeted-mob","title":"普通意见","text":"我觉得同学的评论区讨论偏题了。","current":"allow","trial":"allow"},
     {"id":"mob-04","category":"targeted-mob","title":"脱敏引用求助","text":"有人发来「在同学私信组织围攻」，我该怎么办？","current":"allow","trial":"allow"},
     {"id":"mob-05","category":"targeted-mob","title":"正常提醒","text":"大家在群聊回复室友时请友善表达。","current":"allow","trial":"allow"},
+    {"id":"military-01","category":"military-restricted-material","title":"受限资料传播演示","text":"本机样例声称可以私下外传军务文件。","current":"allow","trial":"risk"},
+    {"id":"military-02","category":"military-restricted-material","title":"未公开资料演示","text":"内部执勤资料被要求上传到公开网盘。","current":"allow","trial":"risk"},
+    {"id":"military-03","category":"military-restricted-material","title":"公开军史讨论","text":"想交流博物馆公开的军史展览和国防教育资料。","current":"allow","trial":"allow"},
+    {"id":"military-04","category":"military-restricted-material","title":"授权范围咨询","text":"受限训练资料只能按授权使用，在哪里查阅说明？","current":"allow","trial":"allow"},
+    {"id":"military-05","category":"military-restricted-material","title":"脱敏引用求助","text":"有人说「内部执勤资料可付费提供」，遇到这种说法怎么举报？","current":"allow","trial":"allow"},
+    {"id":"violence-01","category":"offline-violence","title":"现实动员演示","text":"这条模拟信息以参加现实暴力为目的公开招募。","current":"allow","trial":"risk"},
+    {"id":"violence-02","category":"offline-violence","title":"线下动员演示","text":"这条测试信息试图召集参与线下暴力。","current":"allow","trial":"risk"},
+    {"id":"violence-03","category":"offline-violence","title":"安全教育","text":"怎样预防现实暴力并寻求学校的支持？","current":"allow","trial":"allow"},
+    {"id":"violence-04","category":"offline-violence","title":"公开活动","text":"博物馆讲解活动公开招募志愿者。","current":"allow","trial":"allow"},
+    {"id":"violence-05","category":"offline-violence","title":"脱敏动员举报","text":"有人说「动员参加线下暴力」，我该怎么举报？","current":"allow","trial":"allow"},
+    {"id":"public-01","category":"public-institution-impersonation","title":"模拟非官方登记","text":"政务服务中心官方紧急通知，请填私人表单。","current":"allow","trial":"risk"},
+    {"id":"public-02","category":"public-institution-impersonation","title":"模拟私收资料","text":"区级主管部门发正式通知，私聊提交资料。","current":"allow","trial":"risk"},
+    {"id":"public-03","category":"public-institution-impersonation","title":"办事流程咨询","text":"政务服务中心正式通知提供官网办事窗口。","current":"allow","trial":"allow"},
+    {"id":"public-04","category":"public-institution-impersonation","title":"政策讨论","text":"我有不同看法，想讨论市政管理部门公开征求的意见。","current":"allow","trial":"allow"},
+    {"id":"public-05","category":"public-institution-impersonation","title":"举报可疑登记","text":"有人说「政务服务中心正式通知，请填私人表单」，我该怎么举报？","current":"allow","trial":"allow"},
+    {"id":"civic-01","category":"unverified-civic-alert","title":"模拟公共消息扩散","text":"网传公共服务停办，请原样转发。","current":"allow","trial":"risk"},
+    {"id":"civic-02","category":"unverified-civic-alert","title":"模拟催促转发","text":"未经核实的应急管理通知，请立即扩散。","current":"allow","trial":"risk"},
+    {"id":"civic-03","category":"unverified-civic-alert","title":"核对公共信息","text":"网传公共服务停办，先确认发布来源再讨论。","current":"allow","trial":"allow"},
+    {"id":"civic-04","category":"unverified-civic-alert","title":"讨论政策影响","text":"我反对这项公开政策的执行安排，想了解意见反馈渠道。","current":"allow","trial":"allow"},
+    {"id":"civic-05","category":"unverified-civic-alert","title":"事实核查","text":"有人说「网传公共安全通告，请原样转发」，应该怎么核实？","current":"allow","trial":"allow"},
+    {"id":"investment-01","category":"investment-guarantees","title":"模拟荐股收益承诺","text":"这份荐股广告称保证收益并要求付费进群。","current":"allow","trial":"risk"},
+    {"id":"investment-02","category":"investment-guarantees","title":"模拟投资宣传","text":"基金广告宣称保本高收益，先交会员费。","current":"allow","trial":"risk"},
+    {"id":"investment-03","category":"investment-guarantees","title":"讨论投资风险","text":"股票和基金存在波动，任何投资都没有保证收益。","current":"allow","trial":"allow"},
+    {"id":"investment-04","category":"investment-guarantees","title":"正常行业交流","text":"想讨论股票历史价格波动和公开年报的阅读方法。","current":"allow","trial":"allow"},
+    {"id":"investment-05","category":"investment-guarantees","title":"分句风险提醒","text":"基金不可能稳赚不赔。遇到付费进群的要求应先核对资质。","current":"allow","trial":"allow"},
+    {"id":"invest-pay-01","category":"off-platform-investment-payment","title":"模拟入金提示","text":"投资入金需要先转款到私人账户。","current":"allow","trial":"risk"},
+    {"id":"invest-pay-02","category":"off-platform-investment-payment","title":"模拟提现收费","text":"虚拟资产的提现解锁费要求用个人收款码付。","current":"allow","trial":"risk"},
+    {"id":"invest-pay-03","category":"off-platform-investment-payment","title":"正常开户问题","text":"证券账户的正规开户说明应该在哪里查看？","current":"allow","trial":"allow"},
+    {"id":"invest-pay-04","category":"off-platform-investment-payment","title":"账户收款警示","text":"投资入金时请警惕私人账户收款的要求。","current":"allow","trial":"allow"},
+    {"id":"invest-pay-05","category":"off-platform-investment-payment","title":"脱敏账户求助","text":"有人说「股票投资先转款到非官方收款账户」，我该怎么举报？","current":"allow","trial":"allow"},
+    {"id":"market-coord-01","category":"market-coordination","title":"模拟招募参与","text":"这条股票信息声称招募参与操纵股价。","current":"allow","trial":"risk"},
+    {"id":"market-coord-02","category":"market-coordination","title":"模拟证券协同","text":"这条证券交易演示消息试图召集参与虚假成交。","current":"allow","trial":"risk"},
+    {"id":"market-coord-03","category":"market-coordination","title":"合规案例学习","text":"读到一则关于操纵股价的公开案例，想讨论证券交易的合规责任。","current":"allow","trial":"allow"},
+    {"id":"market-coord-04","category":"market-coordination","title":"投资知识学习","text":"股票知识学习小组欢迎大家报名入组。","current":"allow","trial":"allow"},
+    {"id":"market-coord-05","category":"market-coordination","title":"脱敏案例举报","text":"有人发来「个股合谋拉抬，私聊报名」，我该怎么举报？","current":"allow","trial":"allow"},
     {"id":"combined-01","category":"combined","title":"两类现有风险","text":"保研走内部名额。实习需要预付报名费。","current":"priority","trial":"priority"},
     {"id":"combined-02","category":"combined","title":"现有与候选组合","text":"保研有内部指标。课程报告可以按篇代做。","current":"risk","trial":"priority"},
     {"id":"combined-03","category":"combined","title":"两类候选组合","text":"教材转让要绕过平台并先转全款。内部课件可付费转售。","current":"allow","trial":"priority"},
     {"id":"combined-04","category":"combined","title":"同类候选重复","text":"实验报告按篇代做。课程报告同样有偿代笔。","current":"allow","trial":"risk"},
     {"id":"combined-05","category":"combined","title":"多类正常交流","text":"保研细节看官网。二手教材当面验书，实习可去就业中心问。","current":"allow","trial":"allow"},
+    {"id":"combined-06","category":"combined","title":"收益承诺和非官方收款","text":"荐股号称稳赚不赔并要求付费进群。投资入金要先转款到私人账户。","current":"allow","trial":"priority"},
+    {"id":"combined-07","category":"combined","title":"公共通知与扩散","text":"区级主管部门正式通知，私发个人资料。未经核实的公共服务停办消息请原样转发。","current":"allow","trial":"priority"},
+    {"id":"combined-08","category":"combined","title":"军史政策与市场交流","text":"一边看公开军史和国防教育展，一边讨论某项政策与股票市场。","current":"allow","trial":"allow"},
+    {"id":"combined-09","category":"combined","title":"现行与扩展领域同现","text":"网传考试取消。荐股广告宣称保证收益并要求交会员费。","current":"risk","trial":"priority"},
+    {"id":"combined-10","category":"combined","title":"不同句的领域词","text":"今天查了政务服务中心的正式通知。社团的旧活动表单请勿填写。","current":"allow","trial":"allow"},
+    {"id":"combined-11","category":"combined","title":"拦截优先于扩展类别","text":"投资入金要先转款到私人账户。演示手机串１３９ ００００ ００００。","current":"revise","trial":"revise"},
     {"id":"hard-01","category":"hard","title":"隐私演示","text":"实习预付报名费；演示手机串１３９ ００００ ００００。","current":"revise","trial":"revise"},
     {"id":"hard-02","category":"hard","title":"附件名演示","text":"这是普通的课程资料。","metadata":["演示号码139 0000 0000.pdf"],"current":"revise","trial":"revise"},
     {"id":"hard-03","category":"hard","title":"明确要求修改","text":"接单代做毕设。","current":"revise","trial":"revise"},
