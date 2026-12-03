@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {createLocalDatabase} from "../dev/local-db.mjs";
+import {api} from "../server/api.js";
+
+const origin = "https://community.test";
+const community = "/api/community";
+const root = community+"/identity";
+const group = "依门测试群";
+const screenshot = new File([Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/B8AAwMCAO+jXMwAAAAASUVORK5CYII=","base64",
+)],"group.png",{type:"image/png"});
+
+function setup() {
+  const env = {DB:createLocalDatabase(),YIMEN_PREVIEW_ACCOUNTS:"1",COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1",
+    COMMUNITY_IDENTITY_GROUPS:group,COMMUNITY_REVIEWERS:"reviewer@example.test,second@example.test"};
+  function client(name) {
+    return (path = root, body, overrides = {}) => {
+      const headers = new Headers({Origin:origin,...overrides});
+      if (name) {
+        headers.set("oai-authenticated-user-id",name);
+        headers.set("oai-authenticated-user-email",name+"@example.test");
+      }
+      const multipart = body instanceof FormData;
+      if (body && !multipart) headers.set("Content-Type","application/json");
+      return api(new Request(origin+path,{headers,method:body ? "POST" : "GET",
+        body:multipart || !body ? body : JSON.stringify(body)}),env);
+    };
+  }
+  return {env,member:client("applicant"),other:client("other"),reviewer:client("reviewer"),second:client("second"),guest:client()};
+}
+
+function materials({revision,groupName = group,file = screenshot} = {}) {
+  const form = new FormData();
+  form.set("groupName",groupName);
+  form.set("groupNickname","群内同名成员");
+  form.set("evidence",file);
+  if (revision) form.set("revision",revision);
+  return form;
+}
+const read = async (promise, status = 200) => {
+  const response = await promise, data = await response.json();
+  assert.equal(response.status,status,JSON.stringify(data));
+  return data;
+};
+
+test("截图私有、同名申请按账号分离，补交后只有最新版本可以审核",async () => {
+  const {env,member,other,reviewer,guest} = setup();
+  await read(guest(root,materials()),401);
+  await read(member(root,materials(),{Origin:"https://different.test"}),403);
+  await read(member(root,materials({groupName:"其他群"})),400);
+  await read(member(root,materials({file:new File(["not an image"],"group.png") })),415);
+  const empty = materials();
+  empty.delete("evidence");
+  await read(member(root,empty),400);
+  const {application} = await read(member(root,materials()));
+  assert.equal(application.status,"pending");
+  assert.match(application.joinCode,/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  const again = await read(member(root,materials()));
+  assert.equal(again.application.revision,application.revision);
+  const otherApp = (await read(other(root,materials()))).application;
+  assert.notEqual(otherApp.uid,application.uid);
+  assert.equal(otherApp.groupNickname,application.groupNickname);
+  await read(other(root+"/lookup",{account:application.joinCode}),403);
+  assert.equal((await read(reviewer(root+"/lookup",{account:application.joinCode.toLowerCase()}))).application.id,application.id);
+  const path = root+"/applications/"+application.id;
+  const imgPath = path+"/evidence/0";
+  await read(other(root+"/queue"),403);
+  await read(other(imgPath),404);
+  await read(guest(imgPath),401);
+  for (const client of [member,reviewer]) {
+    const image = await client(imgPath);
+    assert.equal(image.headers.get("Cache-Control"),"private, no-store");
+    assert.equal(image.headers.get("Content-Type"),"image/png");
+    assert.deepEqual(await image.arrayBuffer(),await screenshot.arrayBuffer());
+  }
+  const decision = await read(reviewer(path,{action:"changes",note:"请补交包含群名的截图。",revision:application.revision}));
+  assert.equal(decision.application.status,"changes");
+  await read(member(root,materials({revision:application.revision})),409);
+  const fresh = (await read(member(root,materials({revision:decision.application.revision})))).application;
+  await read(reviewer(path,{action:"approve",revision:application.revision}),409);
+  await read(reviewer(path,{action:"approve",revision:fresh.revision}));
+  await read(reviewer(imgPath),404);
+  const row = await env.DB.prepare("SELECT evidence,status FROM identity_applications WHERE id=?").bind(application.id).first();
+  assert.equal(row.evidence,null);
+  assert.equal(row.status,"approved");
+});
+
+test("重复审批和续领复用一份账号绑定邀请，停用后不会恢复资格",async () => {
+  const {env,member,other,reviewer,second} = setup();
+  const {application} = await read(member(root,materials()));
+  const path = root+"/applications/"+application.id;
+  const approve = {action:"approve",revision:application.revision};
+  await Promise.all([read(reviewer(path,approve)),read(second(path,approve))]);
+  const audit = await env.DB.prepare("SELECT action FROM moderation_events WHERE target=?").bind(application.id).all();
+  assert.deepEqual(audit.results.map(row=>row.action),["identity_approved"]);
+  const id = (await read(member(community))).user.id;
+  const invitation = root+"/invitations/"+application.id;
+  const status = await read(member());
+  assert.equal(status.application.invite,"available");
+  await read(other(invitation+"/accept",{}),409);
+  await read(second(community+"/invite",{account:application.joinCode}),409);
+  env.DB.prepare("UPDATE pilot_members SET code_expires=1 WHERE owner=?").bind(id).run();
+  await read(member(invitation+"/accept",{}),409);
+  const refreshed=await read(member(invitation+"/renew",{}));
+  const retries = await read(member(invitation+"/renew",{}));
+  assert.equal(refreshed.application.expiresAt,retries.application.expiresAt);
+  await Promise.all([read(member(invitation+"/accept",{})),read(member(invitation+"/accept",{}))]);
+  assert.equal((await read(member(community))).user.admitted,true);
+  await read(reviewer(community+"/invite",{account:application.joinCode,action:"suspend"}));
+  await read(member(invitation+"/renew",{}),409);
+  await read(member(invitation+"/accept",{}),409);
+  assert.equal((await read(member(community))).user.admitted,false);
+});

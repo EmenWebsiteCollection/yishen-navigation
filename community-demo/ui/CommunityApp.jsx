@@ -7,9 +7,10 @@ import { Button, Dialog, StatePanel } from './CommunityUI.jsx';
 import { CommunityShell, CommunityFeed, ComposeDialog, materialsView, navigation } from './CommunityHome.jsx';
 import { CommunityThread } from './CommunityThread.jsx';
 import { feedOrders, homeHighlights } from './feedSort.js';
-import { ActivityDialog, CircleDialog, ContentDialog, NavigationLogin, ResourceLink, ReviewPanel, VerificationForm } from './PilotDialogs.jsx';
+import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLogin, ResourceLink, ReviewPanel, VerificationForm } from './PilotDialogs.jsx';
 import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
+import { IdentityApplication } from './IdentityApplications.jsx';
 
 const demo = __YIMEN_PUBLIC_PREVIEW__ ? await import('../dev/public-preview.js') : null;
 
@@ -61,6 +62,18 @@ async function request(path, fields, signal) {
   return data;
 }
 
+async function readIdentityEvidence(path, signal) {
+  const response = await (demo?.fetchPreview ?? fetch)(path,{cache:'no-store',signal});
+  if (!response.ok) throw new Error('这张认证截图已不可查看。');
+  const file = await response.blob();
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('暂时无法显示截图。'));
+    reader.readAsDataURL(file);
+  });
+}
+
 const pageSize = {older:100, all:200};
 const emptyExtra = {posts:new Map(), cursor:undefined};
 
@@ -98,6 +111,7 @@ function App() {
   });
   const [overlay,setOverlay] = useState(null), [notice,setNotice] = useState('');
   const [reviewData,setReviewData] = useState(null);
+  const reviewRead = useRef(0), reviewActor = useRef(null);
   const [replyRevision,setReplyRevision] = useState(null);
   const revision = useRef(0), restored = useRef(null), resumed = useRef(false);
   const focusResults = useRef(false);
@@ -171,13 +185,17 @@ function App() {
   const signedIn = Boolean(snapshot?.user);
   const admitted = Boolean(snapshot?.user?.admitted);
   const reviewer = route.screen === 'review' && snapshot?.canReview ? snapshot.user?.id : null;
+  reviewActor.current = reviewer;
   const refreshReview = useCallback(async (signal) => {
-    if (!reviewer) return;
+    if (!reviewer || reviewActor.current !== reviewer) return;
+    const round = ++reviewRead.current;
+    setReviewData(previous => previous?.reviewer === reviewer
+      ? {...previous,loading:true} : {reviewer,items:null,error:'',loading:true});
     try {
       const items = await request('/api/community/review', undefined, signal);
-      if (!signal?.aborted) setReviewData({ reviewer, items, error: '' });
+      if (!signal?.aborted && round === reviewRead.current) setReviewData({ reviewer, items, error: '' });
     } catch (err) {
-      if (!signal?.aborted) setReviewData(previous => ({
+      if (!signal?.aborted && round === reviewRead.current) setReviewData(previous => ({
         reviewer, items: previous?.reviewer === reviewer ? previous.items : null, error: err.message,
       }));
     }
@@ -185,8 +203,36 @@ function App() {
   useEffect(() => {
     const controller = new AbortController();
     refreshReview(controller.signal);
-    return () => controller.abort();
+    return () => { controller.abort(); ++reviewRead.current; };
   }, [refreshReview]);
+
+  async function loadReviewPage(kind,cursor) {
+    if (reviewData?.loading || reviewActor.current !== reviewer) return;
+    const round = reviewRead.current;
+    const params = new URLSearchParams({queue:kind,cursor});
+    const page = await request('/api/community/review/page?'+params);
+    if (round !== reviewRead.current) return;
+    if (!Array.isArray(page[kind]) || !page.cursors || !Object.hasOwn(page.cursors,kind)) {
+      throw new Error('审核队列暂时无法继续加载，请刷新后重试。');
+    }
+    setReviewData(previous => {
+      const items = previous?.items;
+      if (previous?.reviewer !== reviewer || items?.cursors?.[kind] !== cursor) return previous;
+      const seen = new Set(items[kind].map(item => item.id));
+      const more = page[kind].filter(item => !seen.has(item.id));
+      return {...previous,items:{...items,[kind]:[...items[kind],...more],
+        cursors:{...items.cursors,[kind]:page.cursors[kind]}}};
+    });
+  }
+
+  function retireReviewItems(kind,ids) {
+    if (!ids.length || reviewActor.current !== reviewer) return;
+    ++reviewRead.current;
+    const handled = new Set(ids);
+    setReviewData(previous => previous?.reviewer === reviewer && previous.items
+      ? {...previous,loading:false,items:{...previous.items,
+        [kind]:previous.items[kind].filter(item => !handled.has(item.id))}} : previous);
+  }
 
   useEffect(() => {
     function captureInvite() {
@@ -421,7 +467,11 @@ function App() {
     const result = await request('/api/community/posts',publicationPayload(fields,token,file));
     await sync();
     if (result.decision === 'allow') openPost(result.id);
-    else {setOverlay(null);setNotice(result.reason || '已提交，等待审核。');}
+    else {
+      setOverlay(null);
+      setNotice(result.decision === 'review' ? '已提交复核。可在「我的动态 → 我的发言」查看进度。'
+        : result.reason || '可在「我的动态 → 我的发言」查看处理结果。');
+    }
     return result;
   }
   async function reply(fields,token,file) {
@@ -460,16 +510,26 @@ function App() {
   }
   async function reviewItem(id,fields) {
     await request('/api/community/review/'+encodeURIComponent(id),fields);
-    await sync();
-    await refreshReview();
+    retireReviewItems('pending',[id]);
+    sync().catch(() => {});
   }
-  async function dismiss(id) {
-    try {
-      await request('/api/community/reports/'+encodeURIComponent(id)+'/dismiss',{});
-      await refreshReview();
-    } catch (err) {
-      setReviewData(value=>value?.reviewer === reviewer ? {...value,error:err.message} : value);
+  async function dismiss(ids) {
+    const done = [], failed = [];
+    for (const [index,id] of ids.entries()) {
+      if (reviewActor.current !== reviewer) break;
+      try {
+        await request('/api/community/reports/'+encodeURIComponent(id)+'/dismiss',{});
+        done.push(id);
+      } catch (err) {
+        failed.push({id,message:err.message});
+        if (err.status === 429) {
+          failed.push(...ids.slice(index+1).map(next => ({id:next,message:err.message})));
+          break;
+        }
+      }
     }
+    retireReviewItems('reports',done);
+    return {done,failed};
   }
   async function revise(item) {
     if (item.type !== 'reply') return setOverlay({kind:'compose',initial:item});
@@ -527,14 +587,28 @@ function App() {
     if (route.screen === 'missing') return restrictedPage('找不到这个页面', '请检查链接，或回到社区首页。');
 
     if (route.screen === 'join') {
-      if (!signedIn) return restrictedPage('加入试点', '请先用收到邀请时的依门账号登录。',
+      if (!signedIn) return restrictedPage('加入试点', '请用依门账号登录后提交申请或接受邀请。',
         <Button variant="primary" onClick={() => signIn()}>登录加入</Button>);
       if (admitted) return <main><StatePanel title="已加入试点" heading="h1" kind="success" message="可以浏览帖子并参与讨论。">
         <Button variant="primary" onClick={() => go('/')}>进入社区</Button>
       </StatePanel></main>;
       return <main className="ym-co-panel ym-co-aside ym-co-join">
         <h1>加入试点</h1>
-        <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>
+        {state.identityGroups ? <>
+          <IdentityApplication key={state.user.id} groups={state.identityGroups} request={request}
+            readEvidence={readIdentityEvidence} admitted={async () => {
+            await sync();
+            setNotice('已加入依门社区。');
+          }}/>
+          <details className="ym-co-identity-legacy">
+            <summary>查看 UID 和加入代码</summary>
+            <JoinIdentity user={state.user}/>
+          </details>
+          <details className="ym-co-identity-legacy" open={inviteCode ? true : undefined}>
+            <summary>使用已有邀请码</summary>
+            <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify} showIdentity={false}/>
+          </details>
+        </> : <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>}
         <Button variant="quiet" onClick={backToSource}>返回社区</Button>
       </main>;
     }
@@ -546,8 +620,10 @@ function App() {
       const queue = reviewData?.reviewer === reviewer ? reviewData : null;
       return <main className="ym-co-page-stack">
         <Button variant="quiet" className="ym-profile-back" onClick={backToSource}>← 返回社区</Button>
-        {queue?.items ? <ReviewPanel items={queue.items} error={queue.error}
-          invite={manageInvitation} review={reviewItem} dismiss={dismiss}
+        {queue?.items ? <ReviewPanel key={reviewer} items={queue.items} error={queue.error}
+          identity={state.identityGroups ? {request,readEvidence:readIdentityEvidence} : null}
+          invite={manageInvitation} dismiss={dismiss}
+          review={{decide:reviewItem,refresh:() => refreshReview(),loadPage:loadReviewPage,refreshing:queue.loading}}
           hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}/> :
           <StatePanel heading="h1" title={queue?.error ? '暂时无法打开审核台' : '正在打开审核台…'}
             kind={queue?.error ? 'error' : 'loading'} message={queue?.error || '正在加载审核队列。'}>
@@ -627,6 +703,9 @@ function App() {
       revise={revise} withdraw={item => contentAction('withdraw',{post:item.post,replyId:item.type==='reply' ? item.id : null})}/>}
     {overlay?.kind === 'create-circle' && admitted && <CircleDialog close={close} create={createCircle}/>}
     {overlay?.kind === 'verify' && signedIn && !admitted && <Dialog title="加入试点" close={close}>
+      {state.identityGroups && <Button variant="primary" onClick={() => go('/join',{})}>
+        查看我的申请与邀请
+      </Button>}
       <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>
     </Dialog>}
     {overlay?.kind === 'compose' && admitted &&

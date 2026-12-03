@@ -11,7 +11,7 @@
 - 「经验与资源」下的「资料」集中显示官方入口和资源分享帖。成员资料按圈子筛选，点资料标题可回原帖。主帖、回复和追问各可上传 1 个 PDF、PNG 或 JPG（最多 5 MB），也可在正文贴链接。成员在发言下下载附件，搜索支持文件名。
 - 搜索放在顶栏，列表内筛选当前栏目，空结果可带着关键词搜全社区。支持多个词、正文和附件名。「保研」「推免」可互搜，命中回复可直接跳到该条发言。
 - 顶栏「我的动态」包含「回复我的」和「我的发言」。可点回对应回复，查看历史审核结果或修改后重提。
-- 审核员按加入编号生成账号绑定的邀请函，可撤销未用邀请或停用现有成员。帖子和回复通过服务端内容规则后直接发布。命中规则时保留编辑内容并提示修改。
+- 审核员按加入编号生成账号绑定的邀请函，可撤销未用邀请或停用现有成员。帖子和回复由服务端分词分流，未命中规则的直接发布，命中规则的暂存待复核。多类风险或近期多次风险待办会提级，明确命中拦截规则时提示修改。
 - 试点内已发布内容可举报、撤回和下架。附件下载检查帖子、回复及上级回复的可见性。服务端还校验正式角色、写请求的来源、大小和频率。
 
 ## 本机运行
@@ -53,8 +53,12 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 | 审核正反例与实际规则 | [test/community.test.mjs](test/community.test.mjs) · [server/moderate.js](server/moderate.js) · [server/rule-patterns.json](server/rule-patterns.json) |
 | 查询、示例、表结构与迁移 | [server/storage.js](server/storage.js) · [server/seed.json](server/seed.json) · [db/schema.ts](db/schema.ts) · [drizzle/](drizzle/) |
 
+审核台及话题、周报运营界面见[审核台与运营界面](docs/审核台与运营界面.md)。
+
 ## 构建与托管
 
 `npm run build` 生成 `dist/server/index.js`（本机 SQLite 和旧 D1 环境）与 `dist/supabase/index.js`（原站 Supabase 试点 Worker）。首轮使用原依门账号和邀请资格。今后启用手机核验时，由原依门账号维护同一份核验状态。
 
 使用原仓库的 Cloudflare Workers 机制，在获授权的 HTTPS 测试站启用 Node 兼容。数据库组评审迁移，配置方在 Worker 设置账号、数据库、私有存储和角色权限。两份迁移、配置清单和验收顺序见[管理员和数据库组交接](docs/依门社区试点功能说明.md#管理员和数据库组交接)。[验证源码](test/supabase.test.mjs)
+
+启用跨站 7 位 UID 和加入代码时，按[账号编号发布与回退](../docs/account-numbers.md)执行增量迁移并设置两站功能开关。

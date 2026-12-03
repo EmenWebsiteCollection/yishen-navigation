@@ -1,27 +1,61 @@
 import { reportReasons } from "../shared/content.js";
 import { requireMember, requireReviewer } from "./membership.js";
-import { parseStoredJson, Problem, publicReplies, textField } from "./storage.js";
+import { priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
+import { parseStoredJson, Problem, publicReplies, readCursor, textField } from "./storage.js";
 
 const parentIsPublic = `EXISTS (SELECT 1 FROM posts p WHERE p.id=replies.post AND p.decision='allow')
   AND (parent IS NULL OR parent IN (SELECT id FROM public_replies))`;
 const reportIsPublic = `p.decision='allow' AND (f.reply='' OR f.reply IN
   (SELECT id FROM public_replies WHERE post=f.post))`;
 
-export async function reviewQueue(db, actor) {
+const reviewPageSize = 100;
+const reviewQueries = {
+  pending: `SELECT id,id AS post,title,body,policy,reason,date,
+    CASE WHEN reason LIKE ? THEN 0 ELSE 1 END AS priority FROM posts
+    WHERE decision='review' AND owner IS DISTINCT FROM ?
+    UNION ALL
+    SELECT replies.id,replies.post,p.title,replies.body,NULL,replies.reason,replies.date,
+      CASE WHEN replies.reason LIKE ? THEN 0 ELSE 1 END FROM replies
+    JOIN posts p ON p.id=replies.post WHERE replies.decision='review' AND replies.owner IS DISTINCT FROM ? AND ${parentIsPublic}`,
+  reports: `SELECT f.id,f.post,f.reply,f.reason,p.title,COALESCE(r.body,p.body) AS body,f.date FROM reports f
+    JOIN posts p ON p.id=f.post LEFT JOIN replies r ON r.id=f.reply AND r.post=f.post
+    WHERE f.closed=0 AND ${reportIsPublic}`,
+};
+
+export async function reviewQueue(db, actor, { kind = null, rawCursor = null } = {}) {
   requireReviewer(actor);
-  const [pending, reports] = await db.batch([
-    db.prepare(`${publicReplies}
-      SELECT id,id AS post,title,body,policy,reason,date FROM posts WHERE decision='review' AND owner IS DISTINCT FROM ?
-      UNION ALL
-      SELECT replies.id,replies.post,p.title,replies.body,NULL,replies.reason,replies.date FROM replies
-      JOIN posts p ON p.id=replies.post WHERE replies.decision='review' AND replies.owner IS DISTINCT FROM ? AND ${parentIsPublic}
-      ORDER BY date LIMIT 100`).bind(actor.id,actor.id),
-    db.prepare(`${publicReplies}
-      SELECT f.id,f.post,f.reply,f.reason,p.title,COALESCE(r.body,p.body) AS body FROM reports f
-      JOIN posts p ON p.id=f.post LEFT JOIN replies r ON r.id=f.reply AND r.post=f.post
-      WHERE f.closed=0 AND ${reportIsPublic} ORDER BY f.date LIMIT 100`),
-  ]);
-  return {pending:pending.results.map(item=>({...item,policy:parseStoredJson(item.policy)})),reports:reports.results};
+  if (kind !== null && !Object.hasOwn(reviewQueries,kind)) throw new Problem(400,"请选择有效的审核队列。");
+  if (rawCursor !== null && (!kind || !rawCursor.startsWith(kind + ":"))) {
+    throw new Problem(400,"列表位置已失效，请刷新后重试。");
+  }
+  let cursor = null;
+  if (rawCursor !== null) {
+    const value=rawCursor.slice(kind.length+1);
+    const position=kind==="pending" ? value.match(/^([01]):(.*)$/s) : null;
+    cursor=readCursor(kind==="pending" ? position?.[2] : value);
+    if (!cursor) throw new Problem(400,"列表位置已失效，请刷新后重试。");
+    if (position) cursor.unshift(Number(position[1]));
+  }
+  const kinds = kind ? [kind] : Object.keys(reviewQueries);
+  const priorityPattern=priorityReviewPrefix+"%";
+  const pages = await db.batch(kinds.map(queue => {
+    const columns=queue==="pending" ? "priority,date,id" : "date,id";
+    const where=cursor ? `WHERE (${columns})>(${cursor.map(()=>"?").join(",")})` : "";
+    const bindings=queue==="pending" ? [priorityPattern,actor.id,priorityPattern,actor.id] : [];
+    return db.prepare(`${publicReplies}, queue AS (${reviewQueries[queue]})
+      SELECT * FROM queue ${where} ORDER BY ${columns} LIMIT ${reviewPageSize+1}`).bind(...bindings,...(cursor ?? []));
+  }));
+  const result = {cursors:{}};
+  for (const [index,queue] of kinds.entries()) {
+    const rows = pages[index].results;
+    const page = rows.slice(0,reviewPageSize);
+    const last = page.at(-1);
+    result[queue] = queue === "pending" ? page.map(item => ({...item,policy:parseStoredJson(item.policy),
+      level:item.priority===0 ? "priority" : item.reason.startsWith(riskReviewPrefix) ? "risk" : "legacy"})) : page;
+    const prefix=queue==="pending" ? queue + ":" + last?.priority : queue;
+    result.cursors[queue] = rows.length > reviewPageSize ? prefix + ":" + JSON.stringify([last.date,last.id]) : null;
+  }
+  return result;
 }
 
 async function changeDecision(db, actor, table, predicate, keys, decision, reason) {

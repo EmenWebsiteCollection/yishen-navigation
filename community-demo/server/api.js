@@ -1,8 +1,12 @@
 import { attachmentLimit, safeWebUrl } from "../shared/content.js";
+import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
+import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
+  reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
 import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
-import { moderate } from "./moderate.js";
+import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
+import { screenPublication } from "./publication-screen.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, reviewItem, reviewQueue } from "./review.js";
 import { circleNameKey, circleView, getPost, ownProfile, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
@@ -88,6 +92,15 @@ function readPolicy(data) {
   return {school,department,cohort,source};
 }
 
+// 在写入事务内复核近 24 小时的待办。同账号风险写入借用已存在的限频行串行，
+// 这样并发提交也按成功保存的记录计数，重复提交沿用原记录。
+const recentRisk = `SELECT COUNT(*) FROM (
+  SELECT id FROM posts WHERE owner=? AND date>=? AND decision='review' AND (reason LIKE ? OR reason LIKE ?)
+  UNION ALL
+  SELECT id FROM replies WHERE owner=? AND date>=? AND decision='review' AND (reason LIKE ? OR reason LIKE ?)
+  LIMIT 2
+) recent`;
+
 async function write(db,actor,data,post,file,store) {
   const token=textField(data,"token",128);
   const previous=post
@@ -101,21 +114,31 @@ async function write(db,actor,data,post,file,store) {
   const resource=reference(data.resource,seed.resources);
   const policy=post ? null : readPolicy(data);
   const attachment=file ? await inspectAttachment(file) : null;
-  const verdict=moderate(title,body,attachment?.name ?? "",...Object.values(policy ?? {}));
-  if (verdict.decision!=="allow") throw new Problem(422,verdict.reason);
+  const verdict=await screenPublication({
+    title,body,metadata:[attachment?.name ?? "",...Object.values(policy ?? {})],
+  });
+  if (verdict.decision==="revise") throw new Problem(422,verdict.reason);
   const id=(post?"r-":"p-")+crypto.randomUUID(), date=new Date().toISOString();
   const author=await ownProfile(db,actor);
-  const base=[id,actor.role,author.name,actor.id,date,body,resource,token];
+  const considerHistory=verdict.decision==="review" && !verdict.priority;
+  const reasonSql=considerHistory ? `CASE WHEN (${recentRisk}) >= 2 THEN ? ELSE ? END` : "?";
+  const cutoff=new Date(Date.parse(date)-86_400_000).toISOString();
+  const history=[actor.id,cutoff,riskReviewPrefix+"%",priorityReviewPrefix+"%"];
+  const reasons=considerHistory
+    ? [...history,...history,priorityReviewPrefix+"近 24 小时多次待复核；"+verdict.reason.slice(riskReviewPrefix.length),verdict.reason]
+    : [verdict.reason];
+  const base=[id,actor.role,author.name,actor.id,date,body,resource,token,verdict.decision,...reasons];
+  const publishedAt=verdict.decision==="allow" ? date : null;
   const material=attachment ? JSON.stringify(attachment) : null;
   const access=memberBindings(actor);
   let insert;
   if (post) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
-      SELECT ?,?,?,?,?,?,?,?,'allow','',?,?,?,?
+      SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?
       WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts WHERE id=? AND decision='allow' AND locked IS NULL)
         AND (CAST(? AS text) IS NULL OR ? IN (SELECT id FROM public_replies WHERE post=?))
-      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,date,...access,post.id,parent,parent,post.id);
+      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,publishedAt,...access,post.id,parent,parent,post.id);
   } else {
     const type=textField(data,"type",32);
     if (!Object.hasOwn(seed.types,type)) throw new Problem(400,"请选择内容类型。");
@@ -125,8 +148,8 @@ async function write(db,actor,data,post,file,store) {
       throw new Problem(400,"请选择已有圈子。");
     }
     insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle,policy,attachment,published)
-      SELECT ?,?,?,?,?,?,?,?,'allow','',?,?,?,?,?,? WHERE ${activeMember} ON CONFLICT(owner,token) DO NOTHING`)
-      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,date,...access);
+      SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?,?,? WHERE ${activeMember} ON CONFLICT(owner,token) DO NOTHING`)
+      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...access);
   }
   if (attachment) {
     if (!store) throw new Problem(503,"附件存储暂未连接。");
@@ -139,7 +162,10 @@ async function write(db,actor,data,post,file,store) {
   }
   let published;
   try {
-    const [,result]=await db.batch([insert,previous]);
+    const statements=verdict.decision==="review"
+      ? [db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),insert,previous]
+      : [insert,previous];
+    const result=(await db.batch(statements)).at(-1);
     published=result.results[0];
   } catch (error) {
     if (!attachment) throw error;
@@ -245,17 +271,54 @@ export async function api(request,env) {
     const readingSnapshot = request.method==="GET" && path===root;
     const session = usesNavigation ? await navigationSession(request,env,readingSnapshot) : null;
     const actor=await identity(request,env,session?.user);
+    const groups=identityGroups(env);
     if (readingSnapshot) {
       const access = actor && await membership(db,actor);
       if (access && !usesNavigation) await ready(db,examples);
       const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
       const data=await snapshot(db,actor,access,authMode);
+      if (actor && !session?.user?.is_anonymous && groups.length) data.identityGroups=groups;
+      if (actor && accountNumbersEnabled(env) && !session?.user?.is_anonymous) {
+        try { Object.assign(data.user,await ownAccountNumbers(db,env,actor,session?.user)); }
+        catch { data.user.accountNumbersUnavailable=true; }
+      }
       if (usesNavigation) data.navigationOtpUrl=navigationOtpUrl(env);
       return withNavigationCookies(json(data),session?.cookies ?? []);
     }
+    const identityPath=root+"/identity";
+    if (path===identityPath || path.startsWith(identityPath+"/")) {
+      if (!groups.length) throw new Problem(404,"身份核验暂未开放。");
+      if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
+      const route=path.slice(identityPath.length);
+      const application=/^\/applications\/([a-f0-9-]{36})(?:\/evidence\/([01]))?$/.exec(route);
+      const invitation=/^\/invitations\/([a-f0-9-]{36})\/(accept|renew)$/.exec(route);
+      if (request.method==="GET") {
+        if (!route) return json(await identityStatus(db,actor));
+        if (route==="/queue") return json(await identityQueue(db,actor,new URL(request.url).searchParams.get("view")==="recent"));
+        if (application?.[2] != null) return await identityEvidence(db,actor,application[1],Number(application[2]));
+        if (application) return json(await findIdentity(db,actor,application[1]));
+      }
+      if (request.method==="POST") {
+        requireSameOrigin(request);
+        await allowance(db,actor.id);
+        if (!route) {
+          if (contentType(request)!=="multipart/form-data") throw new Problem(415,"请上传认证截图。");
+          const body=await bodyBlob(request,2*evidenceLimit+65536);
+          let form;
+          try { form=await new Response(body,{headers:{"Content-Type":request.headers.get("Content-Type")}}).formData(); }
+          catch { throw new Problem(400,"无法读取认证材料。"); }
+          const numbers=accountNumbersEnabled(env) ? await ownAccountNumbers(db,env,actor,session?.user) : null;
+          return json(await submitIdentity(db,actor,groups,form,numbers));
+        }
+        if (route==="/lookup") return json(await lookupIdentity(db,actor,await payload(request),env));
+        if (application && application[2]==null) return json(await reviewIdentity(db,actor,application[1],await payload(request)));
+        if (invitation) return json(await useIdentityInvitation(db,actor,invitation[1],invitation[2]==="renew"));
+      }
+      throw new Problem(404,"身份核验接口不存在。");
+    }
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);
-      return json({...queue,mentorAccess:await mentorPilotStatus(db,env)});
+      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env)});
     }
     // #228 分页：GET /posts 按最近活跃取更早的一页，GET /posts/<编号> 取单帖。
     // 参数按服务端分页的形状预留（sort、cursor、limit），暂时只支持 sort=active。
@@ -270,6 +333,10 @@ export async function api(request,env) {
       const limit = Number(params.get("limit") ?? postPage.first);
       if (!Number.isInteger(limit) || limit<1 || limit>postPage.max) throw new Problem(400,"每页帖子数量超出范围。");
       return json(await postsAfter(db,actor,readCursor(params.get("cursor")),limit));
+    }
+    if (request.method==="GET" && path===root+"/review/page") {
+      const params = new URL(request.url).searchParams;
+      return json(await reviewQueue(db,actor,{kind:params.get("queue") ?? "",rawCursor:params.get("cursor")}));
     }
     const profile = /^\/api\/community\/profiles\/([a-f0-9-]{36})$/.exec(path);
     const avatar = /^\/api\/community\/avatars\/([a-f0-9-]{36})$/.exec(path);

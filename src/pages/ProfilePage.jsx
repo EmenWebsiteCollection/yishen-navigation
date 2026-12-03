@@ -24,6 +24,7 @@ import { createFavoriteReadCoordinator } from '../services/favorite-works.js';
 import { getProfile, updateProfile, getCreatorStats } from '../services/users.js';
 import { accountOtpEnabled } from '../services/accountOtp.js';
 import { AccountSecurity } from '../components/AccountSecurity.jsx';
+import { AccountUid } from '../components/AccountUid.jsx';
 import { LegacyRecoveryContact } from '../components/LegacyRecoveryContact.jsx';
 import { getDisplayName } from '../services/display-name.js';
 import { NICKNAME_MAX_LENGTH, validateNickname } from '../../shared/nickname.js';
@@ -1017,6 +1018,7 @@ export function ProfilePage() {
 
                 {/* 账号安全：补绑邮箱/手机号（找回密码用） */}
                 <h3 style={{ fontFamily: 'var(--ym-font-display)', fontSize: '18px', color: 'var(--ym-text-primary)', margin: '28px 0 16px' }}>账号安全</h3>
+                {import.meta.env.VITE_ACCOUNT_NUMBERS_ENABLED === '1' && <AccountUid key={'uid-' + me.id}/>}
                 {accountOtpEnabled ? <AccountSecurity user={me} key={me.id} /> : <LegacyRecoveryContact key={me.id} />}
               </form>
             )}

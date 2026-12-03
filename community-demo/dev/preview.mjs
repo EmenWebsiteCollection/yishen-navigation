@@ -20,6 +20,8 @@ function assignPreviewIdentity(headers,account) {
 if (simulate) {
   Object.assign(env,{
     YIMEN_PREVIEW_ACCOUNTS:"1",
+    COMMUNITY_ACCOUNT_NUMBERS_ENABLED:process.env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED ?? "1",
+    COMMUNITY_IDENTITY_GROUPS:process.env.COMMUNITY_IDENTITY_GROUPS ?? "依门内部测试群",
     COMMUNITY_REVIEWERS:"reviewer@example.test",
     COMMUNITY_MENTORS:"mentor@example.test",
     COMMUNITY_PREVIEW_MENTOR_ID:"local-preview/mentor",

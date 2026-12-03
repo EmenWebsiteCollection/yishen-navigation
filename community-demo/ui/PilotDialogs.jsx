@@ -2,16 +2,10 @@ import React, { useEffect, useRef, useState } from "react";
 import { reportReasons, safeWebUrl } from "../shared/content.js";
 import { navigationAccountSettings, navigationPasswordRecovery } from "../shared/routes.js";
 import {normalizeOtpContact, otpChannels, otpSent, otpUnavailable} from "../../shared/account-otp.js";
+import { formatJoinCode, formatUid, invitationTarget } from "../../shared/account-numbers.js";
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
-
-export function PolicyContext({ policy }) {
-  if (!policy) return null;
-  const source = safeWebUrl(policy.source,true);
-  return <p className="ym-co-policy">
-    <strong>适用范围</strong>　{policy.school} · {policy.department} · {policy.cohort}
-    {source && <>　<a href={source} rel="noopener noreferrer" target="_blank">查看政策出处 ↗</a></>}
-  </p>;
-}
+import { PendingQueue, ReportsQueue } from "./ReviewQueues.jsx";
+import { IdentityReviewQueue } from "./IdentityApplications.jsx";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   const href = safeWebUrl(resource?.url);
@@ -86,11 +80,11 @@ export function NavigationLogin({ signIn, otpUrl }) {
   </>;
 }
 
-function Form({ run, label, inviteActions, children }) {
+function Form({ run, label, inviteActions, disabled, children }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   async function submit(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || disabled) return;
     const fields = Object.fromEntries(new FormData(event.currentTarget, event.nativeEvent.submitter));
     setBusy(true);
     setError("");
@@ -99,7 +93,7 @@ function Form({ run, label, inviteActions, children }) {
     finally { setBusy(false); }
   }
   return <form className="ym-co-form" onSubmit={submit} aria-busy={busy}>
-    <fieldset disabled={busy}>{children}
+    <fieldset disabled={busy || disabled}>{children}
       <FormStatus error={error}/>
       <div className="ym-co-form-actions">
         <Button variant="primary" type="submit">{busy ? "处理中…" : label}</Button>
@@ -134,13 +128,15 @@ function RepliesToMe({ state, openPost }) {
   </div> : <p className="ym-co-muted">有同学回复你时，会显示在这里。</p>;
 }
 
-export function VerificationForm({ user, code, verify }) {
+export function JoinIdentity({ user }) {
   const number = useRef(null);
   const [copyStatus,setCopyStatus] = useState("");
+  const value = user.joinCode || user.id;
+  const label = user.joinCode ? "加入代码" : "加入编号";
   async function copyNumber() {
     try {
-      await navigator.clipboard.writeText(user.id);
-      setCopyStatus("已复制加入编号。");
+      await navigator.clipboard.writeText(value);
+      setCopyStatus("已复制" + label + "。");
     } catch {
       number.current.focus();
       number.current.select();
@@ -148,12 +144,20 @@ export function VerificationForm({ user, code, verify }) {
     }
   }
   return <>
-    <p>{code ? "确认加入后即可读帖和发言。" : "把加入编号发给邀请人，再填写对方发给你的邀请码。"}</p>
-    <label className="ym-co-code">我的加入编号
-      <input ref={number} value={user.id} readOnly onFocus={event => event.currentTarget.select()} />
+    {user.uid && <p>依门 UID <strong>{user.uid}</strong></p>}
+    {user.accountNumbersUnavailable && <p>加入代码暂时无法读取，可先使用原加入编号。</p>}
+    <label className="ym-co-code">我的{label}
+      <input ref={number} value={value} readOnly onFocus={event => event.currentTarget.select()} />
     </label>
-    <Button variant="quiet" onClick={copyNumber}>复制编号</Button>
+    <Button variant="quiet" onClick={copyNumber}>{user.joinCode ? "复制加入代码" : "复制编号"}</Button>
     <FormStatus message={copyStatus}/>
+  </>;
+}
+
+export function VerificationForm({ user, code, verify, showIdentity = true }) {
+  return <>
+    <p>{code ? "确认加入后即可读帖和发言。" : "把" + (user.joinCode ? "加入代码" : "加入编号") + "发给邀请人，再填写对方发给你的邀请码。"}</p>
+    {showIdentity && <JoinIdentity user={user}/>}
     <Form run={verify} label="确认加入">
       <label>邀请码<input name="code" defaultValue={code || ""} autoComplete="one-time-code" autoCapitalize="characters"
         spellCheck={false} required maxLength={24}/></label>
@@ -162,7 +166,7 @@ export function VerificationForm({ user, code, verify }) {
 }
 
 const stateLabels = {
-  allow:"已发布", review:"待审核", revise:"需修改", withdrawn:"已撤回", hidden:"已下架", closed:"原帖或上级回复已撤下",
+  allow:"已发布", review:"待复核", revise:"需修改", withdrawn:"已撤回", hidden:"已下架", closed:"原帖或上级回复已撤下",
 };
 
 function MyPosts({ notices, revise, withdraw, openPost }) {
@@ -170,7 +174,8 @@ function MyPosts({ notices, revise, withdraw, openPost }) {
   return <div className="ym-co-queue">
       {notices.map(item => <section className="ym-co-queue-item" key={item.id}>
         <h3>{item.title}{item.type === "reply" ? " · 回复" : ""}</h3>
-        <p><strong>{stateLabels[item.decision]}</strong>{item.decision === "revise" && <>　{item.reason}</>}</p>
+        <p><strong>{stateLabels[item.decision]}</strong></p>
+        {["review","revise"].includes(item.decision) && item.reason && <p>{item.reason}</p>}
         <small>{item.date?.split("T")[0]}</small>
         {["review","revise"].includes(item.decision) && <p className="ym-co-queue-text">{item.body}</p>}
         {item.decision === "allow" && <button type="button" className="ym-co-quiet"
@@ -207,9 +212,84 @@ export function CircleDialog({ close, create }) {
   </Dialog>;
 }
 
-export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
+const inviteStatuses = {
+  available:"尚未发放邀请", member:"已加入试点", pending:"等待兑换", inactive:"暂无有效邀请或资格",
+  application:"已有站内邀请",
+};
+const inviteActions = {issue:"生成邀请链接",replace:"换发邀请",revoke:"撤销未用邀请",suspend:"停用成员"};
+const inviteEffects = {
+  replace:"生成新码后，原邀请码会失效。",
+  revoke:"撤销后，此账号将无法接受这份邀请。",
+  suspend:"停用后，此账号将失去社区试点资格。",
+};
+
+function InviteLookup({ invite, update }) {
+  const [found, setFound] = useState(null);
+  const [confirmation, setConfirmation] = useState(null);
+  const [acting, setActing] = useState(false);
+  function forget() {
+    setFound(null);
+    update(null);
+  }
+  async function lookup({account}) {
+    forget();
+    const result = await invite({account,action:"status"});
+    const target = invitationTarget(account);
+    const label = target.uid ? "UID " + formatUid(target.uid) : target.joinCode
+      ? "加入代码 " + formatJoinCode(target.joinCode) : "原加入编号末八位 " + target.owner.slice(-8);
+    setFound({account,label,...result});
+  }
+  async function act(action) {
+    setActing(true);
+    try {
+      const result = await invite({account:found.account,action:action === "replace" ? "issue" : action});
+      setFound({...found,status:result.code ? "pending" : "inactive",expiresAt:result.expiresAt});
+      update(result);
+      setConfirmation(null);
+    } finally {
+      setActing(false);
+    }
+  }
+  return <>
+    <Form label="查询状态" run={lookup} disabled={acting}>
+      <label>加入代码、UID 或旧加入编号
+        <input name="account" required maxLength={80} autoComplete="off" spellCheck={false} onChange={forget}/>
+      </label>
+    </Form>
+    {found && <section className="ym-co-queue-item">
+      <strong>{found.label}</strong>
+      <p role="status">{inviteStatuses[found.status]}</p>
+      {["pending","application"].includes(found.status) && <p>兑换截止 {new Intl.DateTimeFormat("zh-CN",{
+        timeZone:"Asia/Shanghai",dateStyle:"medium",timeStyle:"short",
+      }).format(found.expiresAt)}（北京时间）</p>}
+      {["available","inactive"].includes(found.status) &&
+        <Form label={inviteActions.issue} run={() => act("issue")}/>}
+      <div className="ym-co-form-actions">
+        {found.status === "pending" && <>
+          <Button onClick={() => setConfirmation("replace")}>{inviteActions.replace}</Button>
+          <Button onClick={() => setConfirmation("revoke")}>{inviteActions.revoke}</Button>
+        </>}
+        {found.status === "application" &&
+          <Button onClick={() => setConfirmation("revoke")}>{inviteActions.revoke}</Button>}
+        {found.status === "member" && !found.mentor &&
+          <Button onClick={() => setConfirmation("suspend")}>{inviteActions.suspend}</Button>}
+      </div>
+    </section>}
+    {confirmation && <Dialog title={inviteActions[confirmation]} close={() => setConfirmation(null)} busy={acting}>
+      <p>{found.label}</p>
+      <p>{inviteEffects[confirmation]}</p>
+      <Form label={"确认" + inviteActions[confirmation]} run={() => act(confirmation)}/>
+    </Dialog>}
+  </>;
+}
+
+export function ReviewPanel({ items, invite, review, dismiss, hide, error, identity }) {
   const [issued, setIssued] = useState(null);
   const [copyStatus, setCopyStatus] = useState("");
+  function updateInvitation(result) {
+    setIssued(result);
+    setCopyStatus("");
+  }
   const inviteUrl = issued?.code ? new URL("/#invite=" + issued.code, window.location.origin).href : "";
   async function copyInvite() {
     try {
@@ -222,23 +302,34 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
       setCopyStatus("点邀请链接输入框可选中并复制。");
     }
   }
+  const [current, setCurrent] = useState("invites");
+  const { refresh, refreshing, loadPage, decide } = review;
+  const sections = [["invites","邀请与成员"],["pending","风险审核"],["reports","举报队列"]];
+  if (identity) sections.splice(1,0,["identity","身份核验"]);
   return <section className="ym-co-panel ym-co-aside ym-co-review" aria-labelledby="ym-co-review-title">
-    <h1 id="ym-co-review-title">审核台</h1>
-    <details className="ym-co-invite">
-      <summary>邀请与成员</summary>
+    <div className="ym-review-row-head">
+      <h1 id="ym-co-review-title">审核台</h1>
+      <Button onClick={refresh} disabled={refreshing}>{refreshing ? "正在刷新…" : "刷新队列"}</Button>
+    </div>
+    <nav className="ym-co-hero-actions" aria-label="审核台版块">
+      {sections.map(([id,label]) => <Button key={id} aria-pressed={id===current}
+        onClick={() => setCurrent(id)}>{label}</Button>)}
+    </nav>
+    <FormStatus error={error}/>
+    <section className="ym-co-invite" aria-label="邀请与成员" hidden={current!=="invites"}>
       {items.mentorAccess != null && <section className="ym-co-mentor-access" aria-labelledby="ym-co-mentor-access-title">
         <h3 id="ym-co-mentor-access-title">宗主试点资格</h3>
         <p role="status">{items.mentorAccess ? "已开通。宗主可用原依门账号直接进入，直至停用。" : "预开通后，宗主用原依门账号登录即可加入试点。"}</p>
         <Form label={items.mentorAccess ? "停用宗主资格" : "预开通宗主"} run={() =>
           invite({action:items.mentorAccess ? "stop-mentor" : "open-mentor"})}/>
       </section>}
-      <Form label="生成邀请链接" inviteActions run={async fields => {
-        setIssued(null);
-        setCopyStatus("");
-        setIssued(await invite(fields));
-      }}>
-        <label>对方的加入编号<input name="account" required minLength={64} maxLength={64} autoComplete="off" /></label>
-      </Form>
+      {items.accountNumbersEnabled ? <InviteLookup invite={invite} update={updateInvitation}/> :
+        <Form label="生成邀请链接" inviteActions run={async fields => {
+          updateInvitation(null);
+          updateInvitation(await invite(fields));
+        }}>
+          <label>对方的加入编号<input name="account" required minLength={64} maxLength={64} autoComplete="off" /></label>
+        </Form>}
       {inviteUrl && <>
         <label className="ym-co-code">邀请链接<input value={inviteUrl} readOnly onFocus={event => event.currentTarget.select()}/></label>
         <p>请私发给对方。打开链接，用提供编号的依门账号登录后确认加入。7 天内可用一次。</p>
@@ -247,55 +338,13 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error }) {
       </>}
       {issued?.revoked && <p role="status">未用邀请已撤销。</p>}
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
-    </details>
-    {error && <p className="ym-co-notice" role="alert">{error}</p>}
-    <h3>待审核发言</h3>
-    {!items.pending.length && <p>暂无待审核发言。</p>}
-    <div className="ym-co-queue">
-      {items.pending.map(item => <section className="ym-co-queue-item" key={item.id}>
-        <h4>{item.title}{item.post !== item.id ? " · 回复" : ""}</h4>
-        <p className="ym-co-queue-text">{item.body}</p>
-        <PolicyContext policy={item.policy}/>
-        <small>{item.reason}</small>
-        <ReviewDecision item={item} review={review}/>
-      </section>)}
-    </div>
-    <h3>待处理举报</h3>
-    {!items.reports.length && <p>暂无待处理举报。</p>}
-    <div className="ym-co-queue">
-      {items.reports.map(item => <section className="ym-co-queue-item" key={item.id}>
-        <h4>{item.title}{item.reply ? " · 回复" : ""}</h4>
-        <p className="ym-co-queue-text">{item.body}</p>
-        <small>{reportReasons[item.reason]}</small>
-        <div className="ym-co-hero-actions">
-          <button type="button" className="ym-co-quiet" onClick={() => dismiss(item.id)}>保留内容</button>
-          <button type="button" className="ym-co-quiet" onClick={() => hide(item)}>下架</button>
-        </div>
-      </section>)}
-    </div>
+    </section>
+    {current==="identity" && identity && <IdentityReviewQueue {...identity}/>}
+    {current==="pending" && <PendingQueue items={items.pending} review={decide}
+      cursor={items.cursors?.pending} load={cursor => loadPage("pending",cursor)} refreshing={refreshing}/>}
+    {current==="reports" && <ReportsQueue items={items.reports} dismiss={dismiss} hide={hide}
+      cursor={items.cursors?.reports} load={cursor => loadPage("reports",cursor)} refreshing={refreshing}/>}
   </section>;
-}
-
-function ReviewDecision({ item, review }) {
-  const [reason, setReason] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  async function decide(verdict) {
-    if (busy) return;
-    if (verdict === "revise" && !reason.trim()) { setError("请填写退回原因。"); return; }
-    setBusy(true);
-    setError("");
-    try { await review(item.id,{verdict,reason}); }
-    catch (cause) { setError(cause.message); }
-    finally { setBusy(false); }
-  }
-  return <div className="ym-co-review-decision">
-    <label className="ym-co-code">退回原因<input value={reason} onChange={event => setReason(event.target.value)}
-      maxLength={180} disabled={busy}/></label>
-    <div className="ym-co-hero-actions">
-      <button type="button" className="ym-co-quiet" disabled={busy} onClick={() => decide("allow")}>通过</button>
-      <button type="button" className="ym-co-quiet" disabled={busy} onClick={() => decide("revise")}>退回修改</button>
-    </div>
-    {error && <p className="ym-co-notice" role="alert">{error}</p>}
-  </div>;
 }
 
 export function ContentDialog({ action, close, submit }) {

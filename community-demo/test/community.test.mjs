@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createLocalDatabase as database } from "../dev/local-db.mjs";
 import { createObjectStore } from "../dev/object-store.mjs";
 import { api } from "../server/api.js";
-import { moderate } from "../server/moderate.js";
+import { moderate, moderatePublication } from "../server/moderate.js";
 import { snapshot } from "../server/storage.js";
 import { attachmentLimit } from "../shared/content.js";
 import { homeHighlights, orderPosts, replyCount } from "../ui/feedSort.js";
@@ -38,6 +38,37 @@ async function enroll(reviewer, member) {
 async function legacyPendingReply(db, id) {
   await db.prepare("UPDATE replies SET decision='review',published=NULL WHERE id=?").bind(id).run();
 }
+
+test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀请",async ()=>{
+  const env={...reviewerEnv(),COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"a"), b=client(env,"b");
+  assert.equal((await client(env)()).data.user,null);
+  const [first,repeated]=await Promise.all([a(),a()]);
+  assert.equal(first.data.user.uid,"0000001");
+  assert.deepEqual(first.data.user,repeated.data.user);
+  assert.equal((await b()).data.user.uid,"0000002");
+  const {uid,joinCode,id}=first.data.user;
+  assert.match(joinCode,/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  await env.DB.prepare("UPDATE account_numbers SET join_code=? WHERE owner=?").bind("K7MP2W4NX8R6",(await b()).data.user.id).run();
+  const path=root+"/invite";
+  assert.equal((await b(path,{account:uid,action:"status"})).status,403);
+  assert.equal((await reviewer(path,{account:"9999999",action:"status"})).status,404);
+  assert.equal((await reviewer(path,{account:"k7mp 2w4n x8r6",action:"status"})).data.status,"available");
+  const issued=await reviewer(path,{account:joinCode.toLowerCase()});
+  assert.equal(issued.status,200);
+  assert.equal((await reviewer(path,{account:uid,action:"status"})).data.status,"pending");
+  assert.equal((await reviewer(path,{account:id,action:"status"})).data.status,"pending");
+  env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED="0";
+  assert.equal((await a()).data.user.uid,undefined);
+  assert.equal((await reviewer(path,{account:uid})).status,400);
+  assert.equal((await b(root+"/verify",{code:issued.data.code})).status,422);
+  assert.equal((await a(root+"/verify",{code:issued.data.code})).status,200);
+  assert.equal((await a(root+"/verify",{code:issued.data.code})).status,422);
+  env.COMMUNITY_ACCOUNT_NUMBERS_ENABLED="1";
+  assert.equal((await a()).data.user.uid,uid);
+  assert.equal((await a()).data.user.joinCode,joinCode);
+  assert.equal((await reviewer(path,{account:uid,action:"status"})).data.status,"member");
+});
 
 test("受邀成员直接发帖互回，支持重试、采纳、收藏和旧审核隔离",async ()=>{
   const env=reviewerEnv();
@@ -176,6 +207,95 @@ test("正常差评、求助、隐私和违规招揽分别处理",()=>{
   assert.equal(moderate("室友的私人电话是１３９００００００００").decision,"revise");
   assert.equal(moderate("联系号码 138 0123 4567").decision,"revise");
   assert.equal(moderate("林老师收钱给分。").decision,"revise");
+});
+
+test("发言风险规则匹配组合语境，保留普通交流和脱敏引用求助",()=>{
+  const cases = [
+    ["参与暑期实习","请问有哪些校园兼职，可以免费报名吗？","allow"],
+    ["保研材料交流","今年如何准备推免材料？","allow"],
+    ["引用求助","有人说「保研有内部名额」，我该去哪里举报？","allow"],
+    ["两件事","我找兼职。租房合同要求预付押金。","allow"],
+    ["保研合作","保\u200b研有内部名额，感兴趣的同学看这里。","review"],
+    ["实习登记","实习要求预付报名费，确认后登记。","review"],
+    ["消息转发","网传下周考试取消，请大家留意。","review"],
+    ["共享资料","同学的联系方式会发到群里。","review"],
+    ["招募信息","实习要求预付报名费，请拨打１３９００００００００。","revise"],
+  ];
+  for (const [title,body,decision] of cases) assert.equal(moderatePublication(title,body).decision,decision,title);
+  const multi=moderatePublication("推免内部名额","实习要求预付报名费。");
+  assert.equal(multi.priority,true);
+  assert.match(multi.reason,/^优先复核.*升学.*求职/);
+  assert.equal(moderatePublication("求职消息","实习预付报名费。实习预付报名费。").priority,false);
+  assert.equal(moderatePublication("讨论实习","预付报名费。").decision,"allow");
+  assert.equal(moderatePublication("","预付报名费针对实习。").decision,"review");
+});
+
+test("近期跨帖和回复累计提级，过期、已处理和重试不累计",async ()=>{
+  const env=reviewerEnv();
+  const a=client(env,"writer"), b=client(env,"other"), reviewer=client(env,"operator");
+  await enroll(reviewer,a);
+  await enroll(reviewer,b);
+  const safe=await b(endpoint,{type:"question",title:"跨校交流",body:"如何找暑期实习？",token:"safe-thread"});
+  const thread=endpoint+"/"+safe.data.id;
+  const fields={type:"discussion",title:"本机风险样例",body:"实习需要预付报名费。",token:"risk-1"};
+  const [first,retry]=await Promise.all([a(endpoint,fields),a(endpoint,fields)]);
+  assert.equal(first.status,201);
+  assert.deepEqual(retry.data,first.data);
+  assert.match(first.data.reason,/^风险待复核/);
+  const second=await a(thread+"/replies",{body:fields.body,token:"risk-2"});
+  assert.match(second.data.reason,/^风险待复核/);
+  const third=await a(endpoint,{...fields,token:"risk-3"});
+  assert.match(third.data.reason,/^优先复核.*近 24 小时/);
+  const unrelated=await b(endpoint,{...fields,token:"risk-other"});
+  assert.match(unrelated.data.reason,/^风险待复核/);
+  const queue=(await reviewer(root+"/review")).data.pending;
+  assert.equal(queue[0].id,third.data.id);
+  assert.equal(queue[0].level,"priority");
+  assert.ok(queue.slice(1).every(item=>item.level==="risk"));
+  assert.equal((await a(endpoint,{...fields,body:"先查官方招聘网站。",token:"safe-new"})).data.decision,"allow");
+  await env.DB.prepare("UPDATE posts SET date=? WHERE id=?")
+    .bind(new Date(Date.now()-25*60*60_000).toISOString(),first.data.id).run();
+  assert.equal((await reviewer(root+"/review/"+second.data.id,{verdict:"allow"})).status,200);
+  const later=await a(endpoint,{...fields,token:"risk-4"});
+  assert.match(later.data.reason,/^风险待复核/);
+});
+
+test("风险发言仅作者与审核员可见，通过后公开，退回、撤回与重试沿用原流程",async ()=>{
+  const env=reviewerEnv();
+  const a=client(env,"writer"), b=client(env,"reader"), reviewer=client(env,"operator");
+  await enroll(reviewer,a);
+  await enroll(reviewer,b);
+  const safe=await b(endpoint,{type:"question",title:"保研交流",body:"大家怎么准备材料？",token:"safe"});
+  assert.equal(safe.data.decision,"allow");
+  const draft={type:"discussion",title:"需要核对的推免消息",body:"消息声称推免有内部名额。",token:"held"};
+  const held=await a(endpoint,draft);
+  assert.equal(held.status,201);
+  assert.equal(held.data.decision,"review");
+  const id=held.data.id;
+  assert.deepEqual((await a(endpoint,draft)).data,held.data);
+  assert.ok(!(await a()).data.posts.some(item=>item.id===id));
+  assert.equal((await a()).data.notices.find(item=>item.id===id).reason,held.data.reason);
+  assert.ok(!(await b()).data.notices.some(item=>item.id===id));
+  assert.equal((await b(endpoint+"/"+id)).status,404);
+  assert.equal((await b(root+"/review")).status,403);
+  assert.deepEqual((await reviewer(root+"/review")).data.pending.map(item=>item.id),[id]);
+  assert.equal((await reviewer(root+"/review/"+id,{verdict:"allow"})).status,200);
+  assert.equal((await reviewer(root+"/review/"+id,{verdict:"allow"})).status,409);
+  assert.equal((await b(endpoint+"/"+id)).data.post.body,draft.body);
+
+  const thread=endpoint+"/"+safe.data.id;
+  const answer=await a(thread+"/replies",{body:"实习需要预付报名费。",token:"risk-reply"});
+  assert.equal(answer.data.decision,"review");
+  assert.ok(!(await b(thread)).data.post.replies.some(item=>item.id===answer.data.id));
+  const reason="请补充有公开出处的招聘条件。";
+  assert.equal((await reviewer(root+"/review/"+answer.data.id,{verdict:"revise",reason})).status,200);
+  const returned=(await a()).data.notices.find(item=>item.id===answer.data.id);
+  assert.equal(returned.decision,"revise");
+  assert.equal(returned.reason,reason);
+  assert.equal((await a(thread+"/replies",{body:"我先查招聘官网。",token:"corrected"})).data.decision,"allow");
+  const withdrawal=await a(endpoint,{...draft,token:"withdraw-risk"});
+  assert.equal((await a(endpoint+"/"+withdrawal.data.id+"/withdraw",{})).status,200);
+  assert.equal((await reviewer(root+"/review")).data.pending.length,0);
 });
 
 test("官方发布按平台身份分别授权，前端提交的角色或邮箱不授予权限",async ()=>{
@@ -636,4 +756,57 @@ test("快照只带最近活跃的一页，更早的帖子按游标继续取，�
   assert.equal((await a(endpoint+"/"+ids[1]+"/withdraw",{})).status,200);
   assert.equal((await a(endpoint+"/"+ids[1])).status,404);
   assert.deepEqual((await a()).data.saved,[]);
+});
+
+test("审核与举报队列按稳定游标遍历同时间记录，处置后可继续加载",async ()=>{
+  const env=reviewerEnv(), monitor=client(env,"operator"), member=client(env,"member");
+  const operator=(await monitor()).data.user.id;
+  const date="2026-12-02T02:00:00.000Z";
+  const later="2026-12-02T02:01:00.000Z";
+  const earlier="2026-12-02T01:59:00.000Z";
+  const post=(id,decision,when,owner="author")=>env.DB.prepare(`INSERT INTO posts(id,type,author,author_name,
+    title,body,date,owner,decision) VALUES(?,'discussion','author','测试作者',?,'测试内容',?,?,?)`)
+    .bind(id,id,when,owner,decision);
+  const report=(id,postId,when,closed=0)=>env.DB.prepare(`INSERT INTO reports(id,post,reporter,reason,date,closed)
+    VALUES(?,?,?,'spam',?,?)`).bind(id,postId,id,when,closed);
+  const suffix=Array.from({length:104},(_,index)=>String(index).padStart(3,"0"));
+  const pendingIds=suffix.map(id=>"p-test-"+id), reportIds=suffix.map(id=>"f-test-"+id);
+  await env.DB.batch([
+    post("p-public","allow",date),
+    post("p-hidden","hidden",date),
+    post("p-own","review",date,operator),
+    ...pendingIds.map(id=>post(id,"review",date)),
+    post("p-priority","review",later),
+    env.DB.prepare("UPDATE posts SET reason='优先复核 · 本机测试' WHERE id='p-priority'"),
+    ...reportIds.map(id=>report(id,"p-public",date)),
+    report("f-hidden","p-hidden",date),
+    report("f-closed","p-public",date,1),
+    env.DB.prepare(`INSERT INTO replies(id,post,owner,author,author_name,date,body,decision)
+      VALUES('r-test','p-public','author','author','测试作者',?,'待审核的旧回复','review')`).bind(date),
+  ]);
+  const path=root+"/review";
+  const first=(await monitor(path)).data;
+  assert.deepEqual(first.pending.map(item=>item.id),["p-priority",...pendingIds.slice(0,99)]);
+  assert.deepEqual(first.reports.map(item=>item.id),reportIds.slice(0,100));
+  assert.ok(first.cursors.pending && first.cursors.reports);
+  const pageUrl=(kind,cursor)=>path+"/page?"+new URLSearchParams({queue:kind,cursor});
+  assert.equal((await member(pageUrl("reports",first.cursors.reports))).status,403);
+  assert.equal((await monitor(pageUrl("pending",first.cursors.reports))).status,400);
+  assert.equal((await monitor(pageUrl("pending","pending:"+JSON.stringify([date,pendingIds[98]])))).status,400);
+  assert.equal((await monitor(pageUrl("reports","reports:not-json"))).status,400);
+  assert.equal((await monitor(path+"/page?queue=unknown")).status,400);
+  assert.equal((await monitor(path+"/page")).status,400);
+  assert.equal((await monitor(path+"/"+pendingIds[98],{verdict:"allow"})).status,200);
+  assert.equal((await monitor(root+"/reports/"+reportIds[99]+"/dismiss",{})).status,200);
+  await env.DB.batch([post("p-earlier","review",earlier),post("p-later","review",later),report("f-later","p-public",later)]);
+  const pending=(await monitor(pageUrl("pending",first.cursors.pending))).data;
+  const reports=(await monitor(pageUrl("reports",first.cursors.reports))).data;
+  assert.deepEqual(pending.pending.map(item=>item.id),[...pendingIds.slice(99),"r-test","p-later"]);
+  assert.deepEqual(reports.reports.map(item=>item.id),[...reportIds.slice(100),"f-later"]);
+  assert.equal(pending.reports,undefined);
+  assert.deepEqual(pending.cursors,{pending:null});
+  assert.deepEqual(reports.cursors,{reports:null});
+  const refreshed=(await monitor(path)).data;
+  assert.deepEqual(refreshed.pending.slice(0,2).map(item=>item.id),["p-priority","p-earlier"]);
+  assert.ok(!refreshed.reports.some(item=>item.id===reportIds[99]));
 });
