@@ -6,6 +6,7 @@ import { formatJoinCode, formatUid, invitationTarget } from "../../shared/accoun
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { PendingQueue, ReportsQueue } from "./ReviewQueues.jsx";
 import { IdentityReviewQueue } from "./IdentityApplications.jsx";
+import { IdentityMailRequest } from "./IdentityMailStatus.jsx";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   const href = safeWebUrl(resource?.url);
@@ -339,7 +340,9 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error, ident
       {issued?.revoked && <p role="status">未用邀请已撤销。</p>}
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
     </section>
-    {current==="identity" && identity && <IdentityReviewQueue {...identity}/>}
+    {current==="identity" && identity && <IdentityMailRequest.Provider value={items.identityMailEnabled ? identity.request : null}>
+      <IdentityReviewQueue {...identity}/>
+    </IdentityMailRequest.Provider>}
     {current==="pending" && <PendingQueue items={items.pending} review={decide}
       cursor={items.cursors?.pending} load={cursor => loadPage("pending",cursor)} refreshing={refreshing}/>}
     {current==="reports" && <ReportsQueue items={items.reports} dismiss={dismiss} hide={hide}

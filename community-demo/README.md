@@ -62,3 +62,11 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 使用原仓库的 Cloudflare Workers 机制，在获授权的 HTTPS 测试站启用 Node 兼容。数据库组评审迁移，配置方在 Worker 设置账号、数据库、私有存储和角色权限。两份迁移、配置清单和验收顺序见[管理员和数据库组交接](docs/依门社区试点功能说明.md#管理员和数据库组交接)。[验证源码](test/supabase.test.mjs)
 
 启用跨站 7 位 UID 和加入代码时，按[账号编号发布与回退](../docs/account-numbers.md)执行增量迁移并设置两站功能开关。
+
+### 身份通知邮件
+
+数据库组评审并应用 [事务邮件迁移](../supabase/migrations/20261204000200_community_identity_mail.sql) 后，在独立测试环境验收。迁移会在身份申请、补交要求和批准落库时记录待发送事件。邮件只包含说明与依门社区链接，读取已验证的当前邮箱，审核待办按收件审核员合并。
+
+在社区后端和自机服务器的发信任务中设置 `COMMUNITY_IDENTITY_MAIL_ENABLED=1`。发信任务使用 `COMMUNITY_DATABASE_URL`、`COMMUNITY_NOTIFICATION_URL`（社区 HTTPS 根地址）、`COMMUNITY_REVIEWERS_IDS` 和现有发信配置。从 `community-demo/` 运行 `npm run mail:run` 处理一批，可由服务器定时任务触发。邮件的调度和重试次数独立于验证码发送。[仓库发信配置](../docs/account-otp.md#测试交接顺序) · [阿里云单一发信接口](https://help.aliyun.com/zh/direct-mail/api-dm-2015-11-23-singlesendmail)
+
+审核员在身份核验记录打开「事务邮件」，查看等待、发信服务已接收或明确拒绝等状态。明确拒绝可在原记录上重试，最多尝试三次。网络超时等无法确认接收结果的记录标记为「待核对发信结果」，由管理员核对服务商结果。降级时关闭邮件开关，站内通知与邀请继续可用。

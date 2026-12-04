@@ -18,7 +18,7 @@ async function digest(value) {
   return hex(new Uint8Array(result));
 }
 
-const memberKey = (id, navigation) => digest((navigation ? "yimen-campus/supabase/" : "yimen-campus/") + id);
+export const memberKey = (id, navigation) => digest((navigation ? "yimen-campus/supabase/" : "yimen-campus/") + id);
 
 function dedicatedMentorId(env) {
   if (env.COMMUNITY_AUTH !== "supabase") {

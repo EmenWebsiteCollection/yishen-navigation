@@ -3,6 +3,7 @@ import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
+import { identityMailEnabled, retryIdentityMail, viewIdentityMail } from "./identity-mail-queue.js";
 import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
@@ -290,6 +291,17 @@ export async function api(request,env) {
       if (!groups.length) throw new Problem(404,"身份核验暂未开放。");
       if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
       const route=path.slice(identityPath.length);
+      const mail=/^\/applications\/([a-f0-9-]{36})\/mail$/.exec(route);
+      if (mail) {
+        if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"事务邮件暂未开放。");
+        if (request.method==="GET") return json(await viewIdentityMail(db,actor,mail[1]));
+        if (request.method==="POST") {
+          const fields=await payload(request);
+          await allowance(db,actor.id);
+          return json(await retryIdentityMail(db,actor,mail[1],fields));
+        }
+        throw new Problem(404,"邮件操作不存在。");
+      }
       const application=/^\/applications\/([a-f0-9-]{36})(?:\/evidence\/([01]))?$/.exec(route);
       const invitation=/^\/invitations\/([a-f0-9-]{36})\/(accept|renew)$/.exec(route);
       if (request.method==="GET") {
@@ -318,7 +330,8 @@ export async function api(request,env) {
     }
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);
-      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env)});
+      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env),
+        identityMailEnabled:usesNavigation && identityMailEnabled(env)});
     }
     // #228 分页：GET /posts 按最近活跃取更早的一页，GET /posts/<编号> 取单帖。
     // 参数按服务端分页的形状预留（sort、cursor、limit），暂时只支持 sort=active。

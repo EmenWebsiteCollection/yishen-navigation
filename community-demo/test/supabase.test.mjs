@@ -14,6 +14,7 @@ const lockMigration = new URL("../../supabase/migrations/20261201000100_communit
 const numbersMigration = new URL("../../supabase/migrations/20261202000100_shared_account_numbers.sql",import.meta.url);
 const identityMigration = new URL("../../supabase/migrations/20261203000100_community_identity.sql",import.meta.url);
 const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_short_join_codes.sql",import.meta.url);
+const mailMigration = new URL("../../supabase/migrations/20261204000200_community_identity_mail.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
@@ -95,7 +96,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     CREATE ROLE anon;
     CREATE ROLE authenticated;
     CREATE SCHEMA auth;
-    CREATE TABLE auth.users(id uuid PRIMARY KEY,is_anonymous boolean);
+    CREATE TABLE auth.users(id uuid PRIMARY KEY,is_anonymous boolean,email text,email_confirmed_at timestamptz);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
       'SELECT nullif(current_setting(''request.jwt.claim.sub'',true),'''')::uuid';
     CREATE SCHEMA storage;
@@ -106,14 +107,15 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     GRANT SELECT ON storage.objects TO authenticated;
     CREATE POLICY old_read ON storage.objects FOR SELECT TO authenticated USING (true);
   `);
-  for (const user of Object.values(users)) await pg.query("INSERT INTO auth.users VALUES ($1,false)",[user.id]);
-  await pg.query("INSERT INTO auth.users VALUES ($1,true)",[anonymousUid]);
+  for (const user of Object.values(users)) await pg.query("INSERT INTO auth.users(id,is_anonymous) VALUES ($1,false)",[user.id]);
+  await pg.query("INSERT INTO auth.users(id,is_anonymous) VALUES ($1,true)",[anonymousUid]);
   await pg.exec(await readFile(migration,"utf8"));
   await pg.exec(`INSERT INTO yimen_community.pilot_members(owner,verifier,code_expires,verified_at)
     VALUES ('legacy-fixture','operator',0,42)`);
   await pg.exec(await readFile(mentorMigration,"utf8"));
   await pg.exec(await readFile(lockMigration,"utf8"));
   await pg.exec(await readFile(identityMigration,"utf8"));
+  await pg.exec(await readFile(mailMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
   assert.ok(lockChecks.rows.some(({rule})=>rule.includes("locked") && rule.includes("author") && rule.includes("reviewer")));
@@ -272,10 +274,18 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal(submitted.status,200,JSON.stringify(await submitted.clone().json()));
   const {application} = await submitted.json();
   const reviewIdentity = identity+"/applications/"+application.id;
+  const mail = reviewIdentity+"/mail";
+  assert.equal((await request(mail,{cookies:operator})).status,404);
+  env.COMMUNITY_IDENTITY_MAIL_ENABLED="1";
+  assert.equal((await request(mail,{cookies:writer})).status,403);
+  assert.equal((await (await request(mail,{cookies:operator})).json()).events[0].kind,"pending");
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:writer})).status,404);
   const approval = await request(reviewIdentity,{cookies:operator,data:{action:"approve",revision:application.revision}});
   assert.equal(approval.status,200,JSON.stringify(await approval.clone().json()));
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:operator})).status,404);
+  const queuedMail=(await (await request(mail,{cookies:operator})).json()).events;
+  assert.deepEqual(queuedMail,[{kind:"approved",waiting:true}]);
+  assert.equal((await request(mail,{cookies:operator,data:{deliveryId:"missing"}})).status,409);
   const accept = identity+"/invitations/"+application.id+"/accept";
   assert.equal((await readAccount(applicant)).admitted,false);
   assert.equal((await request(accept,{cookies:writer,data:{}})).status,409);
