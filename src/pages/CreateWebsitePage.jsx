@@ -1,4 +1,4 @@
-﻿// src/pages/CreateWebsitePage.jsx
+// src/pages/CreateWebsitePage.jsx
 // 新建作品：类型选择（网站需 URL + 自动截图；其他类型可传图）、公开/私密、状态、分组、更新日志
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
@@ -8,6 +8,13 @@ import { getPartitions } from '../services/partitions.js';
 import { fetchWebsiteScreenshot, uploadWebsiteImage, validateImageFile } from '../services/screenshot.js';
 import { uploadWorkDeploy, validateDeployFile } from '../services/workDeploy.js';
 import { linkIdeaToWork, getIdeaById } from '../services/ideas.js';
+import {
+  getWorkDraftKey,
+  loadWorkDraft,
+  saveWorkDraft,
+  clearWorkDraft,
+} from '../services/work-draft.js';
+import { PRIVATE_DEPLOY_BLOCK_MESSAGE } from '../services/work-visibility-logic.js';
 import { ThemeSelect } from '../components/ThemeSelect.jsx';
 import '../styles/global.css';
 
@@ -63,6 +70,10 @@ const [videoUrl, setVideoUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [linkFailure, setLinkFailure] = useState(null);
+  const [retryingLink, setRetryingLink] = useState(false);
+  const draftHydratedRef = useRef(false);
 
   // Issue #13：拖拽上传静态网站（可选）
   const deployInputRef = useRef(null);
@@ -74,6 +85,120 @@ const [videoUrl, setVideoUrl] = useState('');
   const [searchParams] = useSearchParams();
   const sourceIdeaId = searchParams.get('source_idea_id') || searchParams.get('idea_id');
   const [sourceIdea, setSourceIdea] = useState(null);
+  const draftKey = getWorkDraftKey(sourceIdeaId);
+
+  // #237-03：进入页面时自动恢复本会话未提交草稿
+  useEffect(() => {
+    const storage = typeof window !== 'undefined' ? window.sessionStorage : null;
+    const saved = loadWorkDraft(storage, draftKey);
+    if (saved) {
+      if (Array.isArray(saved.workTypes) && saved.workTypes.length > 0) setWorkTypes(saved.workTypes);
+      if (typeof saved.url === 'string') setUrl(saved.url);
+      if (typeof saved.videoUrl === 'string') setVideoUrl(saved.videoUrl);
+      if (typeof saved.downloadUrl === 'string') setDownloadUrl(saved.downloadUrl);
+      if (typeof saved.title === 'string') setTitle(saved.title);
+      if (typeof saved.description === 'string') setDescription(saved.description);
+      if (typeof saved.status === 'string') setStatus(saved.status);
+      if (typeof saved.visibility === 'string') setVisibility(saved.visibility);
+      if (typeof saved.groupId === 'string') setGroupId(saved.groupId);
+      if (typeof saved.changelog === 'string') setChangelog(saved.changelog);
+      if (typeof saved.tagsText === 'string') setTagsText(saved.tagsText);
+      if (typeof saved.stylesText === 'string') setStylesText(saved.stylesText);
+      if (typeof saved.toolsText === 'string') setToolsText(saved.toolsText);
+      if (typeof saved.creativeType === 'string') setCreativeType(saved.creativeType);
+      if (typeof saved.completion === 'string') setCompletion(saved.completion);
+      if (typeof saved.seekingCollab === 'boolean') setSeekingCollab(saved.seekingCollab);
+      if (typeof saved.derivativeAllowed === 'boolean') setDerivativeAllowed(saved.derivativeAllowed);
+      if (typeof saved.commercialUse === 'boolean') setCommercialUse(saved.commercialUse);
+      if (typeof saved.aiDegree === 'string') setAiDegree(saved.aiDegree);
+      if (typeof saved.audience === 'string') setAudience(saved.audience);
+      if (Array.isArray(saved.contentWarning)) setContentWarning(saved.contentWarning);
+      setDraftRestored(true);
+    }
+    draftHydratedRef.current = true;
+  }, [draftKey]);
+
+  // #237-03：表单字段变化时自动暂存到 sessionStorage
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    const storage = typeof window !== 'undefined' ? window.sessionStorage : null;
+    saveWorkDraft(storage, draftKey, {
+      workTypes,
+      url,
+      videoUrl,
+      downloadUrl,
+      title,
+      description,
+      status,
+      visibility,
+      groupId,
+      changelog,
+      tagsText,
+      stylesText,
+      toolsText,
+      creativeType,
+      completion,
+      seekingCollab,
+      derivativeAllowed,
+      commercialUse,
+      aiDegree,
+      audience,
+      contentWarning,
+    });
+  }, [
+    draftKey,
+    workTypes,
+    url,
+    videoUrl,
+    downloadUrl,
+    title,
+    description,
+    status,
+    visibility,
+    groupId,
+    changelog,
+    tagsText,
+    stylesText,
+    toolsText,
+    creativeType,
+    completion,
+    seekingCollab,
+    derivativeAllowed,
+    commercialUse,
+    aiDegree,
+    audience,
+    contentWarning,
+  ]);
+
+  const resetFormFields = () => {
+    setWorkTypes(['website']);
+    setUrl('');
+    setVideoUrl('');
+    setDownloadUrl('');
+    setTitle('');
+    setDescription('');
+    setStatus('');
+    setVisibility('public');
+    setGroupId('');
+    setChangelog('');
+    setTagsText('');
+    setStylesText('');
+    setToolsText('');
+    setCreativeType('');
+    setCompletion('');
+    setSeekingCollab(false);
+    setDerivativeAllowed(true);
+    setCommercialUse(false);
+    setAiDegree('unknown');
+    setAudience('');
+    setContentWarning([]);
+    setImageFile(null);
+    setImagePreview('');
+    setDeployFile(null);
+    setDeployMsg('');
+    setDraftRestored(false);
+    clearWorkDraft(typeof window !== 'undefined' ? window.sessionStorage : null, draftKey);
+  };
 
   useEffect(() => {
     if (!sourceIdeaId) return;
@@ -143,13 +268,20 @@ const [videoUrl, setVideoUrl] = useState('');
     }
     if (hasLinkType(workTypes.join(','))) {
       if (!url.trim()) {
-        setMessage({ type: 'error', text: '链接类作品（网站/游戏/音乐/视频）必须填写 URL。' });
+        setMessage({ type: 'error', text: '链接类作品（网站/游戏/音乐/视频）必须填写 URL；若只投小说/插画等，请取消勾选「网站」等链接类型。' });
         return;
       }
       if (!sanitizeHttpUrl(url)) {
         setMessage({ type: 'error', text: '请输入有效的 URL（需以 http:// 或 https:// 开头）。' });
         return;
       }
+    } else if (url.trim() && !sanitizeHttpUrl(url)) {
+      setMessage({ type: 'error', text: '请输入有效的 URL（需以 http:// 或 https:// 开头），或留空提交。' });
+      return;
+    }
+    if (visibility === 'private' && deployFile) {
+      setMessage({ type: 'error', text: PRIVATE_DEPLOY_BLOCK_MESSAGE });
+      return;
     }
     if (videoUrl.trim() && !sanitizeHttpUrl(videoUrl)) {
       setMessage({ type: 'error', text: '演示视频链接无效（需以 http:// 或 https:// 开头）。' });
@@ -219,11 +351,13 @@ const [videoUrl, setVideoUrl] = useState('');
         },
         user.id
       );
+      let ideaLinkError = '';
       if (sourceIdeaId && createdWork?.id) {
         try {
           await linkIdeaToWork(sourceIdeaId, createdWork.id, user.id);
         } catch (linkErr) {
           console.warn('关联想法失败:', linkErr.message);
+          ideaLinkError = linkErr.message || '关联想法失败，请稍后重试';
         }
       }
       // Issue #13：若选择了部署文件，创建后自动上传部署
@@ -236,35 +370,54 @@ const [videoUrl, setVideoUrl] = useState('');
           setDeployMsg('⚠️ 部署失败：' + depErr.message + '（可稍后到编辑页重新上传）');
         }
       }
+
+      const createdTitle = createdWork?.title || title.trim();
+      resetFormFields();
+
+      // #237-04：若关联原想法失败，不再误报完全成功并自动跳走，保留重试与作品直达入口
+      if (ideaLinkError && createdWork?.id) {
+        setLinkFailure({
+          workId: createdWork.id,
+          workTitle: createdTitle,
+          ideaId: sourceIdeaId,
+          error: ideaLinkError,
+        });
+        setMessage({
+          type: 'error',
+          text: `⚠️ 作品「${createdTitle}」已发布，但未能自动关联到原想法（${ideaLinkError}）。你可以点击下方按钮重试关联，或先查看已发布作品。`,
+        });
+        return;
+      }
+
+      setLinkFailure(null);
       setMessage({ type: 'success', text: '✅ 作品提交成功！' });
-      setUrl('');
-      setVideoUrl('');
-      setDownloadUrl('');
-      setTitle('');
-      setDescription('');
-      setStatus('');
-      setVisibility('public');
-      setGroupId('');
-      setChangelog('');
-      setTagsText('');
-      setStylesText('');
-      setToolsText('');
-      setCreativeType('');
-      setCompletion('');
-      setSeekingCollab(false);
-      setDerivativeAllowed(true);
-      setCommercialUse(false);
-      setAiDegree('unknown');
-      setAudience('');
-      setContentWarning([]);
-      setImageFile(null);
-      setImagePreview('');
       setTimeout(() => navigate('/'), 1500);
     } catch (err) {
       setMessage({ type: 'error', text: err.message || '提交失败，请稍后重试。' });
     } finally {
       setLoading(false);
       setUploading(false);
+    }
+  };
+
+  const handleRetryLinkIdea = async () => {
+    if (!linkFailure || !user || retryingLink) return;
+    setRetryingLink(true);
+    try {
+      await linkIdeaToWork(linkFailure.ideaId, linkFailure.workId, user.id);
+      const linkedWorkId = linkFailure.workId;
+      setLinkFailure(null);
+      setMessage({ type: 'success', text: '✅ 已成功关联原想法并点亮「已实现」，即将前往作品详情页…' });
+      setTimeout(() => navigate(`/website/${linkedWorkId}`), 1200);
+    } catch (err) {
+      const reason = err.message || '重试关联失败';
+      setLinkFailure((prev) => (prev ? { ...prev, error: reason } : prev));
+      setMessage({
+        type: 'error',
+        text: `⚠️ 关联想法仍未成功（${reason}），请稍后重试或直接查看作品。`,
+      });
+    } finally {
+      setRetryingLink(false);
     }
   };
 
@@ -283,6 +436,43 @@ const [videoUrl, setVideoUrl] = useState('');
         新建作品
       </h2>
 
+      {draftRestored && (
+        <div
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            marginBottom: '14px',
+            borderRadius: 'var(--ym-radius-sm)',
+            backgroundColor: 'var(--ym-bg-subtle)',
+            border: '1px solid var(--ym-border)',
+            color: 'var(--ym-text-secondary)',
+            fontSize: '13px',
+          }}
+        >
+          <span>📝 已自动恢复本会话未提交的草稿</span>
+          <button
+            type="button"
+            onClick={resetFormFields}
+            style={{
+              padding: '4px 10px',
+              fontSize: '12px',
+              borderRadius: 'var(--ym-radius-sm)',
+              border: '1px solid var(--ym-border)',
+              backgroundColor: 'var(--ym-bg-card)',
+              color: 'var(--ym-text-secondary)',
+              cursor: 'pointer',
+            }}
+          >
+            清空草稿
+          </button>
+        </div>
+      )}
+
       {sourceIdea && (
         <div className="ym-create-source ym-stagger-item" style={{ padding: '10px 14px', marginBottom: '14px', borderRadius: 'var(--ym-radius-sm)', backgroundColor: 'var(--ym-success-bg)', color: 'var(--ym-success)', fontSize: '14px', '--ym-stagger-index': 2 }}>
           💡 正在孵化想法「{sourceIdea.title}」：作品发布后，该想法将自动点亮「已实现」并回链作品。
@@ -292,7 +482,10 @@ const [videoUrl, setVideoUrl] = useState('');
       <form className="ym-create-form" onSubmit={handleSubmit}>
         {/* 作品类型 */}
         <div className="ym-create-step ym-stagger-item" style={{ marginBottom: '18px', '--ym-stagger-index': 2 }}>
-          <label style={labelStyle}>作品类型</label>
+          <label style={labelStyle}>作品类型（可多选）</label>
+          <div style={{ fontSize: '12px', color: 'var(--ym-text-muted)', marginBottom: '8px' }}>
+            勾选「网站 / 游戏 / 音乐 / 视频」时需填写 URL；仅选小说、插画、摄影或其他时 URL 可留空。
+          </div>
           <div className="ym-create-type-options" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {partitions.map((t) => {
               const active = workTypes.includes(t.work_type);
@@ -473,20 +666,48 @@ const [videoUrl, setVideoUrl] = useState('');
           </div>
         </div>
 
-                {/* Issue #13：拖拽上传静态网站（可选） */}
+                {/* Issue #13 & #237-01：拖拽上传静态网站（仅公开作品可选） */}
                 <div
-                  style={{ marginBottom: '16px', padding: '18px', border: '2px dashed var(--ym-border)', borderRadius: 'var(--ym-radius-md)', textAlign: 'center', cursor: 'pointer', backgroundColor: 'var(--ym-bg-subtle)', transition: 'border-color var(--ym-transition)' }}
-                  onClick={() => deployInputRef.current?.click()}
+                  style={{
+                    marginBottom: '16px',
+                    padding: '18px',
+                    border: '2px dashed var(--ym-border)',
+                    borderRadius: 'var(--ym-radius-md)',
+                    textAlign: 'center',
+                    cursor: visibility === 'private' ? 'not-allowed' : 'pointer',
+                    opacity: visibility === 'private' ? 0.65 : 1,
+                    backgroundColor: 'var(--ym-bg-subtle)',
+                    transition: 'border-color var(--ym-transition)',
+                  }}
+                  onClick={() => {
+                    if (visibility === 'private') {
+                      setDeployMsg('⚠️ ' + PRIVATE_DEPLOY_BLOCK_MESSAGE);
+                      return;
+                    }
+                    deployInputRef.current?.click();
+                  }}
                   onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) handlePickDeploy(f); }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (visibility === 'private') {
+                      setDeployMsg('⚠️ ' + PRIVATE_DEPLOY_BLOCK_MESSAGE);
+                      return;
+                    }
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) handlePickDeploy(f);
+                  }}
                 >
                   <input ref={deployInputRef} type='file' accept='.zip' style={{ display: 'none' }} onChange={(e) => handlePickDeploy(e.target.files?.[0])} />
                   <div style={{ fontSize: '15px', color: 'var(--ym-text-secondary)' }}>📦 拖拽 zip 到此处，或点击选择（可选）</div>
                   <div style={{ fontSize: '12px', color: 'var(--ym-text-muted)', marginTop: '4px', lineHeight: 1.6 }}>
-                    {deployFile ? `已选择：${deployFile.name}（创建成功后自动部署）` : "静态网站文件包 ≤50MB；仅支持纯静态站点（HTML/CSS/JS），不支持后端"}
+                    {visibility === 'private'
+                      ? PRIVATE_DEPLOY_BLOCK_MESSAGE
+                      : deployFile
+                        ? `已选择：${deployFile.name}（创建成功后自动部署）`
+                        : '静态网站文件包 ≤50MB；仅支持公开纯静态站点（HTML/CSS/JS），不支持后端'}
                   </div>
                   {deployFile && (
-                    <button type='button' onClick={() => setDeployFile(null)} style={{ marginTop: '8px', padding: '4px 14px', border: '1px solid var(--ym-danger)', color: 'var(--ym-danger)', background: 'transparent', borderRadius: '8px', cursor: 'pointer', fontSize: '12px' }}>
+                    <button type='button' onClick={(e) => { e.stopPropagation(); setDeployFile(null); setDeployMsg(''); }} style={{ marginTop: '8px', padding: '4px 14px', border: '1px solid var(--ym-danger)', color: 'var(--ym-danger)', background: 'transparent', borderRadius: '8px', cursor: 'pointer', fontSize: '12px' }}>
                       移除文件
                     </button>
                   )}
@@ -614,6 +835,38 @@ const [videoUrl, setVideoUrl] = useState('');
             '--ym-stagger-index': 8,
           }}>
             {message.text}
+            {linkFailure && (
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', marginTop: '10px' }}>
+                <button
+                  type="button"
+                  onClick={handleRetryLinkIdea}
+                  disabled={retryingLink}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 'var(--ym-radius-sm)',
+                    border: 'none',
+                    backgroundColor: 'var(--ym-accent)',
+                    color: 'var(--ym-accent-text-on)',
+                    fontSize: '13px',
+                    cursor: retryingLink ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {retryingLink ? '重试关联中…' : '重试关联想法'}
+                </button>
+                <Link
+                  to={`/website/${linkFailure.workId}`}
+                  style={{ fontSize: '13px', color: 'var(--ym-accent)', textDecoration: 'none' }}
+                >
+                  查看已发布作品 →
+                </Link>
+                <Link
+                  to={`/ideas/${linkFailure.ideaId}`}
+                  style={{ fontSize: '13px', color: 'var(--ym-text-secondary)', textDecoration: 'none' }}
+                >
+                  返回原想法 →
+                </Link>
+              </div>
+            )}
           </div>
         )}
 

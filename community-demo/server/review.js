@@ -1,4 +1,5 @@
 import { reportReasons } from "../shared/content.js";
+import { discardAttachment } from "./attachments.js";
 import { requireMember, requireReviewer } from "./membership.js";
 import { priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
 import { parseStoredJson, Problem, publicReplies, readCursor, textField } from "./storage.js";
@@ -58,16 +59,18 @@ export async function reviewQueue(db, actor, { kind = null, rawCursor = null } =
   return result;
 }
 
-async function changeDecision(db, actor, table, predicate, keys, decision, reason) {
+async function changeDecision(db, actor, table, predicate, keys, decision, reason, { clearAttachment = false, extraStatements = [] } = {}) {
   const date = new Date().toISOString();
+  const clearClause = clearAttachment ? ", attachment=NULL" : "";
   // 处置与流水使用同一个条件和事务。重试或他人已处理时不会写入重复流水。
   const [, result] = await db.batch([
     db.prepare(`${publicReplies} INSERT INTO moderation_events(id,target,actor,action,reason,date)
       SELECT ?,id,?,?,?,? FROM ${table} WHERE ${predicate}`)
       .bind(crypto.randomUUID(),actor.id,decision,reason,date,...keys),
     db.prepare(`${publicReplies} UPDATE ${table} SET decision=?,reason=?,reviewed=1,
-      published=CASE WHEN ?='allow' THEN ? ELSE published END
+      published=CASE WHEN ?='allow' THEN ? ELSE published END${clearClause}
       WHERE ${predicate} RETURNING id`).bind(decision,reason,decision,date,...keys),
+    ...extraStatements,
   ]);
   if (!result.results.length) throw new Problem(409,"内容已处理或当前不可操作。");
   return {decision};
@@ -83,7 +86,7 @@ export async function reviewItem(db, actor, id, data) {
     "id=? AND decision='review' AND owner IS DISTINCT FROM ?" + guard,[id,actor.id],data.verdict,reason);
 }
 
-export async function handleContent(db, actor, post, action, data) {
+export async function handleContent(db, actor, post, action, data, store = null) {
   if (action === "hide") requireReviewer(actor);
   if (action === "report") await requireMember(db,actor);
   const reply = data.replyId == null || data.replyId === "" ? "" : textField(data,"replyId",128);
@@ -92,12 +95,40 @@ export async function handleContent(db, actor, post, action, data) {
   const keys = reply ? [reply,post] : [post];
   const visibility = reply ? "id IN (SELECT id FROM public_replies)" : "decision='allow'";
   if (action === "withdraw") {
-    return changeDecision(db,actor,table,match + " AND owner=? AND decision IN ('allow','review','revise')",
-      [...keys,actor.id],"withdrawn","作者已撤回。");
+    const predicate = match + " AND owner=? AND decision IN ('allow','review','revise')";
+    const withdrawKeys = [...keys, actor.id];
+    const existing = store
+      ? await db.prepare(`SELECT attachment FROM ${table} WHERE ${predicate}`).bind(...withdrawKeys).first()
+      : null;
+    const outcome = await changeDecision(
+      db,
+      actor,
+      table,
+      predicate,
+      withdrawKeys,
+      "withdrawn",
+      "作者已撤回。",
+      { clearAttachment: true }
+    );
+    // 撤回没有恢复路径：数据库状态切换成功后再回收私有桶中的附件对象；
+    // 若对象删除偶发失败，discardAttachment 会记录告警，后续可由孤儿清理脚本补扫。
+    if (existing?.attachment && store) {
+      await discardAttachment(store, reply || post);
+    }
+    return outcome;
   }
   if (action === "hide") {
+    // 版务下架暂留私有桶对象与 attachment 元数据以支持复核与未来恢复，
+    // 下载接口已按 decision='allow' 拒绝访问（返回 404）；
+    // 同时自动关闭指向该帖（或其下全部回复）/ 该回复的未处理举报，避免陈旧举报残留（#237-15）。
     const reason = textField(data,"reason",180);
-    return changeDecision(db,actor,table,match + " AND " + visibility,keys,"hidden",reason);
+    const closeReports = db.prepare(`UPDATE reports SET closed=1
+      WHERE closed=0 AND post=? AND (?='' OR reply=?)
+        AND EXISTS (SELECT 1 FROM ${table} WHERE ${match} AND decision='hidden')`)
+      .bind(post,reply,reply,...keys);
+    return changeDecision(db,actor,table,match + " AND " + visibility,keys,"hidden",reason,{
+      extraStatements:[closeReports],
+    });
   }
   if (typeof data.reason!=="string" || !Object.hasOwn(reportReasons,data.reason)) throw new Problem(400,"请选择举报原因。");
   const result = await db.prepare(`${publicReplies}

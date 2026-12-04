@@ -1,9 +1,9 @@
 // src/components/SearchBar.jsx — 网站搜索栏（Issue #19）
 // 自包含组件：输入 → 防抖 → 服务端搜索 → 下拉结果（键盘/鼠标均可操作）。
 // 集成只需在 HomePage 挂载 <SearchBar />（详见 docs/search-integration.md）。
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { searchWebsites, highlightHtml } from '../services/search.js';
+import { searchWebsites, highlightHtml, normalizeQuery, resolveSearchEnterTarget } from '../services/search.js';
 import '../styles/search.css';
 
 const DEBOUNCE_MS = 250;
@@ -12,6 +12,7 @@ const RESULT_LIMIT = 8;
 export function SearchBar({ placeholder = '搜索网站：标题 / URL / 描述', autoFocus = false }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
+  const [resultsQuery, setResultsQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -20,41 +21,74 @@ export function SearchBar({ placeholder = '搜索网站：标题 / URL / 描述'
   const boxRef = useRef(null);
   const timerRef = useRef(null);
   const reqSeq = useRef(0);
+  const resultsQueryRef = useRef('');
   const navigate = useNavigate();
 
-  // 防抖搜索
-  useEffect(() => {
-    const q = query.trim();
+  const runSearch = useCallback(async (rawQuery) => {
+    const q = normalizeQuery(rawQuery);
     clearTimeout(timerRef.current);
     if (!q) {
+      reqSeq.current += 1;
+      resultsQueryRef.current = '';
       setResults([]);
+      setResultsQuery('');
+      setOpen(false);
+      setLoading(false);
+      setError(null);
+      setActiveIndex(-1);
+      return;
+    }
+    const seq = ++reqSeq.current;
+    setLoading(true);
+    try {
+      const { results: rs } = await searchWebsites(q, { limit: RESULT_LIMIT });
+      if (seq !== reqSeq.current) return;
+      resultsQueryRef.current = q;
+      setResults(rs);
+      setResultsQuery(q);
+      setActiveIndex(-1);
+      setError(null);
+      setOpen(true);
+    } catch (err) {
+      if (seq !== reqSeq.current) return;
+      console.error('搜索失败:', err.message);
+      resultsQueryRef.current = q;
+      setResults([]);
+      setResultsQuery(q);
+      setActiveIndex(-1);
+      setError('搜索失败，请稍后重试');
+      setOpen(true);
+    } finally {
+      if (seq === reqSeq.current) setLoading(false);
+    }
+  }, []);
+
+  // 防抖搜索（#232：关键词变化立即清空旧结果，避免防抖窗口期内误点或回车跳入上一词作品）
+  useEffect(() => {
+    const q = normalizeQuery(query);
+    clearTimeout(timerRef.current);
+    setActiveIndex(-1);
+    if (!q) {
+      reqSeq.current += 1;
+      resultsQueryRef.current = '';
+      setResults([]);
+      setResultsQuery('');
       setOpen(false);
       setLoading(false);
       setError(null);
       return;
     }
+    if (q !== resultsQueryRef.current) {
+      setResults([]);
+      setError(null);
+    }
     setLoading(true);
-    timerRef.current = setTimeout(async () => {
-      const seq = ++reqSeq.current;
-      try {
-        const { results: rs } = await searchWebsites(q, { limit: RESULT_LIMIT });
-        if (seq !== reqSeq.current) return;
-        setResults(rs);
-        setError(null);
-        setOpen(true);
-      } catch (err) {
-        if (seq !== reqSeq.current) return;
-        console.error('搜索失败:', err.message);
-        setResults([]);
-        setError('搜索失败，请稍后重试');
-        setOpen(true);
-      } finally {
-        if (seq === reqSeq.current) setLoading(false);
-      }
+    timerRef.current = setTimeout(() => {
+      runSearch(q);
     }, DEBOUNCE_MS);
 
     return () => clearTimeout(timerRef.current);
-  }, [query]);
+  }, [query, runSearch]);
 
   // 点击外部关闭下拉
   useEffect(() => {
@@ -68,6 +102,8 @@ export function SearchBar({ placeholder = '搜索网站：标题 / URL / 描述'
   const go = (site) => {
     setOpen(false);
     setQuery('');
+    setResults([]);
+    setResultsQuery('');
     setActiveIndex(-1);
     navigate(`/website/${site.id}`);
   };
@@ -75,23 +111,42 @@ export function SearchBar({ placeholder = '搜索网站：标题 / URL / 描述'
   const onKeyDown = (e) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(i + 1, results.length - 1));
+      if (results.length > 0) setActiveIndex((i) => Math.min(i + 1, results.length - 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setActiveIndex((i) => Math.max(i - 1, 0));
+      if (results.length > 0) setActiveIndex((i) => Math.max(i - 1, 0));
     } else if (e.key === 'Enter') {
-      if (results[activeIndex]) go(results[activeIndex]);
-      else if (results[0]) go(results[0]);
+      e.preventDefault();
+      const decision = resolveSearchEnterTarget({
+        query,
+        resultsQuery,
+        loading,
+        results,
+        activeIndex,
+      });
+      if (decision.action === 'navigate' && decision.target) {
+        go(decision.target);
+      } else if (decision.action === 'search') {
+        runSearch(query);
+      }
     } else if (e.key === 'Escape') {
       setOpen(false);
     }
   };
 
   const clear = () => {
+    clearTimeout(timerRef.current);
+    reqSeq.current += 1;
     setQuery('');
+    setResults([]);
+    setResultsQuery('');
     setOpen(false);
+    setLoading(false);
+    setError(null);
     setActiveIndex(-1);
   };
+
+  const isStale = normalizeQuery(query) !== resultsQuery;
 
   return (
     <div className="ym-search" ref={boxRef}>
@@ -102,7 +157,7 @@ export function SearchBar({ placeholder = '搜索网站：标题 / URL / 描述'
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKeyDown}
-          onFocus={() => { if (results.length) setOpen(true); }}
+          onFocus={() => { if (!isStale && results.length) setOpen(true); }}
           placeholder={placeholder}
           autoFocus={autoFocus}
           aria-label="搜索网站"
@@ -114,7 +169,7 @@ export function SearchBar({ placeholder = '搜索网站：标题 / URL / 描述'
         )}
       </div>
 
-      {open && (
+      {open && !isStale && (
         <div className="ym-search-dropdown" role="listbox" aria-label="搜索结果">
           {error ? (
             <div className="ym-search-empty">{error}</div>

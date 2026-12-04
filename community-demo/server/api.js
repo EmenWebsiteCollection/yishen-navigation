@@ -101,7 +101,7 @@ const recentRisk = `SELECT COUNT(*) FROM (
   LIMIT 2
 ) recent`;
 
-async function write(db,actor,data,post,file,store) {
+async function write(db,actor,data,post,file,store,signal) {
   const token=textField(data,"token",128);
   const previous=post
     ? db.prepare("SELECT id,decision,reason FROM replies WHERE owner=? AND post=? AND token=?").bind(actor.id,post.id,token)
@@ -231,8 +231,8 @@ async function lockPost(db, actor, post, data) {
   return {locked:current.locked ?? null};
 }
 
-async function postAction(db, actor, id, action, data) {
-  if (["withdraw","hide","report"].includes(action)) return json(await handleContent(db,actor,id,action,data));
+async function postAction(db, actor, id, action, data, store = null) {
+  if (["withdraw","hide","report"].includes(action)) return json(await handleContent(db,actor,id,action,data,store));
   const post=await getPost(db,id);
   if (action==="lock") return json(await lockPost(db,actor,post,data));
   if (action==="save") {
@@ -388,7 +388,7 @@ export async function api(request,env) {
       const post=match ? await getPost(db,match[1]) : null;
       return json(await write(db,actor,data,post,file,env.ATTACHMENTS),201);
     }
-    return await postAction(db,actor,match[1],match[2],data);
+    return await postAction(db,actor,match[1],match[2],data,env.ATTACHMENTS);
   } catch (error) {
     if (error instanceof Problem) return json({error:error.message},error.status);
     console.error("Community storage request failed", error.name);
