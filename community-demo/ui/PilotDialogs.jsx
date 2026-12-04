@@ -6,6 +6,7 @@ import { formatJoinCode, formatUid, invitationTarget } from "../../shared/accoun
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { PendingQueue, ReportsQueue } from "./ReviewQueues.jsx";
 import { IdentityReviewQueue } from "./IdentityApplications.jsx";
+import { BatchInvitations } from "./BatchInvitations.jsx";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   const href = safeWebUrl(resource?.url);
@@ -338,6 +339,7 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error, ident
       </>}
       {issued?.revoked && <p role="status">未用邀请已撤销。</p>}
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
+      {items.accountNumbersEnabled && <BatchInvitations invite={invite}/>}
     </section>
     {current==="identity" && identity && <IdentityReviewQueue {...identity}/>}
     {current==="pending" && <PendingQueue items={items.pending} review={decide}

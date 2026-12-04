@@ -70,6 +70,34 @@ test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀�
   assert.equal((await reviewer(path,{account:uid,action:"status"})).data.status,"member");
 });
 
+test("审核员可批量查询和处理邀请，失败项目不会覆盖已有邀请",async ()=>{
+  const env={...reviewerEnv(),COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"batch_a"), b=client(env,"batch_b");
+  const [aUser,bUser]=await Promise.all([a(),b()]).then(responses=>responses.map(response=>response.data.user));
+  const batch=root+"/invite/batch";
+  const accounts=[aUser.uid,aUser.joinCode,bUser.uid,"9999999"];
+  assert.equal((await a(batch,{action:"status",accounts})).status,403);
+  assert.equal((await reviewer(batch,{action:"issue",accounts:Array(11).fill(aUser.uid)})).status,400);
+  assert.equal((await reviewer(batch,{action:"suspend",accounts})).status,400);
+  const {results:lookup}=(await reviewer(batch,{action:"status",accounts})).data;
+  assert.deepEqual(lookup.map(row=>row.status),["available",409,"available",404]);
+  const {results:issued}=(await reviewer(batch,{action:"issue",accounts})).data;
+  assert.deepEqual(issued.map(row=>row.ok),[true,false,true,false]);
+  assert.notEqual(issued[0].code,issued[2].code);
+  const issueAgain=await reviewer(batch,{action:"issue",accounts:[bUser.uid]});
+  assert.equal(issueAgain.data.results[0].status,409);
+  const revoke=await reviewer(batch,{action:"revoke",accounts:[aUser.uid,"9999999"]});
+  assert.deepEqual(revoke.data.results.map(row=>row.ok),[true,false]);
+  assert.equal((await a(root+"/verify",{code:issued[0].code})).status,422);
+  assert.equal((await a(root+"/verify",{code:issued[2].code})).status,422);
+  assert.equal((await b(root+"/verify",{code:issued[2].code})).status,200);
+  const {results:updated}=(await reviewer(batch,{action:"status",accounts:[aUser.uid,bUser.uid]})).data;
+  assert.deepEqual(updated.map(row=>row.status),["inactive","member"]);
+  assert.deepEqual(updated[0].history.map(event=>event.action).sort(),["invite_issued","invite_revoked"]);
+  assert.deepEqual(updated[1].history.map(event=>event.action),["invite_issued"]);
+  assert.ok(!JSON.stringify(updated).includes(issued[2].code));
+});
+
 test("受邀成员直接发帖互回，支持重试、采纳、收藏和旧审核隔离",async ()=>{
   const env=reviewerEnv();
   const guest=client(env), a=client(env,"student_a"), b=client(env,"student_b"), reviewer=client(env,"operator");
@@ -645,7 +673,7 @@ test("帖子附件检查来源、文件和入会权限，重试去重，撤回�
   assert.equal((await send(download,"b")).status,403);
   assert.equal((await send(download,"a")).status,200);
   const log=await env.DB.prepare("SELECT action FROM moderation_events WHERE target=?").bind(account).all();
-  assert.deepEqual(log.results.map(item=>item.action),["membership_suspended"]);
+  assert.deepEqual(log.results.map(item=>item.action).sort(),["invite_issued","membership_suspended"]);
   assert.equal((await a(endpoint+"/"+id+"/withdraw",{})).status,200);
   assert.ok(!(await a()).data.posts.some(post=>post.id===id));
   assert.equal((await send(download,"a")).status,404);
