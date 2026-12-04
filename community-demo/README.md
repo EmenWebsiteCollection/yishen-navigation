@@ -16,6 +16,8 @@
 
 ## 本机运行
 
+社区列表服务端接口支持 `GET /api/community/posts?view=all&sort=active&limit=20`。显式传入 `view` 启用新查询，可带 `q`、`circle` 和上次返回的 `cursor`。搜索响应在 `matches` 中提供命中的回复编号。稀疏搜索可能返回空页与续页游标，只有游标为空时才已查完。原接口参数保持兼容。首页重点和回复提醒可分别读取 `/api/community/feed/highlights` 和 `/api/community/feed/replies`。
+
 检出主仓库的 `feat/community-pilot-d9`，使用 **Node.js 24**，在仓库根目录运行以下命令。
 
 ```powershell

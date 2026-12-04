@@ -300,6 +300,25 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
 
   const answered=await request(root+"/posts/"+post+"/replies",{cookies:reader,data:{body:"我会先分出背景和下一步。",token:"answer"}});
   assert.equal(answered.status,201,JSON.stringify(await answered.clone().json()));
+  const queryFeed=async (scope, extra={}) => {
+    const response=await request(root+"/posts?"+new URLSearchParams({view:scope,...extra}),{cookies:writer});
+    assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
+    return response.json();
+  };
+  const exactSearch=await queryFeed("question",{q:"背景",sort:"hot"});
+  assert.deepEqual(exactSearch.posts.map(item=>item.id),[post]);
+  assert.ok(exactSearch.matches[post]);
+  const newest=await queryFeed("all",{sort:"newest",limit:"1"});
+  assert.deepEqual(newest.posts.map(item=>item.id),[post]);
+  assert.ok(newest.cursor);
+  const older=await queryFeed("all",{sort:"newest",limit:"1",cursor:newest.cursor});
+  assert.equal(older.posts[0].type,"letter");
+  const highlight=await request(root+"/feed/highlights",{cookies:writer});
+  assert.equal(highlight.status,200);
+  assert.equal((await highlight.json()).posts[0].type,"letter");
+  const repliesToWriter=await request(root+"/feed/replies",{cookies:writer});
+  assert.equal(repliesToWriter.status,200);
+  assert.deepEqual((await repliesToWriter.json()).items.map(item=>item.post),[post]);
   assert.equal((await request(root+"/posts/"+post+"/save",{cookies:reader,data:{saved:true}})).status,200);
   const {id:replyId}=await answered.json();
   assert.equal((await request(root+"/posts/"+post+"/accept",{cookies:writer,data:{replyId}})).status,200);

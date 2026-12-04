@@ -1,4 +1,5 @@
 import { attachmentLimit, safeWebUrl } from "../shared/content.js";
+import { feedHighlights, incomingReplies, readFeed } from "./feed.js";
 import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
@@ -277,6 +278,7 @@ export async function api(request,env) {
       if (access && !usesNavigation) await ready(db,examples);
       const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
       const data=await snapshot(db,actor,access,authMode);
+      if (access) data.feedQueryAvailable=true;
       if (actor && !session?.user?.is_anonymous && groups.length) data.identityGroups=groups;
       if (actor && accountNumbersEnabled(env) && !session?.user?.is_anonymous) {
         try { Object.assign(data.user,await ownAccountNumbers(db,env,actor,session?.user)); }
@@ -321,7 +323,13 @@ export async function api(request,env) {
       return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env)});
     }
     // #228 分页：GET /posts 按最近活跃取更早的一页，GET /posts/<编号> 取单帖。
-    // 参数按服务端分页的形状预留（sort、cursor、limit），暂时只支持 sort=active。
+    if (request.method==="GET" && [root+"/feed/highlights",root+"/feed/replies"].includes(path)) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      if (!usesNavigation) await ready(db,examples);
+      return json(path.endsWith("/highlights") ? await feedHighlights(db,actor)
+        : await incomingReplies(db,actor,new URL(request.url).searchParams));
+    }
     const thread = /^\/api\/community\/posts\/([\w-]+)$/.exec(path);
     if (request.method==="GET" && (path===root+"/posts" || thread)) {
       if (!actor) throw new Problem(401,"请先登录社区。");
@@ -329,6 +337,7 @@ export async function api(request,env) {
       if (!usesNavigation) await ready(db,examples);
       if (thread) return json(await readThread(db,actor,thread[1]));
       const params = new URL(request.url).searchParams;
+      if (params.has("view")) return json(await readFeed(db,actor,params));
       if ((params.get("sort") ?? "active") !== "active") throw new Problem(400,"暂不支持这种排序。");
       const limit = Number(params.get("limit") ?? postPage.first);
       if (!Number.isInteger(limit) || limit<1 || limit>postPage.max) throw new Problem(400,"每页帖子数量超出范围。");

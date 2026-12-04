@@ -72,7 +72,7 @@ function visibleFields(alias) {
     ${alias}.owner,COALESCE(${alias}.published,${alias}.date) AS date,${alias}.body,${alias}.resource,
     a.public_id AS "profileId",a.avatar_key AS "avatarKey"`;
 }
-function eventMillis(value) {
+export function eventMillis(value) {
   const legacy = /^(\d+)月(\d+)日$/.exec(value);
   if (!legacy) return Date.parse(value);
   return Date.UTC(seed.seedYear, Number(legacy[1]) - 1, Number(legacy[2])) - 8 * 3600000;
@@ -180,7 +180,7 @@ export async function readThread(db, actor, id) {
   return {post};
 }
 
-async function loadPosts(db, actor, ids) {
+export async function loadPosts(db, actor, ids) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
   const [{results:posts},{results:replies}] = await db.batch([
