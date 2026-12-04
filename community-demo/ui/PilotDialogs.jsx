@@ -6,6 +6,7 @@ import { formatJoinCode, formatUid, invitationTarget } from "../../shared/accoun
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { PendingQueue, ReportsQueue } from "./ReviewQueues.jsx";
 import { IdentityReviewQueue } from "./IdentityApplications.jsx";
+import { ServerRepliesToMe } from "./ServerFeed.jsx";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   const href = safeWebUrl(resource?.url);
@@ -188,7 +189,7 @@ function MyPosts({ notices, revise, withdraw, openPost }) {
     </div>;
 }
 
-export function ActivityDialog({ state, close, openPost, revise, withdraw }) {
+export function ActivityDialog({ state, close, openPost, revise, withdraw, readFeed }) {
   const [view, setView] = useState("replies");
   return <Dialog title="我的动态" close={close}>
     <div className="ym-co-activity-switch" role="group" aria-label="动态类型">
@@ -196,7 +197,8 @@ export function ActivityDialog({ state, close, openPost, revise, withdraw }) {
       <button type="button" className="ym-co-secondary" aria-pressed={view === "posts"} onClick={() => setView("posts")}>我的发言</button>
     </div>
     <div className="ym-co-activity-content">
-      {view === "replies" ? <RepliesToMe state={state} openPost={openPost}/> :
+      {view === "replies" ? (readFeed ? <ServerRepliesToMe request={readFeed} openPost={openPost}/>
+        : <RepliesToMe state={state} openPost={openPost}/>) :
         <MyPosts notices={state.notices} openPost={openPost} revise={revise} withdraw={withdraw}/>}
     </div>
   </Dialog>;
