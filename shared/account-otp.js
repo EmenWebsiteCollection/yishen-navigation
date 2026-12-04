@@ -4,6 +4,24 @@ export const otpSent = '如果可以发送，验证码会很快到达。邮件�
 export const otpInvalid = '验证码不正确或已过期，请检查后重试。';
 export const otpUnavailable = '验证码服务暂时不可用，请稍后再试，或换一种已绑定的方式。';
 
+export function otpVerificationFailure(status, code) {
+  if (status === 429) return {status:429,message:'验证次数过多，请稍后再试。'};
+  if (!status || status >= 500 || ['otp_disabled','provider_disabled','request_timeout'].includes(code)) {
+    return {status:503,message:otpUnavailable};
+  }
+  return {status:400,message:otpInvalid};
+}
+
+export function recordOtpOutcome(env, operation, channel, status, write = console.info) {
+  if (env.ACCOUNT_OTP_OUTCOME_LOG !== '1') return;
+  const result = status < 300 ? 'accepted' : status === 429 ? 'limited'
+    : status >= 500 ? 'unavailable' : 'rejected';
+  try {
+    write(JSON.stringify({event:'account_otp',version:1,operation,
+      channel:channel === 'email' || channel === 'phone' ? channel : undefined,result}));
+  } catch { /* Logging must not change the authentication result. */ }
+}
+
 export function normalizeOtpContact(channel, raw) {
   if (typeof raw !== 'string' || raw.length > 254) return '';
   if (channel === 'phone') {

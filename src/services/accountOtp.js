@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { isOtpCode, legacyLoginEmail, normalizeOtpContact, otpInvalid, otpUnavailable } from '../../shared/account-otp.js';
+import { isOtpCode, legacyLoginEmail, normalizeOtpContact, otpInvalid, otpUnavailable, otpVerificationFailure } from '../../shared/account-otp.js';
 import { functionUrl } from './functionsBase.js';
 import { supabase, supabaseUrl, supabaseAnonKey } from './supabase.js';
 
@@ -23,10 +23,13 @@ export const sendAccountOtp = (channel, contact, mode = 'login') => call({action
 async function verify(client, channel, raw, code) {
   const contact = normalizeOtpContact(channel,raw);
   if (!contact || !isOtpCode(code)) throw new Error(otpInvalid);
-  const {data,error} = await client.auth.verifyOtp({[channel]:contact,token:code,type:channel === 'email' ? 'email' : 'sms'});
+  let result;
+  try {
+    result=await client.auth.verifyOtp({[channel]:contact,token:code,type:channel === 'email' ? 'email' : 'sms'});
+  } catch { throw new Error(otpUnavailable); }
+  const {data,error}=result;
   if (error || !data?.session || data.user?.is_anonymous) {
-    if (error?.status === 429) throw new Error('验证次数过多，请稍后再试。');
-    if (error?.status >= 500 || !error?.status && error) throw new Error(otpUnavailable);
+    if (error) throw new Error(otpVerificationFailure(error.status,error.code).message);
     throw new Error(otpInvalid);
   }
   return data;

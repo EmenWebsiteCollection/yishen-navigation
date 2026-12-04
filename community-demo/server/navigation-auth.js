@@ -1,5 +1,6 @@
 import { Problem, textField } from "./storage.js";
-import {isOtpCode, legacyLoginEmail, normalizeOtpContact, otpInvalid, otpUnavailable} from "../../shared/account-otp.js";
+import {isOtpCode, legacyLoginEmail, normalizeOtpContact, otpInvalid, otpUnavailable, otpVerificationFailure,
+  recordOtpOutcome} from "../../shared/account-otp.js";
 
 export function navigationOtpUrl(env) {
   try {
@@ -9,18 +10,30 @@ export function navigationOtpUrl(env) {
 }
 
 export async function verifyNavigationOtp(env,data) {
-  if (!navigationOtpUrl(env)) throw new Problem(503,otpUnavailable);
   const {channel,code}=data;
-  const contact=normalizeOtpContact(channel,data.contact);
-  if (!contact || !isOtpCode(code)) throw new Problem(400,otpInvalid);
-  const response=await authRequest(env,"verify",{method:"POST",body:{
-    [channel]:contact,token:code,type:channel==="phone"?"sms":"email",
-  }});
-  if (response.status===429) throw new Problem(429,"验证次数过多，请稍后再试。");
-  if (!response.ok) throw new Problem(response.status>=500?503:400,response.status>=500?otpUnavailable:otpInvalid);
-  const session=await response.json();
-  if (session.user?.is_anonymous) throw new Problem(400,otpInvalid);
-  return cookiesFor(session);
+  try {
+    if (!navigationOtpUrl(env)) throw new Problem(503,otpUnavailable);
+    const contact=normalizeOtpContact(channel,data.contact);
+    if (!contact || !isOtpCode(code)) throw new Problem(400,otpInvalid);
+    const response=await authRequest(env,"verify",{method:"POST",body:{
+      [channel]:contact,token:code,type:channel==="phone"?"sms":"email",
+    }});
+    if (!response.ok) {
+      const result=response.status===429 || response.status>=500 ? null : await response.json().catch(()=>null);
+      const failure=otpVerificationFailure(response.status,result?.error_code);
+      throw new Problem(failure.status,failure.message);
+    }
+    const result=await response.json();
+    if (!result) throw new Problem(503,otpUnavailable);
+    if (result.user?.is_anonymous) throw new Problem(400,otpInvalid);
+    const cookies=cookiesFor(result);
+    recordOtpOutcome(env,"hosted-verification",channel,200);
+    return cookies;
+  } catch (error) {
+    const problem=error instanceof Problem ? error : new Problem(503,otpUnavailable);
+    recordOtpOutcome(env,"hosted-verification",channel,problem.status);
+    throw problem;
+  }
 }
 
 const accessCookie = "__Host-yimen-access";

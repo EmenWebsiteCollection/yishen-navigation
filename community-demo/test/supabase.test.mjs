@@ -63,6 +63,10 @@ function mockSupabase(context) {
     }
     if (url.pathname==="/auth/v1/verify") {
       const data=JSON.parse(options.body);
+      if (data.email==="limited@example.test") return Response.json({error_code:"over_request_rate_limit"},{status:429});
+      if (data.email==="disabled@example.test") return Response.json({error_code:"otp_disabled"},{status:400});
+      if (data.email==="expired@example.test") return Response.json({error_code:"otp_expired"},{status:400});
+      if (data.email==="cancelled@example.test") throw new DOMException("Cancelled fixture","AbortError");
       const known=(data.type==="email"&&data.email==="verified@example.test")||
         (data.type==="sms"&&data.phone==="+8613900000001");
       return known&&data.token==="012345" ? session("reader") : Response.json({}, {status:403});
@@ -197,6 +201,13 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await assert.rejects(pg.query("SELECT user_id FROM yimen_account.account_numbers"),{code:"42501"});
   assert.equal((await submitOtp("email","verified@example.test","999999")).status,400);
   assert.equal((await submitOtp("phone","+85362123456","012345")).status,400);
+  for (const [account,status,pattern] of [["limited",429,/验证次数/],["disabled",503,/暂时不可用/],
+    ["expired",400,/过期/],["cancelled",503,/暂时不可用/]]) {
+    const denied=await submitOtp("email",account+"@example.test","012345");
+    assert.equal(denied.status,status);
+    assert.equal(denied.headers.getSetCookie().length,0);
+    assert.match((await denied.json()).error,pattern);
+  }
   for (const [channel,contact] of [["email","verified@example.test"],["phone","13900000001"]]) {
     const res=await submitOtp(channel,contact,"012345");
     assert.equal(res.status,200);

@@ -39,6 +39,18 @@ SQL 命令（确认当前是测试项目）：
 
 官方说明：[Supabase 邮箱验证码](https://supabase.com/docs/guides/auth/auth-email-passwordless)、[发短信回调](https://supabase.com/docs/guides/auth/auth-hooks/send-sms-hook)、[发邮件回调](https://supabase.com/docs/guides/auth/auth-hooks/send-email-hook)、[阿里云国内短信接口](https://help.aliyun.com/zh/sms/developer-reference/api-dysmsapi-2017-05-25-sendsms)。
 
+## 发送和校验的验收责任
+
+| 环节 | 生效来源 | 独立测试环境核对项 |
+| --- | --- | --- |
+| 发码请求和渠道投递 | 主站 Worker 的入口预算、按渠道的发送预算及对应发信配置 | 邮件、短信各自的开关和回调配置，渠道停用及发送预算耗尽的反馈。 |
+| 登录和注册验证码校验 | 独立测试项目的 Supabase Auth | 核验预算、验证码时效、邮箱与短信提供方、主站与社区实际使用的同一项目。 |
+| 换绑验证码校验 | 账号绑定数据库迁移与主站 Worker | 单次绑定的尝试限制、过期、会话绑定与重复提交结果。 |
+
+负责人在团队内部记录每项的环境标识、部署提交、设置来源、核对人、时间和结果。登录与注册的核验值在 Supabase 项目实际生效的配置中核对。测试用桩可验证应用收到过期、限频、渠道停用和取消响应后的反馈，实际平台配置由负责人在独立测试项目验收。[Supabase Auth 限流](https://supabase.com/docs/guides/auth/rate-limits) · [Supabase Auth 上线检查](https://supabase.com/docs/guides/security/production-checklist)
+
+按需在测试主站 Worker 和社区服务端设置 `ACCOUNT_OTP_OUTCOME_LOG=1`。结果日志记录固定版本、操作、渠道和结果分类。发送入口的「已接收」只表示应用接受了请求，可结合上游发送与投递回调结果判断渠道状态。公开交接只给出分类和结论。保留原有身份验证，渠道不可用时按文末的回退流程处理。
+
 ## 真实账号验收
 
 - 邮箱、短信各独立注册一个用户。分别绑定第二种方式，两种方式登录主站和社区都必须返回同一账号编号。匿名尝试登录一个从未注册的地址，不能创建账号。

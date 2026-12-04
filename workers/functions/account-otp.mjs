@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { isOtpCode, maskOtpContact, normalizeOtpContact, otpInvalid, otpSent, otpUnavailable } from '../../shared/account-otp.js';
+import { isOtpCode, maskOtpContact, normalizeOtpContact, otpInvalid, otpSent, otpUnavailable, recordOtpOutcome } from '../../shared/account-otp.js';
 import { deliverAccountCode, deliveryConfigured, verifyAuthWebhook } from '../lib/account-delivery.mjs';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -119,17 +119,20 @@ async function chargeSend(db, env, channel, contact, extraBucket, extraSeconds =
   return db.rpc('account_otp_charge',{p_keys,p_limits,p_for_seconds});
 }
 
-function safeHandler(handler) {
-  return async (...args) => {
-    try { return await handler(...args); }
+function safeHandler(handler, write) {
+  return async (request,env,ctx) => {
+    let scope, response;
+    const track=(operation,channel)=>{scope={operation,channel};};
+    try { response=await handler(request,env,ctx,track); }
     catch (error) {
-      if (error instanceof Problem) return respond({error:error.message},error.status);
-      return respond({error:otpUnavailable},503);
+      response=error instanceof Problem ? respond({error:error.message},error.status) : respond({error:otpUnavailable},503);
     }
+    if (scope) recordOtpOutcome(env,scope.operation,scope.channel,response.status,write);
+    return response;
   };
 }
 
-export function makeAccountOtp({http = fetch, send = deliverAccountCode, now = Date.now} = {}) {
+export function makeAccountOtp({http = fetch, send = deliverAccountCode, now = Date.now, observe} = {}) {
   async function loadSettings(db, env) {
     if (env.ACCOUNT_OTP_ENABLED !== '1' || !env.ACCOUNT_OTP_HMAC_SECRET || env.ACCOUNT_OTP_HMAC_SECRET.length < 32) throw skip();
     const settings = await db.rpc('account_otp_settings');
@@ -137,9 +140,12 @@ export function makeAccountOtp({http = fetch, send = deliverAccountCode, now = D
     return settings;
   }
 
-  const handle = safeHandler(async (request, env, ctx) => {
+  const handle = safeHandler(async (request, env, ctx, track) => {
     if (request.method !== 'POST') throw new Problem(405,'请求方式不正确。');
     const body = readJson(await readBody(request));
+    if (body.action==='send') track('send-request',body.channel);
+    if (body.action==='bind-send') track('binding-delivery',body.channel);
+    if (body.action==='bind-verify') track('binding-verification');
     const db = database(env,http);
     const settings = await loadSettings(db,env);
     if (body.action === 'send') {
@@ -158,7 +164,8 @@ export function makeAccountOtp({http = fetch, send = deliverAccountCode, now = D
       const task = db.auth('otp',{body:{[channel]:contact,create_user:body.mode === 'register',
         ...(channel === 'phone' ? {channel:'sms'} : {})},
         forwarded:ip && env.ACCOUNT_OTP_AUTH_PROXY_KEY?.startsWith('sb_secret_') ? ip : undefined})
-        .catch(() => {});
+        .then(response=>recordOtpOutcome(env,'hosted-send',channel,response.status,observe))
+        .catch(()=>recordOtpOutcome(env,'hosted-send',channel,503,observe));
       if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(task);
       else await task; // 本机测试不需要云端执行上下文。
       return respond({message:otpSent});
@@ -219,6 +226,7 @@ export function makeAccountOtp({http = fetch, send = deliverAccountCode, now = D
     if (pending.applied) return respond({bound:true});
     if (!canApply) throw new Problem(401,'验证已过期，请重新开始绑定。');
     const {channel,contact} = pending;
+    track('binding-verification',channel);
     if (normalizeOtpContact(channel,contact) !== contact) throw skip();
     const metadata = {
       yimen_binding_id:body.id,
@@ -237,13 +245,14 @@ export function makeAccountOtp({http = fetch, send = deliverAccountCode, now = D
       throw skip();
     }
     return respond({bound:true});
-  });
+  },observe);
 
-  const hook = (channel) => safeHandler(async (request,env) => {
+  const hook = (channel) => safeHandler(async (request,env,_ctx,track) => {
     if (request.method !== 'POST') throw new Problem(405,'请求方式不正确。');
     const raw = await readBody(request);
     const key = channel === 'phone' ? env.SUPABASE_SEND_SMS_HOOK_SECRET : env.SUPABASE_SEND_EMAIL_HOOK_SECRET;
     if (!verifyAuthWebhook(raw,request.headers,key,now())) throw new Problem(401,'请求验证失败。');
+    track('hosted-delivery',channel);
     const payload = readJson(raw);
     const db = database(env,http);
     const settings = await loadSettings(db,env);
@@ -264,7 +273,7 @@ export function makeAccountOtp({http = fetch, send = deliverAccountCode, now = D
     if (!await chargeSend(db,env,channel,contact,'hook:'+hmac(env.ACCOUNT_OTP_HMAC_SECRET,[channel,eventId]))) throw tooOften();
     await send(env,channel,contact,code,false,http);
     return new Response(null,{status:200,headers:{'Cache-Control':'no-store'}});
-  });
+  },observe);
 
   return {handle, emailHook:hook('email'), smsHook:hook('phone')};
 }
