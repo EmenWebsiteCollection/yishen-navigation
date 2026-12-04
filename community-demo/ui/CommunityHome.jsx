@@ -7,6 +7,7 @@ import { feedOrders, orderPosts, replyCount } from "./feedSort.js";
 import { ResourceLink } from "./PilotDialogs.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
 import { pageUrl } from "./pageUrl.js";
+import { QuestionSuggestions } from "./QuestionSuggestions.jsx";
 
 const sections = [
   { id: "all", label: "社区首页", icon: "⌂", description: "聊选课、升学、科研和就业中的亲身经历。" },
@@ -544,6 +545,8 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
         {allowed.map(([key, type]) => <option key={key} value={key}>{type.label}</option>)}
       </select></label>}
       <label>标题<input name="title" required maxLength={90} value={fields.title} onChange={change} disabled={pending} /></label>
+      {!initial && fields.type==="question" &&
+        <QuestionSuggestions key={state.user.id} title={fields.title} posts={state.posts} serverAvailable={state.feedQueryAvailable}/>}
       <label>正文<textarea name="body" required maxLength={4000} rows={5} value={fields.body} onChange={change} disabled={pending}
         aria-describedby={showPolicyHint ? "ym-co-policy-hint" : undefined} /></label>
       {showPolicyHint && <small id="ym-co-policy-hint" className="ym-co-muted">分享升学政策时请注明适用范围，并附官方出处。</small>}
