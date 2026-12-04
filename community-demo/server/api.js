@@ -5,11 +5,13 @@ import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identity
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
 import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
+import { addPublicWorkLinks, publicationResource, publicNavigationWorks } from "./navigation-works.js";
 import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
 import { screenPublication } from "./publication-screen.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
-import { dismissReport, handleContent, reviewItem, reviewQueue } from "./review.js";
-import { circleNameKey, circleView, getPost, ownProfile, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
+import { dismissReport, handleContent, ownReports, reviewItem, reviewQueue } from "./review.js";
+import { circleNameKey, circleView, getPost, linkedWorkPosts, ownProfile, parseStoredJson, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, seed, snapshot, textField } from "./storage.js";
+import { communityWorkId } from "../../shared/community-work.js";
 
 const root = "/api/community";
 const jsonLimit = 32768;
@@ -101,7 +103,16 @@ const recentRisk = `SELECT COUNT(*) FROM (
   LIMIT 2
 ) recent`;
 
-async function write(db,actor,data,post,file,store) {
+function publicationReason(verdict,actor,date) {
+  if (verdict.decision !== "review" || verdict.priority) return {statement:"?",values:[verdict.reason]};
+  const cutoff = new Date(Date.parse(date)-86_400_000).toISOString();
+  const history = [actor.id,cutoff,riskReviewPrefix+"%",priorityReviewPrefix+"%"];
+  return {statement:`CASE WHEN (${recentRisk}) >= 2 THEN ? ELSE ? END`,
+    values:[...history,...history,priorityReviewPrefix+"近 24 小时多次待复核；"+verdict.reason.slice(riskReviewPrefix.length),verdict.reason]};
+}
+
+async function write(db,actor,data,post,file,env) {
+  const store = env.ATTACHMENTS;
   const token=textField(data,"token",128);
   const previous=post
     ? db.prepare("SELECT id,decision,reason FROM replies WHERE owner=? AND post=? AND token=?").bind(actor.id,post.id,token)
@@ -111,7 +122,7 @@ async function write(db,actor,data,post,file,store) {
   if (post?.locked) throw new Problem(409,lockNotice[post.locked]);
   const body=textField(data,"body",post ? 1200 : 4000);
   const title=post ? "" : textField(data,"title",90);
-  const resource=reference(data.resource,seed.resources);
+  const resource=await publicationResource(env,data.resource,seed.resources);
   const policy=post ? null : readPolicy(data);
   const attachment=file ? await inspectAttachment(file) : null;
   const verdict=await screenPublication({
@@ -120,13 +131,7 @@ async function write(db,actor,data,post,file,store) {
   if (verdict.decision==="revise") throw new Problem(422,verdict.reason);
   const id=(post?"r-":"p-")+crypto.randomUUID(), date=new Date().toISOString();
   const author=await ownProfile(db,actor);
-  const considerHistory=verdict.decision==="review" && !verdict.priority;
-  const reasonSql=considerHistory ? `CASE WHEN (${recentRisk}) >= 2 THEN ? ELSE ? END` : "?";
-  const cutoff=new Date(Date.parse(date)-86_400_000).toISOString();
-  const history=[actor.id,cutoff,riskReviewPrefix+"%",priorityReviewPrefix+"%"];
-  const reasons=considerHistory
-    ? [...history,...history,priorityReviewPrefix+"近 24 小时多次待复核；"+verdict.reason.slice(riskReviewPrefix.length),verdict.reason]
-    : [verdict.reason];
+  const {statement:reasonSql,values:reasons} = publicationReason(verdict,actor,date);
   const base=[id,actor.role,author.name,actor.id,date,body,resource,token,verdict.decision,...reasons];
   const publishedAt=verdict.decision==="allow" ? date : null;
   const material=attachment ? JSON.stringify(attachment) : null;
@@ -178,6 +183,41 @@ async function write(db,actor,data,post,file,store) {
   if (attachment && published?.id!==id) await discardAttachment(store,id);
   if (!published) throw new Problem(409,"发言资格或回复对象已变化，请刷新后再试。");
   return published;
+}
+
+async function editPost(db,actor,id,data) {
+  const post = await db.prepare(`SELECT type,title,body,policy,attachment,decision,reason FROM posts
+    WHERE id=? AND owner=? AND decision IN ('allow','review')`).bind(id,actor.id).first();
+  if (!post) throw new Problem(404,"当前帖子无法编辑。");
+  if (seed.types[post.type]?.role && seed.types[post.type].role !== actor.role) {
+    throw new Problem(403,"当前账号不能编辑此类型。");
+  }
+  const title = textField(data,"title",90), body = textField(data,"body",4000);
+  const existingPolicy = parseStoredJson(post.policy);
+  const policy = seed.types[post.type]?.role ? existingPolicy : readPolicy(data);
+  if (post.title === title && post.body === body && JSON.stringify(existingPolicy) === JSON.stringify(policy)) {
+    return {id,decision:post.decision,reason:post.reason};
+  }
+  if (post.decision !== "allow" || data.original?.title !== post.title || data.original?.body !== post.body ||
+      JSON.stringify(data.original?.policy ?? null) !== JSON.stringify(existingPolicy)) {
+    throw new Problem(409,"帖子已更新或正在复核，请重新打开后再编辑。");
+  }
+  const verdict = await screenPublication({title,body,
+    metadata:[parseStoredJson(post.attachment)?.name ?? "",...Object.values(policy ?? {})]});
+  if (verdict.decision === "revise") throw new Problem(422,verdict.reason);
+  const date = new Date().toISOString();
+  const {statement,values} = publicationReason(verdict,actor,date);
+  const update = db.prepare(`UPDATE posts SET title=?,body=?,policy=?,decision=?,reason=${statement},reviewed=0,
+    date=CASE WHEN ?='review' THEN ? ELSE date END
+    WHERE id=? AND owner=? AND decision='allow' AND title=? AND body=? AND policy IS NOT DISTINCT FROM ? AND ${activeMember}
+    RETURNING id,decision,reason`)
+    .bind(title,body,policy ? JSON.stringify(policy) : null,verdict.decision,...values,verdict.decision,date,id,actor.id,
+      post.title,post.body,post.policy,...memberBindings(actor));
+  const result = verdict.decision === "review" ? (await db.batch([
+    db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),update,
+  ])).at(-1).results[0] : await update.first();
+  if (!result) throw new Problem(409,"帖子已更新或资格有变动，请刷新后重试。");
+  return result;
 }
 
 async function createCircle(db,actor,data) {
@@ -232,7 +272,8 @@ async function lockPost(db, actor, post, data) {
 }
 
 async function postAction(db, actor, id, action, data) {
-  if (["withdraw","hide","report"].includes(action)) return json(await handleContent(db,actor,id,action,data));
+  if (["withdraw","hide","restore","report"].includes(action)) return json(await handleContent(db,actor,id,action,data));
+  if (action === "edit") return json(await editPost(db,actor,id,data));
   const post=await getPost(db,id);
   if (action==="lock") return json(await lockPost(db,actor,post,data));
   if (action==="save") {
@@ -283,7 +324,7 @@ export async function api(request,env) {
         catch { data.user.accountNumbersUnavailable=true; }
       }
       if (usesNavigation) data.navigationOtpUrl=navigationOtpUrl(env);
-      return withNavigationCookies(json(data),session?.cookies ?? []);
+      return withNavigationCookies(json(await addPublicWorkLinks(env,data)),session?.cookies ?? []);
     }
     const identityPath=root+"/identity";
     if (path===identityPath || path.startsWith(identityPath+"/")) {
@@ -323,20 +364,34 @@ export async function api(request,env) {
     // #228 分页：GET /posts 按最近活跃取更早的一页，GET /posts/<编号> 取单帖。
     // 参数按服务端分页的形状预留（sort、cursor、limit），暂时只支持 sort=active。
     const thread = /^\/api\/community\/posts\/([\w-]+)$/.exec(path);
+    const work = path.startsWith(root+"/works/") ? communityWorkId(path.slice((root+"/works/").length)) : "";
+    if (request.method==="GET" && work) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      const available = await publicNavigationWorks(env,[work]);
+      const resource = available.get(work);
+      if (!resource) throw new Problem(404,"这份导航作品暂时不可公开查看。");
+      const posts = await linkedWorkPosts(db,actor,resource.id);
+      return json(await addPublicWorkLinks(env,{work:resource,posts},available));
+    }
     if (request.method==="GET" && (path===root+"/posts" || thread)) {
       if (!actor) throw new Problem(401,"请先登录社区。");
       await requireMember(db,actor);
       if (!usesNavigation) await ready(db,examples);
-      if (thread) return json(await readThread(db,actor,thread[1]));
+      if (thread) return json(await addPublicWorkLinks(env,await readThread(db,actor,thread[1])));
       const params = new URL(request.url).searchParams;
       if ((params.get("sort") ?? "active") !== "active") throw new Problem(400,"暂不支持这种排序。");
       const limit = Number(params.get("limit") ?? postPage.first);
       if (!Number.isInteger(limit) || limit<1 || limit>postPage.max) throw new Problem(400,"每页帖子数量超出范围。");
-      return json(await postsAfter(db,actor,readCursor(params.get("cursor")),limit));
+      return json(await addPublicWorkLinks(env,await postsAfter(db,actor,readCursor(params.get("cursor")),limit)));
     }
     if (request.method==="GET" && path===root+"/review/page") {
       const params = new URL(request.url).searchParams;
       return json(await reviewQueue(db,actor,{kind:params.get("queue") ?? "",rawCursor:params.get("cursor")}));
+    }
+    if (request.method==="GET" && path===root+"/reports/mine") {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      return json(await ownReports(db,actor));
     }
     const profile = /^\/api\/community\/profiles\/([a-f0-9-]{36})$/.exec(path);
     const avatar = /^\/api\/community\/avatars\/([a-f0-9-]{36})$/.exec(path);
@@ -361,7 +416,7 @@ export async function api(request,env) {
     }
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
-    const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|withdraw|hide|report)$/.exec(path);
+    const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
     if (!review && !report && !match && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
@@ -380,13 +435,13 @@ export async function api(request,env) {
     if (review) return json(await reviewItem(db,actor,review[1],data));
     if (report) return json(await dismissReport(db,actor,report[1]));
     // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
-    const moderating = match?.[2] === "hide" || (match?.[2] === "lock" && actor.reviewer);
+    const moderating = ["hide","restore"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
     if (!withFile && !moderating) await requireMember(db,actor);
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
     if (publishing) {
       const post=match ? await getPost(db,match[1]) : null;
-      return json(await write(db,actor,data,post,file,env.ATTACHMENTS),201);
+      return json(await write(db,actor,data,post,file,env),201);
     }
     return await postAction(db,actor,match[1],match[2],data);
   } catch (error) {

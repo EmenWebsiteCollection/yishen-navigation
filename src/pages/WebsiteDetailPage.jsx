@@ -3,6 +3,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth.js';
+import { communityWorkLink } from '../../shared/community-work.js';
 import {
   getWorkById,
   deleteWork,
@@ -1106,6 +1107,7 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
   }
 
   const isOwner = user && (user.id === website.user_id || isAdminUser);
+  const forumDiscussion = communityWorkLink(import.meta.env.VITE_COMMUNITY_URL,website);
 
   // ---------- 主界面 ----------
   return (
@@ -1157,6 +1159,7 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
         </div>
 
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {forumDiscussion && <a href={forumDiscussion} className="ym-btn">查看论坛讨论</a>}
           <button
             onClick={() => {
               if (website.url || website.deploy_url) {

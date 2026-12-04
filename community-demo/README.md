@@ -62,3 +62,5 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 使用原仓库的 Cloudflare Workers 机制，在获授权的 HTTPS 测试站启用 Node 兼容。数据库组评审迁移，配置方在 Worker 设置账号、数据库、私有存储和角色权限。两份迁移、配置清单和验收顺序见[管理员和数据库组交接](docs/依门社区试点功能说明.md#管理员和数据库组交接)。[验证源码](test/supabase.test.mjs)
 
 启用跨站 7 位 UID 和加入代码时，按[账号编号发布与回退](../docs/account-numbers.md)执行增量迁移并设置两站功能开关。
+
+作品讨论入口需要两端配置。导航构建设置 `VITE_COMMUNITY_URL` 为论坛 HTTPS 首页，论坛服务端设置 `COMMUNITY_NAVIGATION_URL` 为对应导航 HTTPS 首页。联调时两个服务使用同一套独立测试项目。论坛仅读取当前仍公开的导航作品，成员可以从 `/?work=<作品编号>` 发帖并返回原作。

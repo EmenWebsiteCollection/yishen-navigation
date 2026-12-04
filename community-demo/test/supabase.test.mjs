@@ -42,7 +42,7 @@ function postgresDatabase(engine) {
   });
 }
 
-function mockSupabase(context) {
+function mockSupabase(context, work) {
   const files = new Map();
   const session = (name,access = "access-"+name) => Response.json({
     access_token:access,refresh_token:"refresh-"+name,expires_in:3600,user:users[name],
@@ -51,6 +51,11 @@ function mockSupabase(context) {
     const url = new URL(input);
     assert.equal(url.origin,"https://supabase.test");
     const headers = new Headers(options.headers);
+    if (url.pathname === "/rest/v1/works") {
+      assert.equal(headers.get("apikey"),"fixture-public-key");
+      assert.equal(url.searchParams.get("visibility"),"eq.public");
+      return Response.json(work.visibility === "public" && url.searchParams.get("id").includes(work.id) ? [work] : []);
+    }
     if (url.pathname==="/auth/v1/token") {
       const data = JSON.parse(options.body);
       if (url.searchParams.get("grant_type") === "refresh_token") {
@@ -127,12 +132,14 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await assert.rejects(pg.query("SELECT evidence FROM yimen_community.identity_applications"),{code:"42501"});
   await pg.exec("RESET ROLE; SET ROLE yimen_community_runtime");
 
-  const files = mockSupabase(context);
+  const work = {id:"00000000-0000-4000-8000-000000000111",title:"联调导航作品",visibility:"public"};
+  const files = mockSupabase(context,work);
   const env = {
     DB:postgresDatabase(pg),COMMUNITY_AUTH:"supabase",SUPABASE_URL:"https://supabase.test",
     SUPABASE_ANON_KEY:"fixture-public-key",COMMUNITY_STORAGE_SERVICE_KEY:"fixture-storage-key",
     COMMUNITY_REVIEWERS_IDS:users.operator.id,COMMUNITY_MENTORS_IDS:users.mentor.id,
     COMMUNITY_ACCOUNT_OTP_URL:"https://account.test/account-otp",
+    COMMUNITY_NAVIGATION_URL:"https://navigation.test/project/",
   };
   env.ATTACHMENTS=createSupabaseObjectStore(env,"attachments");
   env.AVATARS=createSupabaseObjectStore(env,"avatars");
@@ -358,6 +365,34 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   }),{cookies:operator})).json();
   assert.deepEqual(nextReports.reports.map(item=>item.id),["report-101","report-102"]);
   assert.equal(nextReports.cursors.reports,null);
+  const original = {title:"习题讨论",body:"分享本周练习心得。"};
+  const extra = await (await request(root+"/posts",{cookies:writer,data:{...original,type:"experience",token:"edited-post",
+    resource:"work:"+work.id}})).json();
+  const editPath = root+"/posts/"+extra.id;
+  const edited = await request(editPath+"/edit",{cookies:writer,data:{original,title:"习题与讨论",body:original.body}});
+  assert.equal(edited.status,200);
+  assert.equal((await (await request(editPath,{cookies:reader})).json()).post.title,"习题与讨论");
+  const workPath=root+"/works/"+work.id;
+  assert.equal((await request(workPath)).status,401);
+  const related = await (await request(workPath,{cookies:reader})).json();
+  assert.equal(related.work.url,"https://navigation.test/project/website/"+work.id);
+  assert.deepEqual(related.posts.map(post=>post.id),[extra.id]);
+  assert.equal((await request(editPath+"/report",{cookies:reader,data:{reason:"spam"}})).status,200);
+  assert.equal((await request(editPath+"/hide",{cookies:operator,data:{reason:"测试下架及结案。"}})).status,200);
+  assert.deepEqual((await (await request(workPath,{cookies:reader})).json()).posts,[]);
+  const reportHistory = await (await request(root+"/reports/mine",{cookies:reader})).json();
+  assert.equal(reportHistory.reports[0].action,"report_hidden");
+  assert.equal((await request(editPath,{cookies:reader})).status,404);
+  assert.equal((await request(editPath+"/restore",{cookies:operator,data:{reason:"测试恢复原帖。"}})).status,200);
+  assert.equal((await request(editPath,{cookies:reader})).status,200);
+  work.visibility = "private";
+  assert.equal((await request(workPath,{cookies:reader})).status,404);
+  const hiddenAssociation = await (await request(editPath,{cookies:reader})).json();
+  assert.equal(hiddenAssociation.post.resource,null);
+  assert.equal(hiddenAssociation.post.navigationWork,undefined);
+  assert.equal((await request(root+"/posts",{cookies:writer,data:{...original,type:"experience",token:"private-work",
+    resource:"work:"+work.id}})).status,409);
+  work.visibility = "public";
   const filePath=root+"/posts/"+post+"/attachment";
   const received=await request(filePath,{cookies:reader});
   assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);
