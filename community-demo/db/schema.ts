@@ -42,6 +42,17 @@ export const saves = sqliteTable("saves", {
   post: text("post").notNull().references(() => posts.id),
 }, table => [primaryKey({columns: [table.owner, table.post]})]);
 
+export const activities = sqliteTable("activities", {
+  post: text("post").primaryKey().notNull().references(() => posts.id),
+  startsAt: text("starts_at").notNull(),
+  capacity: integer("capacity").notNull(),
+}, table => [index("activity_schedule").on(table.startsAt,table.post)]);
+
+export const activityRegistrations = sqliteTable("activity_registrations", {
+  activity: text("activity").notNull().references(() => activities.post),
+  owner: text("owner").notNull(),
+}, table => [primaryKey({columns: [table.activity,table.owner]})]);
+
 export const limits = sqliteTable("limits", {
   owner: text("owner").primaryKey(),
   window: integer("window").notNull(),

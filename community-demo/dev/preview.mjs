@@ -30,6 +30,10 @@ if (simulate) {
   const headers = new Headers();
   assignPreviewIdentity(headers,"a");
   const admitted = await identity(new Request("http://127.0.0.1",{headers}),env);
+  const invitedHeaders=new Headers();
+  assignPreviewIdentity(invitedHeaders,"b");
+  const invited=await identity(new Request("http://127.0.0.1",{headers:invitedHeaders}),env);
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=admitted.id+","+invited.id;
   env.DB.prepare("INSERT INTO pilot_members(owner,verifier,code_expires,verified_at) VALUES(?,?,0,?)")
     .bind(admitted.id,"local-preview",Date.now()).run();
 }

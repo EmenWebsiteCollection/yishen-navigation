@@ -13,6 +13,7 @@ const sections = [
   { id: "official", label: "官方发布", icon: "◎" },
   { id: "question", label: "跨校问答", icon: "?", postType: "question", action: "提个问题", description: "遇到具体问题，问问其他学校的同学。" },
   { id: "discussion", label: "话题征集", icon: "…", postType: "discussion", action: "发起话题", description: "提一个希望老师讲的话题，也可以补充你遇到的困惑。" },
+  { id: "activities", label: "活动招募", icon: "◇" },
   { id: "knowledge", label: "经验与资源", icon: "▤", description: "看同学的亲身经验，找到可直接打开的资料。" },
 ];
 export const navigation = [...sections, { id: "saved", label: "我的收藏", icon: "☆" }];
@@ -463,7 +464,7 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
     ? state.types[requestedType] : null;
   const fixedType = entry?.postType ?? (officialEntry || sharingMaterial ? requestedType : undefined);
   const allowed = Object.entries(state.types).filter(([key, item]) =>
-    (!item.role || item.role === state.role) && (key !== "discussion" || fixedType === "discussion"));
+    key !== "activity" && (!item.role || item.role === state.role) && (key !== "discussion" || fixedType === "discussion"));
   const defaultType = fixedType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
     ?? (view === "knowledge" ? "experience" : "question");
   const draftKey = ["ym-co-draft", state.user.id, state.role, view, initial?.id || postType || ""].join(":");

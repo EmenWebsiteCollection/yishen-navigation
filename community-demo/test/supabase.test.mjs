@@ -14,11 +14,12 @@ const lockMigration = new URL("../../supabase/migrations/20261201000100_communit
 const numbersMigration = new URL("../../supabase/migrations/20261202000100_shared_account_numbers.sql",import.meta.url);
 const identityMigration = new URL("../../supabase/migrations/20261203000100_community_identity.sql",import.meta.url);
 const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_short_join_codes.sql",import.meta.url);
+const activityMigration = new URL("../../supabase/migrations/20261204000300_community_activity_registrations.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
-  reader:{id:"00000000-0000-4000-8000-000000000002",email:"reader@nav.local"},
-  writer:{id:"00000000-0000-4000-8000-000000000003",email:"writer@nav.local"},
+  reader:{id:"00000000-0000-4000-8000-000000000002",email:"reader@nav.local",phone:"8613900000001",phone_confirmed_at:"2026-12-01T00:00:00Z"},
+  writer:{id:"00000000-0000-4000-8000-000000000003",email:"writer@nav.local",phone:"+8613900000002",phone_confirmed_at:"2026-12-01T00:00:00Z"},
   mentor:{id:"00000000-0000-4000-8000-000000000004",email:"mentor@nav.local"},
   applicant:{id:"00000000-0000-4000-8000-000000000006",email:"applicant@nav.local"},
 };
@@ -114,6 +115,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(mentorMigration,"utf8"));
   await pg.exec(await readFile(lockMigration,"utf8"));
   await pg.exec(await readFile(identityMigration,"utf8"));
+  await pg.exec(await readFile(activityMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
   assert.ok(lockChecks.rows.some(({rule})=>rule.includes("locked") && rule.includes("author") && rule.includes("reviewer")));
@@ -125,6 +127,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.deepEqual((await pg.query("SELECT name FROM storage.objects")).rows,[{name:"old-object"}]);
   await assert.rejects(pg.query("SELECT id FROM yimen_community.posts"),{code:"42501"});
   await assert.rejects(pg.query("SELECT evidence FROM yimen_community.identity_applications"),{code:"42501"});
+  await assert.rejects(pg.query("SELECT owner FROM yimen_community.activity_registrations"),{code:"42501"});
   await pg.exec("RESET ROLE; SET ROLE yimen_community_runtime");
 
   const files = mockSupabase(context);
@@ -362,6 +365,17 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const received=await request(filePath,{cookies:reader});
   assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);
   assert.equal((await request(filePath,{cookies:mentor})).status,200);
+  const activity=await request(root+"/posts",{cookies:writer,data:{
+    type:"activity",title:"线上组会答疑",body:"交流公开文献和组会经验。",token:"activity-post",capacity:1,
+    startsAt:new Date(Date.now()+3600_000).toISOString(),
+  }});
+  assert.equal(activity.status,201,JSON.stringify(await activity.clone().json()));
+  const activityPath=root+"/activities/"+(await activity.json()).id;
+  const register=cookies=>request(activityPath+"/registration",{cookies,data:{registered:true}});
+  assert.equal((await register(applicant)).status,403);
+  assert.equal((await register(reader)).status,200);
+  assert.equal((await register(writer)).status,409);
+  assert.equal((await (await request(activityPath,{cookies:reader})).json()).myRegistration,true);
   const stopped=await request(root+"/invite",{cookies:operator,data:{action:"stop-mentor"}});
   assert.deepEqual(await stopped.json(),{mentorAccess:false});
   assert.equal((await request(filePath,{cookies:mentor})).status,403);

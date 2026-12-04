@@ -11,6 +11,7 @@ import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLo
 import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
+import { ActivityBoard, ActivityRegistration } from './Activities.jsx';
 
 const demo = __YIMEN_PUBLIC_PREVIEW__ ? await import('../dev/public-preview.js') : null;
 
@@ -366,7 +367,7 @@ function App() {
   const state = {...snapshot, posts};
   const olderCursor = extra.cursor !== undefined ? extra.cursor : snapshot.postsCursor;
   const profileScreen = Boolean(route.profileId || route.ownProfile);
-  const standalonePage = ['join', 'review', 'missing', 'security'].includes(route.screen)
+  const standalonePage = ['join', 'review', 'missing', 'security', 'activities'].includes(route.screen)
     || (!admitted && route.screen !== 'home');
   const view = Object.hasOwn(labels,route.view) || state.circles.some(c => 'circle-'+c.id === route.view) ? route.view : 'all';
   const current = route.postId && state.posts.find(p => p.id === route.postId);
@@ -384,7 +385,7 @@ function App() {
   }
   function openPost(id,anchor='') {
     go('/forum/'+encodeURIComponent(id)+(anchor?'#'+encodeURIComponent(anchor):''),
-      {originLabel:current ? '原帖' : viewLabel});
+      {originLabel:current ? '原帖' : route.screen==='activities' ? '活动招募' : viewLabel});
   }
   function backToSource() {
     if (route.entry?.internal) window.history.back();
@@ -586,6 +587,12 @@ function App() {
   function renderPage() {
     if (route.screen === 'missing') return restrictedPage('找不到这个页面', '请检查链接，或回到社区首页。');
 
+    if (route.screen==='activities') {
+      if (!admitted) return restrictedPage('加入试点后查看活动','用依门账号登录并接受邀请后，可查看和参与活动。',
+        <Button variant="primary" onClick={signedIn ? openVerification : () => signIn()}>{signedIn ? '填写邀请码' : '登录加入'}</Button>);
+      return <ActivityBoard key={state.user.id} request={request} openPost={openPost} publish={publish} back={backToSource}/>;
+    }
+
     if (route.screen === 'join') {
       if (!signedIn) return restrictedPage('加入试点', '请用依门账号登录后提交申请或接受邀请。',
         <Button variant="primary" onClick={() => signIn()}>登录加入</Button>);
@@ -651,6 +658,7 @@ function App() {
       onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onLock={lock}
       onContent={contentAction} onVerify={openVerification} onProfile={openProfile}
       onLogin={target => signIn({kind:'reply',target})}
+      activityRegistration={current.type==='activity' && <ActivityRegistration key={current.id} id={current.id} request={request}/>}
       onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/>;
     if (route.postId) {
       const found = lookup?.id === route.postId ? lookup : {status:'loading'};
@@ -674,7 +682,7 @@ function App() {
     </div>}
     <CommunityShell state={state} view={view} query={route.query} order={route.order} postId={route.postId} highlights={highlights}
       profileScreen={profileScreen} standalonePage={standalonePage} status={status}
-      onView={(v, q = route.query) => go(listUrl(v,q,route.order,v === view ? route.topic : ''),{})}
+      onView={(v, q = route.query) => go(v==='activities' ? '/activities' : listUrl(v,q,route.order,v === view ? route.topic : ''),{})}
       onQuery={q => go(listUrl(view,q,route.order,route.topic),{},true)} onSearch={submitSearch}
       onOrder={order => go(listUrl(view,route.query,order,route.topic),{scrollY:0})}
       onCompose={compose} onPost={openPost}

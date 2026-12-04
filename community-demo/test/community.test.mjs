@@ -70,6 +70,40 @@ test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀�
   assert.equal((await reviewer(path,{account:uid,action:"status"})).data.status,"member");
 });
 
+test("活动并发报名不超卖，取消释放名额，手机核验和开始时间各自生效",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"a"), b=client(env,"b"), c=client(env,"c");
+  for (const member of [a,b,c]) await enroll(reviewer,member);
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=(await a()).data.user.id+","+(await b()).data.user.id;
+  const list=root+"/activities";
+  const fields={type:"activity",title:"研学交流活动",body:"分享公开学习资料。",token:"activity-one",capacity:1,
+    startsAt:new Date(Date.now()+3600_000).toISOString()};
+  assert.equal((await client(env)(list)).status,401);
+  assert.equal((await reviewer(list)).status,403);
+  assert.equal((await c(endpoint,fields)).status,403);
+  assert.equal((await a(endpoint,{...fields,capacity:0})).status,400);
+  assert.equal((await a(endpoint,{...fields,circle:"ai"})).status,400);
+  const created=await a(endpoint,fields);
+  assert.equal(created.status,201,JSON.stringify(created.data));
+  assert.equal((await a(endpoint,fields)).data.id,created.data.id);
+  const id=created.data.id, route=list+"/"+id, signup=route+"/registration";
+  assert.equal((await c(signup,{registered:true})).status,403);
+  const [one,two]=await Promise.all([a(signup,{registered:true}),b(signup,{registered:true})]);
+  assert.deepEqual([one.status,two.status].sort(),[200,409]);
+  const winner=one.status===200 ? a : b, next=winner===a ? b : a;
+  assert.equal((await winner(signup,{registered:true})).data.registered,1);
+  assert.equal((await winner(route)).data.myRegistration,true);
+  assert.equal((await next(route)).data.myRegistration,false);
+  assert.equal((await winner(signup,{registered:false})).data.registered,0);
+  assert.equal((await next(signup,{registered:true})).data.registered,1);
+  await env.DB.prepare("UPDATE activities SET starts_at=? WHERE post=?").bind("2000-01-01T00:00:00.000Z",id).run();
+  assert.equal((await next(route)).data.started,true);
+  assert.match((await winner(signup,{registered:true})).data.error,/活动已开始/);
+  assert.equal((await c(list)).data.items[0].phoneVerified,false);
+  assert.equal((await a(endpoint+"/"+id+"/withdraw",{})).status,200);
+  assert.equal((await b(route)).status,404);
+});
+
 test("受邀成员直接发帖互回，支持重试、采纳、收藏和旧审核隔离",async ()=>{
   const env=reviewerEnv();
   const guest=client(env), a=client(env,"student_a"), b=client(env,"student_b"), reviewer=client(env,"operator");
