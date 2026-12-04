@@ -133,7 +133,7 @@ function CommunitySearch({ query, detail, inSection, onQuery, onSearch }) {
 export function CommunityShell({
   state, view, query, order, highlights, onView, onQuery, onSearch, onOrder, onCompose,
   onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview,
-  children, status, postId, profileScreen, standalonePage,
+  children, status, postId, profileScreen, standalonePage, topicBoard,
 }) {
   const { role, profiles, user, circles } = state;
   const admitted = Boolean(user?.admitted);
@@ -229,6 +229,7 @@ export function CommunityShell({
             </button>}
           </header>}
           {home && <HomeHighlights posts={highlights} onPost={onPost}/>}
+          {topicBoard}
           <div id="ym-co-results" tabIndex={-1} className="ym-co-tools" role="group" aria-label="帖子列表选项">
             {section?.id === "knowledge" && <div className="ym-co-knowledge-views" role="group" aria-label="经验与资源视图">
               <button type="button" className="ym-co-secondary" aria-pressed={view === "knowledge"}
@@ -451,7 +452,7 @@ function PostResults({ listKey, posts, renderCard, older }) {
   </>;
 }
 
-export function ComposeDialog({ state, view, postType, initial, onClose, onSubmit }) {
+export function ComposeDialog({ state, view, postType, initial, topicPublication, onClose, onSubmit }) {
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -466,7 +467,8 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
     (!item.role || item.role === state.role) && (key !== "discussion" || fixedType === "discussion"));
   const defaultType = fixedType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
     ?? (view === "knowledge" ? "experience" : "question");
-  const draftKey = ["ym-co-draft", state.user.id, state.role, view, initial?.id || postType || ""].join(":");
+  const draftContext = topicPublication?.topicRound ?? topicPublication?.answersTopic ?? initial?.id ?? postType ?? "";
+  const draftKey = ["ym-co-draft", state.user.id, state.role, view, draftContext].join(":");
   const policyBlank = { school:"", department:"", cohort:"", source:"" };
   const [fields, setFields] = useState(() => {
     const blank = { type: defaultType, title: "", body: "", circle: view.startsWith("circle-") ? view.slice(7) : "",
@@ -526,7 +528,10 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
       const token = fields.token || crypto.randomUUID();
       const { type, circle, resource, policy } = fields;
       saveDraft({ ...fields, token });
-      await onSubmit({ type, circle, resource, title, body, policy: policyEnabled ? policy : initial?.policy ?? null }, token, file);
+      const publication = {type,circle,resource,title,body,policy:policyEnabled ? policy : initial?.policy ?? null};
+      if (topicPublication?.topicRound) publication.topicRound=topicPublication.topicRound;
+      if (topicPublication?.answersTopic) publication.answersTopic=topicPublication.answersTopic;
+      await onSubmit(publication,token,file);
       try { sessionStorage.removeItem(draftKey); } catch { /* 草稿存储不可用。 */ }
     } catch (err) {
       setError(err.message || "暂时无法发布，请重试。");
@@ -536,9 +541,10 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
     }
   }
 
-  const heading = initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
+  const heading = topicPublication?.answersTopic ? "发布答疑" : topicPublication?.topicRound ? "提交议题"
+    : initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
   return <Dialog title={heading} close={onClose} busy={pending}>
-    <p className="ym-co-muted">发布后试点成员可见。</p>
+    <p className="ym-co-muted">{topicPublication?.caption || "发布后试点成员可见。"}</p>
     <form className="ym-co-form" onSubmit={publish} aria-busy={pending}>
       {!fixedType && <label>内容类型<select name="type" value={fields.type} onChange={change} disabled={pending}>
         {allowed.map(([key, type]) => <option key={key} value={key}>{type.label}</option>)}

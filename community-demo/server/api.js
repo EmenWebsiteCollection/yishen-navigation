@@ -1,5 +1,6 @@
 import { attachmentLimit, safeWebUrl } from "../shared/content.js";
 import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
+import { checkTopicPublication, closeTopicRound, openTopicRound, readTopicBoard, readTopicThread, selectTopic, supportTopic } from "./topics.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
@@ -131,7 +132,7 @@ async function write(db,actor,data,post,file,store) {
   const publishedAt=verdict.decision==="allow" ? date : null;
   const material=attachment ? JSON.stringify(attachment) : null;
   const access=memberBindings(actor);
-  let insert;
+  let insert, topic;
   if (post) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
@@ -147,9 +148,19 @@ async function write(db,actor,data,post,file,store) {
     if (circle && !await db.prepare("SELECT id FROM circles WHERE id=?").bind(circle).first()) {
       throw new Problem(400,"请选择已有圈子。");
     }
-    insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle,policy,attachment,published)
-      SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?,?,? WHERE ${activeMember} ON CONFLICT(owner,token) DO NOTHING`)
-      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...access);
+    topic=checkTopicPublication(actor,data,type);
+    const condition=topic?.round
+      ? "AND EXISTS (SELECT 1 FROM topic_rounds WHERE id=? AND closed=0)"
+      : topic?.answer
+        ? "AND EXISTS (SELECT 1 FROM posts WHERE id=? AND type='discussion' AND decision='allow' AND topic_round IS NOT NULL AND topic_selected=1)"
+        : "";
+    const extra=topic ? [topic.round,topic.answer] : [];
+    const targets=topic ? [topic.round ?? topic.answer] : [];
+    insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle,policy,attachment,published
+        ${topic ? ",topic_round,answers_topic" : ""})
+      SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?,?,?${topic ? ",?,?" : ""}
+      WHERE ${activeMember} ${condition} ON CONFLICT(owner,token) DO NOTHING`)
+      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...extra,...access,...targets);
   }
   if (attachment) {
     if (!store) throw new Problem(503,"附件存储暂未连接。");
@@ -176,7 +187,8 @@ async function write(db,actor,data,post,file,store) {
     throw error;
   }
   if (attachment && published?.id!==id) await discardAttachment(store,id);
-  if (!published) throw new Problem(409,"发言资格或回复对象已变化，请刷新后再试。");
+  if (!published) throw new Problem(409,topic
+    ? "征集已结束，或选题资格已变化，请刷新后再试。" : "发言资格或回复对象已变化，请刷新后再试。");
   return published;
 }
 
@@ -277,6 +289,7 @@ export async function api(request,env) {
       if (access && !usesNavigation) await ready(db,examples);
       const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
       const data=await snapshot(db,actor,access,authMode);
+      data.canManageTopics=Boolean(access && actor.pilotMentor);
       if (actor && !session?.user?.is_anonymous && groups.length) data.identityGroups=groups;
       if (actor && accountNumbersEnabled(env) && !session?.user?.is_anonymous) {
         try { Object.assign(data.user,await ownAccountNumbers(db,env,actor,session?.user)); }
@@ -315,6 +328,27 @@ export async function api(request,env) {
         if (invitation) return json(await useIdentityInvitation(db,actor,invitation[1],invitation[2]==="renew"));
       }
       throw new Problem(404,"身份核验接口不存在。");
+    }
+    const topicPath=root+"/topics";
+    if (path===topicPath || path.startsWith(topicPath+"/")) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      if (!usesNavigation) await ready(db,examples);
+      const topicRoute=/^\/posts\/([\w-]+?)(?:\/(support|select))?$/.exec(path.slice(topicPath.length));
+      const roundRoute=/^\/rounds\/([\w-]+)\/close$/.exec(path.slice(topicPath.length));
+      if (request.method==="GET") {
+        if (path===topicPath) return json(await readTopicBoard(db,actor,new URL(request.url).searchParams));
+        if (topicRoute && !topicRoute[2]) return json(await readTopicThread(db,actor,topicRoute[1]));
+      }
+      if (request.method==="POST") {
+        const data=await payload(request);
+        await allowance(db,actor.id);
+        if (path===topicPath+"/rounds") return json(await openTopicRound(db,actor,data),201);
+        if (roundRoute) return json(await closeTopicRound(db,actor,roundRoute[1]));
+        if (topicRoute?.[2]==="support") return json(await supportTopic(db,actor,topicRoute[1],data));
+        if (topicRoute?.[2]==="select") return json(await selectTopic(db,actor,topicRoute[1]));
+      }
+      throw new Problem(404,"话题征集接口不存在。");
     }
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);

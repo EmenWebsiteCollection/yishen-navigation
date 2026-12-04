@@ -11,6 +11,7 @@ import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLo
 import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
+import { TopicBoard, TopicThread } from './TopicCollection.jsx';
 
 const demo = __YIMEN_PUBLIC_PREVIEW__ ? await import('../dev/public-preview.js') : null;
 
@@ -438,8 +439,8 @@ function App() {
   }
   function close() {setOverlay(null);}
   function perform(action) {action().catch(err => setNotice(err.message));}
-  function compose(postType) {
-    const intent={kind:'compose',postType};
+  function compose(postType,topicPublication) {
+    const intent={kind:'compose',postType,topicPublication};
     if (!state.user) return signIn(intent);
     setOverlay(state.user.admitted ? intent : {kind:'verify',intent});
   }
@@ -649,6 +650,9 @@ function App() {
 
     if (current) return <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
       onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onLock={lock}
+      topicPanel={admitted && ['discussion','letter'].includes(current.type) &&
+        <TopicThread key={current.id} postId={current.id} request={request} canManage={state.canManageTopics}
+          compose={compose} openPost={openPost}/>}
       onContent={contentAction} onVerify={openVerification} onProfile={openProfile}
       onLogin={target => signIn({kind:'reply',target})}
       onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/>;
@@ -674,6 +678,8 @@ function App() {
     </div>}
     <CommunityShell state={state} view={view} query={route.query} order={route.order} postId={route.postId} highlights={highlights}
       profileScreen={profileScreen} standalonePage={standalonePage} status={status}
+      topicBoard={admitted && route.screen === 'home' && view === 'discussion' && !route.query && <TopicBoard key={state.user.id}
+        request={request} canManage={state.canManageTopics} compose={compose} openPost={openPost}/>}
       onView={(v, q = route.query) => go(listUrl(v,q,route.order,v === view ? route.topic : ''),{})}
       onQuery={q => go(listUrl(view,q,route.order,route.topic),{},true)} onSearch={submitSearch}
       onOrder={order => go(listUrl(view,route.query,order,route.topic),{scrollY:0})}
@@ -709,7 +715,8 @@ function App() {
       <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>
     </Dialog>}
     {overlay?.kind === 'compose' && admitted &&
-      <ComposeDialog state={state} view={view} postType={overlay.postType} initial={overlay.initial} onClose={close} onSubmit={publish}/>
+      <ComposeDialog state={state} view={view} postType={overlay.postType} initial={overlay.initial}
+        topicPublication={overlay.topicPublication} onClose={close} onSubmit={publish}/>
     }
     {resource && <Dialog title={resource.name} close={close}><p>{resource.body}</p>
       <ResourceLink resource={resource}/>
