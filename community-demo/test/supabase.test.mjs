@@ -136,12 +136,12 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   };
   env.ATTACHMENTS=createSupabaseObjectStore(env,"attachments");
   env.AVATARS=createSupabaseObjectStore(env,"avatars");
-  function request(path=root,{cookies="",data,body,headers} = {}) {
+  function request(path=root,{cookies="",data,body,headers,previewUser} = {}) {
     const fields = new Headers({Origin:origin,...headers});
     if (cookies) fields.set("Cookie",cookies);
     if (data !== undefined) fields.set("Content-Type","application/json");
     return api(new Request(origin+path,{method:data!==undefined || body ? "POST":"GET",
-      headers:fields,body:data!==undefined ? JSON.stringify(data) : body}),env);
+      headers:fields,body:data!==undefined ? JSON.stringify(data) : body}),env,previewUser);
   }
   async function signIn(account) {
     const response = await request(root+"/login",{data:{account,password:"fixture-password"}});
@@ -151,9 +151,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     assert.ok(cookies.every(value=>/(?:^|; )HttpOnly; Secure; SameSite=Lax;/.test(value)));
     return cookies.map(value=>value.split(";")[0]).join("; ");
   }
-  const anonymous = await request(root,{headers:{
-    "oai-authenticated-user-id":users.operator.id,"oai-authenticated-user-email":users.operator.email,
-  }});
+  const anonymous = await request(root,{previewUser:users.operator});
   const guest=await anonymous.json();
   assert.equal(guest.user,null);
   assert.equal(guest.navigationOtpUrl,"https://account.test/account-otp");

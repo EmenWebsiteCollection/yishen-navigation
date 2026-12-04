@@ -33,10 +33,12 @@ async function pilotMentorOwner(env) {
   return id ? memberKey(id, env.COMMUNITY_AUTH === "supabase") : null;
 }
 
-export async function identity(request, env, navigationUser) {
+export async function identity(env, navigationUser, previewUser) {
   const navigation = env.COMMUNITY_AUTH === "supabase";
-  const id = navigation ? navigationUser?.id?.toLowerCase() : request.headers.get("oai-authenticated-user-id");
-  const staffKey = navigation ? id : request.headers.get("oai-authenticated-user-email")?.trim().toLowerCase();
+  const user = navigation ? navigationUser : previewUser;
+  if (!user || typeof user.id!=="string" || navigation && (user.is_anonymous || !uuid.test(user.id.toLowerCase()))) return null;
+  const id = navigation ? user.id.toLowerCase() : user.id;
+  const staffKey = navigation ? id : typeof user.email==="string" ? user.email.trim().toLowerCase() : "";
   if (!id || !staffKey) return null;
   const key = await memberKey(id, navigation);
   const listed = group => {

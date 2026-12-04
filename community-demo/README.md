@@ -57,7 +57,15 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 
 ## 构建与托管
 
-`npm run build` 生成 `dist/server/index.js`（本机 SQLite 和旧 D1 环境）与 `dist/supabase/index.js`（原站 Supabase 试点 Worker）。首轮使用原依门账号和邀请资格。今后启用手机核验时，由原依门账号维护同一份核验状态。
+`npm run build` 生成 `dist/server/index.js`（本机 SQLite 和旧 D1 的访客入口）与 `dist/supabase/index.js`（依门 Supabase Auth 试点 Worker）。首轮使用原依门账号和邀请资格。今后启用手机核验时，由原依门账号维护同一份核验状态。
+
+| 环境 | 身份与角色来源 |
+| --- | --- |
+| 浏览器预览 | 浏览器中的固定示例身份与临时数据库。 |
+| 本机预览 | 只在本机端口选择的模拟身份。 |
+| 独立测试、正式社区 | 对应项目验证的依门会话。宗主、开发组和审核员使用各环境服务端配置的账号授权。 |
+
+发布负责人在独立测试项目核对构建提交、Auth 项目、域名和角色配置，并记录访客、普通成员和审核员的结果。身份缺失或验证不可用时，受保护操作拒绝或返回服务暂不可用，访客入口可继续读取。旧 D1 部署需要登录功能时，按本节的 Supabase Worker 流程迁移。托管核验记录见 [#266](https://github.com/EmenWebsiteCollection/yishen-navigation/issues/266)。
 
 使用原仓库的 Cloudflare Workers 机制，在获授权的 HTTPS 测试站启用 Node 兼容。数据库组评审迁移，配置方在 Worker 设置账号、数据库、私有存储和角色权限。两份迁移、配置清单和验收顺序见[管理员和数据库组交接](docs/依门社区试点功能说明.md#管理员和数据库组交接)。[验证源码](test/supabase.test.mjs)
 

@@ -256,7 +256,7 @@ async function postAction(db, actor, id, action, data) {
   return json({accepted:answer});
 }
 
-export async function api(request,env) {
+export async function api(request,env,previewUser) {
   try {
     const path=new URL(request.url).pathname, db=env.DB;
     const usesNavigation = env.COMMUNITY_AUTH === "supabase";
@@ -270,7 +270,7 @@ export async function api(request,env) {
     }
     const readingSnapshot = request.method==="GET" && path===root;
     const session = usesNavigation ? await navigationSession(request,env,readingSnapshot) : null;
-    const actor=await identity(request,env,session?.user);
+    const actor=await identity(env,session?.user,previewUser);
     const groups=identityGroups(env);
     if (readingSnapshot) {
       const access = actor && await membership(db,actor);

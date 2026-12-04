@@ -20,13 +20,10 @@ export const previewAccounts = {
 let account = "a";
 let initialized;
 const avatarUrls = new Map();
+const previewUser = name => name==="guest" ? undefined : {id:"public-preview/"+name,email:name+"@example.test"};
 
-function previewRequest(path, options, name) {
+function previewRequest(path, options) {
   const headers = new Headers(options.headers);
-  if (name !== "guest") {
-    headers.set("oai-authenticated-user-id", "public-preview/" + name);
-    headers.set("oai-authenticated-user-email", name + "@example.test");
-  }
   const request = new Request(new URL(path, location.origin), { ...options, headers });
   if (options.method === "POST") {
     // 这个请求直接交给页内的 API，浏览器的网络层不会填入 Origin。
@@ -82,7 +79,7 @@ async function start() {
     COMMUNITY_DEVELOPERS: "dev@example.test",
     COMMUNITY_REVIEWERS: "reviewer@example.test",
   };
-  const member = await identity(previewRequest("/api/community", {}, "a"), env);
+  const member = await identity(env,undefined,previewUser("a"));
   await DB.prepare("INSERT INTO pilot_members(owner,verifier,code_expires,verified_at) VALUES(?,?,0,?)")
     .bind(member.id, "example", Date.now()).run();
   return env;
@@ -92,7 +89,7 @@ async function mapAvatar(item, env, name) {
   const key = item?.avatarUrl;
   if (!key) return;
   if (!avatarUrls.has(key)) {
-    const response = await api(previewRequest(key, {}, name), env);
+    const response = await api(previewRequest(key,{}),env,previewUser(name));
     if (!response.ok) return;
     avatarUrls.set(key, URL.createObjectURL(await response.blob()));
   }
@@ -107,7 +104,7 @@ export async function fetchPreview(path, options = {}) {
   const name = account;
   if (!initialized) initialized = start().catch(error => { initialized = null; throw error; });
   const env = await initialized;
-  const response = await api(previewRequest(path, options, name), env);
+  const response = await api(previewRequest(path,options),env,previewUser(name));
   if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) return response;
   const data = await response.json();
   for (const item of [data.user?.profile, data, ...(data.posts ?? []).flatMap(post => [post, ...post.replies])]) {

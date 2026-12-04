@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { createLocalDatabase as database } from "../dev/local-db.mjs";
 import { createObjectStore } from "../dev/object-store.mjs";
 import { api } from "../server/api.js";
+import { identity } from "../server/membership.js";
 import { moderate, moderatePublication } from "../server/moderate.js";
 import { snapshot } from "../server/storage.js";
 import { attachmentLimit } from "../shared/content.js";
@@ -11,18 +12,15 @@ import { homeHighlights, orderPosts, replyCount } from "../ui/feedSort.js";
 const root="/api/community";
 const endpoint=root+"/posts";
 const reviewerEnv=()=>({DB:database(),COMMUNITY_REVIEWERS:"operator@example.test"});
+const fixtureUser=name=>name ? {id:name,email:name+"@example.test"} : undefined;
 
 function client(env,name) {
   return async (path=root,body,overrides={})=>{
     const headers=new Headers({Origin:"https://community.test"});
-    if (name) {
-      headers.set("oai-authenticated-user-id",name);
-      headers.set("oai-authenticated-user-email",name+"@example.test");
-    }
     if (body !== undefined) headers.set("Content-Type","application/json");
     for (const [key,value] of Object.entries(overrides)) headers.set(key,value);
     const r=await api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,
-      body:body === undefined ? undefined : JSON.stringify(body)}),env);
+      body:body === undefined ? undefined : JSON.stringify(body)}),env,fixtureUser(name));
     return {status:r.status,data:await r.json(),headers:r.headers};
   };
 }
@@ -38,6 +36,22 @@ async function enroll(reviewer, member) {
 async function legacyPendingReply(db, id) {
   await db.prepare("UPDATE replies SET decision='review',published=NULL WHERE id=?").bind(id).run();
 }
+
+test("无身份保持访客，真实环境只映射有效会话及服务端角色",async ()=>{
+  const id="00000000-0000-4000-8000-000000000001";
+  const env={COMMUNITY_AUTH:"supabase",COMMUNITY_REVIEWERS_IDS:id,COMMUNITY_DEVELOPERS_IDS:id};
+  const preview=fixtureUser("operator");
+  assert.equal(await identity(env,undefined,preview),null);
+  assert.equal(await identity(env,{id,is_anonymous:true},preview),null);
+  assert.equal(await identity(env,{id:"invalid"},preview),null);
+  const actor=await identity(env,{id,email:"synthetic@example.test"},preview);
+  assert.equal(actor.role,"dev");
+  assert.equal(actor.reviewer,true);
+  assert.equal((await identity(reviewerEnv(),undefined,preview)).reviewer,true);
+  const guest=client(reviewerEnv());
+  assert.equal((await guest()).data.user,null);
+  assert.equal((await guest(root+"/review")).status,403);
+});
 
 test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀请",async ()=>{
   const env={...reviewerEnv(),COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1"};
@@ -539,11 +553,7 @@ test("头像受成员权限保护，更新后旧地址失效，错误格式和�
   const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOX0AAAAASUVORK5CYII=","base64");
   function image(path,name,body,overrides={}) {
     const headers=new Headers({Origin:"https://community.test","Content-Type":"image/png",...overrides});
-    if (name) {
-      headers.set("oai-authenticated-user-id",name);
-      headers.set("oai-authenticated-user-email",name+"@example.test");
-    }
-    return api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,body}),env);
+    return api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,body}),env,fixtureUser(name));
   }
   const upload=root+"/profile/avatar";
   assert.equal((await image(upload,null,png)).status,401);
@@ -574,11 +584,7 @@ test("头像受成员权限保护，更新后旧地址失效，错误格式和�
 function attachmentClient(env) {
   function send(path, name, body, origin="https://community.test") {
     const headers=new Headers({Origin:origin});
-    if (name) {
-      headers.set("oai-authenticated-user-id",name);
-      headers.set("oai-authenticated-user-email",name+"@example.test");
-    }
-    return api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,body}),env);
+    return api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,body}),env,fixtureUser(name));
   }
   function submit(path, name, fields, attachments, origin) {
     const body=new FormData();
