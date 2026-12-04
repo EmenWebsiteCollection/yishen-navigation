@@ -271,10 +271,16 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const submitted = await request(identity,{cookies:applicant,body:proof});
   assert.equal(submitted.status,200,JSON.stringify(await submitted.clone().json()));
   const {application} = await submitted.json();
+  const inbox=root+"/notifications";
+  const reviewNotice=(await (await request(inbox,{cookies:operator})).json()).pending;
+  assert.equal(reviewNotice[0].path,"/review?identity="+application.id);
+  assert.deepEqual((await (await request(inbox,{cookies:writer})).json()).pending,[]);
   const reviewIdentity = identity+"/applications/"+application.id;
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:writer})).status,404);
   const approval = await request(reviewIdentity,{cookies:operator,data:{action:"approve",revision:application.revision}});
   assert.equal(approval.status,200,JSON.stringify(await approval.clone().json()));
+  assert.deepEqual((await (await request(inbox,{cookies:operator})).json()).pending,[]);
+  assert.deepEqual((await (await request(inbox,{cookies:applicant})).json()).notices.map(item=>item.path),["/join"]);
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:operator})).status,404);
   const accept = identity+"/invitations/"+application.id+"/accept";
   assert.equal((await readAccount(applicant)).admitted,false);

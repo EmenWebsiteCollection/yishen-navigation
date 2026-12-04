@@ -11,6 +11,7 @@ import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLo
 import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
+import { Notifications } from './Notifications.jsx';
 
 const demo = __YIMEN_PUBLIC_PREVIEW__ ? await import('../dev/public-preview.js') : null;
 
@@ -35,7 +36,9 @@ function locationState() {
   const url = new URL(window.location.href);
   const path = isPublicPreview ? url.searchParams.get('screen') || url.pathname : url.pathname;
   const requested = url.searchParams.get('sort');
+  const identity = url.searchParams.get('identity') || '';
   return {...communityPage(path),
+    identityApplication:/^[a-f0-9-]{36}$/.test(identity) ? identity : '',
     view:url.searchParams.get('view') || 'all', query:url.searchParams.get('q') || '', topic:url.searchParams.get('topic') || '',
     order:Object.hasOwn(feedOrders,requested) ? requested : 'active', anchor:url.hash.slice(1), entry:window.history.state};
 }
@@ -595,7 +598,7 @@ function App() {
       return <main className="ym-co-panel ym-co-aside ym-co-join">
         <h1>加入试点</h1>
         {state.identityGroups ? <>
-          <IdentityApplication key={state.user.id} groups={state.identityGroups} request={request}
+          <IdentityApplication key={state.user.id+(route.entry?.identityNotification || '')} groups={state.identityGroups} request={request}
             readEvidence={readIdentityEvidence} admitted={async () => {
             await sync();
             setNotice('已加入依门社区。');
@@ -620,8 +623,8 @@ function App() {
       const queue = reviewData?.reviewer === reviewer ? reviewData : null;
       return <main className="ym-co-page-stack">
         <Button variant="quiet" className="ym-profile-back" onClick={backToSource}>← 返回社区</Button>
-        {queue?.items ? <ReviewPanel key={reviewer} items={queue.items} error={queue.error}
-          identity={state.identityGroups ? {request,readEvidence:readIdentityEvidence} : null}
+        {queue?.items ? <ReviewPanel key={reviewer+route.identityApplication+(route.entry?.identityNotification || '')} items={queue.items} error={queue.error}
+          identity={state.identityGroups ? {request,readEvidence:readIdentityEvidence,applicationId:route.identityApplication} : null}
           invite={manageInvitation} dismiss={dismiss}
           review={{decide:reviewItem,refresh:() => refreshReview(),loadPage:loadReviewPage,refreshing:queue.loading}}
           hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}/> :
@@ -679,6 +682,7 @@ function App() {
       onOrder={order => go(listUrl(view,route.query,order,route.topic),{scrollY:0})}
       onCompose={compose} onPost={openPost}
       onLogin={() => signIn()} onAccount={() => openProfile()} onActivity={showActivity}
+      onNotifications={state.identityGroups ? ()=>setOverlay({kind:'notifications'}) : undefined}
       onCreateCircle={() => setOverlay({kind:'create-circle'})}
       onVerify={() => go('/join',{})} onReview={showReview}>
       {state.canReview && route.screen === 'home' && <div className="ym-co-hero-actions">
@@ -701,6 +705,8 @@ function App() {
       </Dialog>}
     {overlay?.kind === 'activity' && admitted && <ActivityDialog state={state} close={close} openPost={openPost}
       revise={revise} withdraw={item => contentAction('withdraw',{post:item.post,replyId:item.type==='reply' ? item.id : null})}/>}
+    {overlay?.kind === 'notifications' && signedIn && state.identityGroups &&
+      <Notifications key={viewerId} request={request} close={close} navigate={(path,id)=>go(path,{identityNotification:id})}/>}
     {overlay?.kind === 'create-circle' && admitted && <CircleDialog close={close} create={createCircle}/>}
     {overlay?.kind === 'verify' && signedIn && !admitted && <Dialog title="加入试点" close={close}>
       {state.identityGroups && <Button variant="primary" onClick={() => go('/join',{})}>

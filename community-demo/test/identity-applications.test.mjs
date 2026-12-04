@@ -112,3 +112,31 @@ test("重复审批和续领复用一份账号绑定邀请，停用后不会恢�
   await read(member(invitation+"/accept",{}),409);
   assert.equal((await read(member(community))).user.admitted,false);
 });
+
+test("站内通知只返回当前账号的申请结果和授权审核员的待办",async ()=>{
+  const {env,member,other,reviewer,guest}=setup();
+  const inbox=community+"/notifications";
+  await read(guest(inbox),401);
+  assert.deepEqual(await read(member(inbox)),{notices:[],pending:[]});
+  const {application}=await read(member(root,materials()));
+  const path=root+"/applications/"+application.id;
+  assert.deepEqual(await read(other(inbox)),{notices:[],pending:[]});
+  const pending=(await read(reviewer(inbox))).pending;
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].path,"/review?identity="+application.id);
+  assert.ok(!JSON.stringify(pending).includes(application.joinCode));
+  await read(other(path),403);
+  const changes=await read(reviewer(path,{action:"changes",note:"请保留完整群名。",revision:application.revision}));
+  assert.deepEqual((await read(reviewer(inbox))).pending,[]);
+  const updated=(await read(member(inbox))).notices;
+  assert.deepEqual(updated.map(item=>[item.path,item.action]),[["/join","查看补交要求"]]);
+  assert.deepEqual(await read(other(inbox)),{notices:[],pending:[]});
+  const fresh=(await read(member(root,materials({revision:changes.application.revision})))).application;
+  assert.deepEqual((await read(member(inbox))).notices,[]);
+  const approve={action:"approve",revision:fresh.revision};
+  await read(reviewer(path,approve));
+  await read(reviewer(path,approve));
+  assert.deepEqual((await read(member(inbox))).notices.map(item=>item.action),["查看站内邀请"]);
+  delete env.COMMUNITY_IDENTITY_GROUPS;
+  await read(member(inbox),404);
+});

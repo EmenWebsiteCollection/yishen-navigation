@@ -129,7 +129,7 @@ function Evidence({ item, readEvidence }) {
   </div>;
 }
 
-export function IdentityReviewQueue({ request, readEvidence }) {
+export function IdentityReviewQueue({ request, readEvidence, applicationId }) {
   const [view,setView] = useState("pending");
   const [reload,setReload] = useState(0);
   const [queue,setQueue] = useState(null);
@@ -141,6 +141,7 @@ export function IdentityReviewQueue({ request, readEvidence }) {
   const [lookup,setLookup] = useState(null);
   const [lookupError,setLookupError] = useState("");
   const [looking,setLooking] = useState(false);
+  const [linkedError,setLinkedError] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -151,6 +152,21 @@ export function IdentityReviewQueue({ request, readEvidence }) {
     });
     return () => controller.abort();
   },[request,view,reload]);
+  useEffect(()=>{
+    if (!applicationId) return;
+    const controller=new AbortController();
+    request(root+"/applications/"+encodeURIComponent(applicationId),undefined,controller.signal).then(({application})=>{
+      if (controller.signal.aborted) return;
+      setLookup(application);
+      if (application.status==="pending") {
+        setAction("approve");
+        setEditing(application);
+      }
+    }).catch(problem=>{
+      if (!controller.signal.aborted) setLinkedError(problem.message);
+    });
+    return ()=>controller.abort();
+  },[applicationId,request]);
 
   function changeView(next) {
     if (view === next) return;
@@ -213,6 +229,7 @@ export function IdentityReviewQueue({ request, readEvidence }) {
       <Button type="submit" disabled={looking}>{looking ? "正在查询…" : "查询申请"}</Button>
     </form>
     <FormStatus error={lookupError}/>
+    <FormStatus error={linkedError}/>
     {lookup && <IdentityReviewItem item={lookup} open={open}/>}
     <FormStatus error={error} message={!queue ? "正在读取申请…" : ""}/>
     {queue?.view===view && <>
