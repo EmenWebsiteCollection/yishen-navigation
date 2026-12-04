@@ -33,10 +33,12 @@ function parseFeed(params, actor) {
   const view=params.get("view") ?? "all";
   const order=params.get("sort") ?? "active";
   const circle=params.get("circle") ?? "";
+  const resource=params.get("resource") ?? "";
   const query=params.get("q") ?? "";
   const limit=Number(params.get("limit") ?? 20);
   if (!Object.hasOwn(scopes,view) || !Object.hasOwn(scores,order) || [...query].length>100
-      || !Number.isInteger(limit) || limit<1 || limit>maxPage || circle && !/^[\w-]{1,64}$/.test(circle)) {
+      || !Number.isInteger(limit) || limit<1 || limit>maxPage || circle && !/^[\w-]{1,64}$/.test(circle)
+      || resource && !seed.resources.some(item=>item.id===resource)) {
     throw new Problem(400,"请检查帖子列表的筛选、排序和每页数量。");
   }
   const where=[scopes[view]];
@@ -45,6 +47,12 @@ function parseFeed(params, actor) {
   else if (circle) {
     where.push("p.circle=?");
     keys.push(circle);
+  }
+  if (resource) {
+    where.push(`(p.resource=? OR EXISTS (
+      SELECT 1 FROM public_replies visible JOIN replies r ON r.id=visible.id WHERE r.post=p.id AND r.resource=?
+    ))`);
+    keys.push(resource,resource);
   }
   return {where:where.join(" AND "),keys,unanswered:view==="question-unanswered",
     order,limit,keywords:searchKeywords(query),cursor:feedCursor(params.get("cursor"),order)};

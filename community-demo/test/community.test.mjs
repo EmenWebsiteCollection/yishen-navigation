@@ -70,6 +70,12 @@ test("服务端按成员范围筛选、排序和分页，搜索保持原有中�
   assert.deepEqual(ids(await page(a,{view:"question",circle})),[first]);
   assert.deepEqual(ids(await page(a,{view:"saved"})),[second]);
   assert.deepEqual(ids(await page(b,{view:"saved"})),[]);
+  const ordinary=(await a()).data;
+  const compact=(await a(root+"?compact=1")).data;
+  assert.equal(compact.feedQueryAvailable,true);
+  assert.deepEqual(compact.posts,[]);
+  assert.deepEqual(compact.saved,ordinary.saved);
+  assert.deepEqual(compact.notices,ordinary.notices);
   for (const sort of ["active","newest","replies","hot"]) {
     const all=await page(a,{sort});
     const limited=await page(a,{sort,limit:1});
