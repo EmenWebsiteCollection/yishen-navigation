@@ -185,3 +185,28 @@ test("审批前生成的旧邀请仍能兑换，同一账号仅记录一次领�
   assert.equal(delivery.status,"used");
   assert.equal(delivery.history.filter(event=>event.action==="identity_invite_accepted").length,1);
 });
+
+test("接受邀请后「已通过」通知消失，未通过和撤销各有站内通知",async ()=>{
+  const {env,member,reviewer}=setup();
+  const inbox=community+"/notifications";
+  const notices=async () => (await read(member(inbox))).notices;
+  const shape=list => list.map(item=>[item.kind,item.path,item.action]);
+  const {application}=await read(member(root,materials()));
+  const path=root+"/applications/"+application.id;
+  const rejected=await read(reviewer(path,{action:"reject",note:"群名与截图不一致。",revision:application.revision}));
+  assert.deepEqual(shape(await notices()),[["rejected","/join","查看未通过说明"]]);
+  const text=JSON.stringify(await notices());
+  assert.ok(!text.includes(application.joinCode));
+  assert.ok(!text.includes(application.uid));
+  const fresh=(await read(member(root,materials({revision:rejected.application.revision})))).application;
+  const approved=await read(reviewer(path,{action:"approve",revision:fresh.revision}));
+  assert.deepEqual(shape(await notices()),[["approved","/join","查看站内邀请"]]);
+  await read(member(root+"/invitations/"+application.id+"/accept",{}));
+  assert.equal((await read(member(community))).user.admitted,true);
+  assert.deepEqual(await notices(),[]);
+  const revoked=await read(reviewer(path,{action:"revoke",revision:approved.application.revision,note:"入会后复核撤销。"}));
+  assert.equal(revoked.application.status,"revoked");
+  assert.deepEqual(shape(await notices()),[["revoked","/join","查看撤销说明"]]);
+  delete env.COMMUNITY_IDENTITY_GROUPS;
+  await read(member(inbox),404);
+});
