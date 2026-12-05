@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { createPostgresDatabase } from "../server/postgres-db.js";
 import { identityMailSender } from "../server/identity-mail-delivery.mjs";
-import { runIdentityMail, retryIdentityMail, viewIdentityMail } from "../server/identity-mail-queue.js";
+import { runIdentityMail, requeueIdentityMail, retryIdentityMail, viewIdentityMail } from "../server/identity-mail-queue.js";
 import { memberKey } from "../server/membership.js";
 
 const applicant="00000000-0000-4000-8000-000000000001";
@@ -24,6 +24,8 @@ test("事务邮件使用经验证的当前地址，审批和重试复用同一�
   for (const migration of ["20261129000100_community_pilot.sql","20261203000100_community_identity.sql","20261204000200_community_identity_mail.sql"]) {
     await pg.exec(await readFile(new URL("../../supabase/migrations/"+migration,import.meta.url),"utf8"));
   }
+  // 迁移幂等：重跑事务邮件迁移不应报错（建表/索引/函数/触发器/策略都带 IF NOT EXISTS 或 IF EXISTS）。
+  await pg.exec(await readFile(new URL("../../supabase/migrations/20261204000200_community_identity_mail.sql",import.meta.url),"utf8"));
   await pg.query("INSERT INTO auth.users VALUES ($1,'applicant@test.invalid',NULL,false),($2,'reviewer@test.invalid',now(),false)",[applicant,reviewer]);
   await pg.exec("SET ROLE authenticated");
   await assert.rejects(pg.query("SELECT * FROM yimen_community.identity_mail_deliveries"),{code:"42501"});
@@ -54,7 +56,7 @@ test("事务邮件使用经验证的当前地址，审批和重试复用同一�
     if(outcome==="unclear") throw new TypeError("fixture timeout");
     return Response.json({RequestId:"fixture-request"});
   });
-  assert.deepEqual(await runIdentityMail(db,{},send),{enabled:false,processed:0});
+  assert.deepEqual(await runIdentityMail(db,{},send),{enabled:false,processed:0,failed:0,unknown:0});
   await assert.rejects(viewIdentityMail(db,{id:owner},id),{status:403});
   assert.equal((await viewIdentityMail(db,actor,id)).events[0].waiting,true);
   assert.equal((await runIdentityMail(db,env,send)).processed,2);
@@ -94,4 +96,15 @@ test("事务邮件使用经验证的当前地址，审批和重试复用同一�
   assert.equal(uncertain.retryable,false);
   await assert.rejects(retryIdentityMail(db,actor,id,{deliveryId:uncertain.id}),{status:409});
   assert.equal((await runIdentityMail(db,env,send)).processed,0);
+  // 「结果不明」没有自动出口：普通重试拒绝 unknown，管理员「核对后重排」才把它放回队列。
+  await assert.rejects(requeueIdentityMail(db,{id:owner},id,{deliveryId:uncertain.id}),{status:403});
+  await assert.rejects(requeueIdentityMail(db,actor,id,{deliveryId:sent[0].id}),{status:409});
+  assert.equal(uncertain.requeueable,true);
+  const requeued=(await requeueIdentityMail(db,actor,id,{deliveryId:uncertain.id})).items
+    .find(item=>item.id===uncertain.id);
+  assert.deepEqual([requeued.state,requeued.attempts,requeued.requeueable],[ "queued",0,false]);
+  outcome="ok";
+  await runIdentityMail(db,env,send);
+  const recovered=(await viewIdentityMail(db,actor,id)).items.find(item=>item.id===uncertain.id);
+  assert.deepEqual([recovered.state,recovered.attempts],["submitted",1]);
 });

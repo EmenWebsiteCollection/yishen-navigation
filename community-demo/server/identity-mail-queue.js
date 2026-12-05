@@ -38,13 +38,13 @@ async function claimDelivery(db) {
 }
 
 export async function runIdentityMail(db, env, send) {
-  if (!identityMailEnabled(env)) return {enabled:false,processed:0};
+  if (!identityMailEnabled(env)) return {enabled:false,processed:0,failed:0,unknown:0};
   const reviewers=await reviewerKeys(env);
   await db.prepare(`UPDATE identity_mail_deliveries SET state='unknown',updated_at=now()
     WHERE state='sending' AND updated_at<now()-interval '2 minutes'`).run();
   await expandEvents(db,reviewers);
   const groups=new Map();
-  let processed=0;
+  let processed=0, failed=0, unknown=0;
   for (;processed<8;processed++) {
     const delivery=await claimDelivery(db);
     if (!delivery) break;
@@ -64,9 +64,12 @@ export async function runIdentityMail(db, env, send) {
       const outcome=await send({...deliveries[0],applications:deliveries.map(item=>item.applicationId)},email);
       if (["submitted","failed","skipped"].includes(outcome)) state=outcome;
     } catch { /* A transport error does not establish whether the provider accepted the message. */ }
+    if (state==="failed") failed+=deliveries.length;
+    if (state==="unknown") unknown+=deliveries.length;
     await updateDeliveries(db,deliveries,state);
   }
-  return {enabled:true,processed};
+  // failed 与 unknown 的数量交给调用方（发信脚本）决定退出码，定时任务才能告警。
+  return {enabled:true,processed,failed,unknown};
 }
 
 function updateDeliveries(db, deliveries, state) {
@@ -81,7 +84,9 @@ export async function viewIdentityMail(db, actor, applicationId) {
       JOIN identity_applications a ON ${currentApplication} WHERE e.application_id=?`).bind(applicationId),
     db.prepare(`SELECT d.id,e.kind,d.state,d.attempts,EXTRACT(EPOCH FROM d.updated_at)*1000 AS "updatedAt",
       (d.state='failed' AND d.attempts<3 AND e.created_at>=now()-interval '2 days'
-        AND EXISTS (SELECT 1 FROM identity_applications a WHERE ${currentApplication})) AS retryable
+        AND EXISTS (SELECT 1 FROM identity_applications a WHERE ${currentApplication})) AS retryable,
+      (d.state='unknown' AND e.created_at>=now()-interval '2 days'
+        AND EXISTS (SELECT 1 FROM identity_applications a WHERE ${currentApplication})) AS requeueable
       FROM identity_mail_deliveries d JOIN identity_mail_events e ON e.revision=d.revision
       WHERE e.application_id=? ORDER BY d.updated_at DESC,d.id DESC LIMIT 20`).bind(applicationId),
   ]);
@@ -97,5 +102,20 @@ export async function retryIdentityMail(db, actor, applicationId, data) {
       WHERE e.revision=d.revision AND e.application_id=? AND e.created_at>=now()-interval '2 days'
     ) RETURNING id`).bind(delivery,applicationId).first();
   if (!retried) throw new Problem(409,"该邮件已处理、超过重试次数或申请已更新。");
+  return viewIdentityMail(db,actor,applicationId);
+}
+
+// 「发送结果不明」没有自动出口：重试只收 failed，UNIQUE(revision,recipient) 又挡住重新建记录。
+// 管理员在服务商核对结果后，可把 unknown 记录重新入队；重排会重置尝试次数，从而重新走完整的三次上限。
+export async function requeueIdentityMail(db, actor, applicationId, data) {
+  requireReviewer(actor);
+  const delivery=textField(data,"deliveryId",40);
+  const requeued=await db.prepare(`UPDATE identity_mail_deliveries AS d
+    SET state='queued',attempts=0,updated_at=now()
+    WHERE id=? AND state='unknown' AND EXISTS (
+      SELECT 1 FROM identity_mail_events e JOIN identity_applications a ON ${currentApplication}
+      WHERE e.revision=d.revision AND e.application_id=? AND e.created_at>=now()-interval '2 days'
+    ) RETURNING id`).bind(delivery,applicationId).first();
+  if (!requeued) throw new Problem(409,"只有「待核对发信结果」且仍在 2 天窗口内的记录可以核对后重排。");
   return viewIdentityMail(db,actor,applicationId);
 }

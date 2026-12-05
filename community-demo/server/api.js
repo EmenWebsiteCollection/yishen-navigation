@@ -5,7 +5,7 @@ import { checkTopicPublication, closeTopicRound, openTopicRound, readTopicBoard,
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
-import { identityMailEnabled, retryIdentityMail, viewIdentityMail } from "./identity-mail-queue.js";
+import { identityMailEnabled, requeueIdentityMail, retryIdentityMail, viewIdentityMail } from "./identity-mail-queue.js";
 import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { addPublicWorkLinks, publicationResource, publicNavigationWorks } from "./navigation-works.js";
@@ -359,7 +359,10 @@ export async function api(request,env) {
         if (request.method==="POST") {
           const fields=await payload(request);
           await allowance(db,actor.id);
-          return json(await retryIdentityMail(db,actor,mail[1],fields));
+          // 「发送结果不明」没有自动重试出口，管理员核对服务商结果后用 requeue-unknown 重新入队。
+          return json(await (fields.action==="requeue-unknown"
+            ? requeueIdentityMail(db,actor,mail[1],fields)
+            : retryIdentityMail(db,actor,mail[1],fields)));
         }
         throw new Problem(404,"邮件操作不存在。");
       }

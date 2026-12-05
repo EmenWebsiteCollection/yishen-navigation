@@ -39,6 +39,13 @@ function IdentityMailStatus({ item, request, close }) {
     finally {setBusy(false);}
   }
 
+  async function requeue(deliveryId) {
+    setBusy(true);setError("");
+    try {setData(await request(path,{deliveryId,action:"requeue-unknown"}));}
+    catch (cause) {setError(cause.message);}
+    finally {setBusy(false);}
+  }
+
   return <Dialog title="事务邮件记录" close={close} busy={busy}>
     <p>{item.groupName} · {item.groupNickname}</p>
     {!data && !error && <p role="status">正在读取邮件记录…</p>}
@@ -47,6 +54,10 @@ function IdentityMailStatus({ item, request, close }) {
       <strong>{kind[delivery.kind]} · {status[delivery.state]}</strong>
       <p>{date.format(Number(delivery.updatedAt))} · 已尝试 {delivery.attempts} 次</p>
       {delivery.retryable && <Button disabled={busy} onClick={()=>retry(delivery.id)}>重试发送</Button>}
+      {delivery.requeueable && <>
+        <p className="ym-co-muted">发送结果不明确：先在阿里云发信控制台核对是否已经投递，确认未投递后再重排。</p>
+        <Button disabled={busy} onClick={()=>requeue(delivery.id)}>核对后重排</Button>
+      </>}
     </article>)}
     {data && !data.events.some(event=>event.waiting) && !data.items.length && <p>暂无邮件记录。</p>}
     <FormStatus error={error}/>
