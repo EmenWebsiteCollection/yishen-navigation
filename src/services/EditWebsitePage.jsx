@@ -2,7 +2,7 @@
 // 编辑作品：类型/URL/标题/描述/图片/状态/公开·私密/分组/更新日志
 import React, { useEffect, useRef, useState } from 'react';
 
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { getWorkById, updateWork, listGroups, WORK_TYPES, WORK_STATUS, isAdmin, CREATIVE_TYPES, AI_DEGREES, AUDIENCES, CONTENT_WARNINGS, workTypeLabel, sanitizeHttpUrl, hasLinkType } from '../services/works.js';
 import { getPartitions } from '../services/partitions.js';

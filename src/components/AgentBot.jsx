@@ -1,7 +1,7 @@
 // src/components/AgentBot.jsx
 // 全站悬浮「依力」：免费规则问答，数据来自站内作品与静态 FAQ。
 import React, { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { searchWebsites } from '../services/search.js';
 import { getTopRatedWorks, getWorks, workTypeLabel } from '../services/works.js';
 import { subscribeMascotPos } from '../services/mascotPos.js';

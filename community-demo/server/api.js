@@ -15,6 +15,7 @@ import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js"
 import { screenPublication } from "./publication-screen.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, ownReports, reviewItem, reviewQueue } from "./review.js";
+import { markHelpful } from "./helpful.js";
 import { circleMembers, joinCircle, leaveCircle, manageCircle, moderationScope } from "./circles.js";
 import { circleNameKey, circleView, circleVisible, getPost, linkedWorkPosts, ownProfile, parseStoredJson, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
 import { communityWorkId } from "../../shared/community-work.js";
@@ -136,7 +137,15 @@ async function write(db,actor,data,post,file,env,phoneVerified=false) {
     title,body,metadata:[attachment?.name ?? "",...Object.values(policy ?? {})],
   });
   if (verdict.decision==="revise") throw new Problem(422,verdict.reason);
-  const id=(post?"r-":"p-")+crypto.randomUUID(), date=new Date().toISOString();
+  const id=(post?"r-":"p-")+crypto.randomUUID();
+  // 回复的时间戳按毫秒生成，同一毫秒内连发两条会让「按时间」排序退化成按随机 id；
+  // 这里保证同一帖子的回复时间严格递增，创建顺序即展示顺序。
+  let date=new Date().toISOString();
+  if (post) {
+    const previous=await db.prepare("SELECT MAX(date) AS last FROM replies WHERE post=?").bind(post.id).first();
+    const last=previous?.last ? Date.parse(previous.last) : NaN;
+    if (Number.isFinite(last) && last >= Date.parse(date)) date=new Date(last+1).toISOString();
+  }
   const author=await ownProfile(db,actor);
   const considerHistory=verdict.decision==="review" && !verdict.priority;
   const reasonSql=considerHistory ? `CASE WHEN (${recentRisk}) >= 2 THEN ? ELSE ? END` : "?";
@@ -558,7 +567,17 @@ export async function api(request,env,previewUser) {
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
     const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
     const circleAction=/^\/api\/community\/circles\/([\w-]+)\/(join|leave|manage)$/.exec(path);
-    if (!review && !report && !match && !circleAction && !["posts","verify","invite","circles","profile","profile/mail"].some(route=>path===root+"/"+route)) {
+    const helpful=/^\/api\/community\/posts\/([\w-]+)\/replies\/([\w-]+)\/helpful$/.exec(path);
+    if (helpful) {
+      // #305 「有用」只给有效成员；依门匿名（游客）会话即使拿到加入资格也不能投。
+      if (session?.user?.is_anonymous) throw new Problem(403,"请登录依门账号后再标记有用。");
+      const data=await payload(request);
+      await allowance(db,actor.id);
+      await requireMember(db,actor);
+      if (!usesNavigation) await ready(db,examples);
+      return json(await markHelpful(db,actor,helpful[1],helpful[2],data));
+    }
+    if (!review && !report && !match && !helpful && !circleAction && !["posts","verify","invite","circles","profile","profile/mail"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
     const publishing=path===root+"/posts" || match?.[2]==="replies";

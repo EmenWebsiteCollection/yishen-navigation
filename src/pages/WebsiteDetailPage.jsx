@@ -1,7 +1,7 @@
 // src/pages/WebsiteDetailPage.jsx
 import React, { useEffect, useState, useCallback } from 'react';
 
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { communityWorkLink } from '../../shared/community-work.js';
 import {
@@ -1108,6 +1108,8 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
   }
 
   const isOwner = user && (user.id === website.user_id || isAdminUser);
+  const visibleDeployUrl = getVisibleDeployUrl(website);
+  const visitHref = website.url || visibleDeployUrl;
   const forumDiscussion = communityWorkLink(import.meta.env.VITE_COMMUNITY_URL,website);
 
   // ---------- 主界面 ----------

@@ -1,6 +1,6 @@
 // 首页轮播：支持「新作品曝光」或「高分榜单」两种模式。
 import React, { useEffect, useState, useCallback, useReducer, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { getTopRatedWorks, getNewWorks } from '../services/works.js';
 import { carouselCoverSources, carouselDisplayIndex, carouselNavigation, initialCarouselNavigation } from '../services/carousel-logic.js';
 

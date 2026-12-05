@@ -1,6 +1,6 @@
 // src/pages/RegisterPage.jsx
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { register } from '../services/auth.js';
 import { bindContact } from '../services/users.js';
 import '../styles/global.css';
