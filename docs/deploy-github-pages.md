@@ -18,7 +18,12 @@
 
 ## 1. 部署静态站点（GitHub Pages）
 
-工作流已经写好：`.github/workflows/deploy-pages.yml`（推 `main` 自动跑，也可手动 `workflow_dispatch`）。
+工作流已经写好：`.github/workflows/deploy-pages.yml`（`main` 上同一提交的 CI 成功后自动跑，也可手动 `workflow_dispatch`）。
+
+> 发布门禁（#248）：`deploy-pages.yml` 和 `deploy.yml` 都先经过 `release-gate.yml`，只发布 `main` 上 push 触发、且同一提交 CI 已成功的最新提交。
+> CI 失败或被取消时不会进入发布；手动触发也只能在 `main` 上、且该提交已有成功的 CI。
+> 每次发布的 `version.json` 记录提交 SHA、CI 运行 ID 和整个 `dist` 的 SHA-256（`distSha256`），运行摘要里也有同样的信息。
+> `scripts/deploy-local.sh` 是本地手动发布脚本，不经过这道门禁，只在应急时使用。
 
 需要一次性配置：
 

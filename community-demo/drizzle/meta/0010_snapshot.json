@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "fdbfeb49-14b6-4900-a913-bcd66a030986",
+  "id": "093c387e-a7e2-4522-9ae2-6901b067f3f7",
   "prevId": "0e1b5d1b-fb0f-48bf-985c-ad85e650124e",
   "tables": {
     "account_numbers": {
@@ -47,106 +47,6 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "activities": {
-      "name": "activities",
-      "columns": {
-        "post": {
-          "name": "post",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "starts_at": {
-          "name": "starts_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "capacity": {
-          "name": "capacity",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "activity_schedule": {
-          "name": "activity_schedule",
-          "columns": [
-            "starts_at",
-            "post"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "activities_post_posts_id_fk": {
-          "name": "activities_post_posts_id_fk",
-          "tableFrom": "activities",
-          "tableTo": "posts",
-          "columnsFrom": [
-            "post"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "activity_registrations": {
-      "name": "activity_registrations",
-      "columns": {
-        "activity": {
-          "name": "activity",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "owner": {
-          "name": "owner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "activity_registrations_activity_activities_post_fk": {
-          "name": "activity_registrations_activity_activities_post_fk",
-          "tableFrom": "activity_registrations",
-          "tableTo": "activities",
-          "columnsFrom": [
-            "activity"
-          ],
-          "columnsTo": [
-            "post"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "activity_registrations_activity_owner_pk": {
-          "columns": [
-            "activity",
-            "owner"
-          ],
-          "name": "activity_registrations_activity_owner_pk"
-        }
-      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -595,6 +495,28 @@
           "notNull": false,
           "autoincrement": false
         },
+        "topic_round": {
+          "name": "topic_round",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "topic_selected": {
+          "name": "topic_selected",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "answers_topic": {
+          "name": "answers_topic",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "owner": {
           "name": "owner",
           "type": "text",
@@ -691,9 +613,52 @@
             "token"
           ],
           "isUnique": true
+        },
+        "post_topic_round": {
+          "name": "post_topic_round",
+          "columns": [
+            "topic_round",
+            "decision"
+          ],
+          "isUnique": false
+        },
+        "post_answers_topic": {
+          "name": "post_answers_topic",
+          "columns": [
+            "answers_topic",
+            "decision"
+          ],
+          "isUnique": false
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "posts_topic_round_topic_rounds_id_fk": {
+          "name": "posts_topic_round_topic_rounds_id_fk",
+          "tableFrom": "posts",
+          "tableTo": "topic_rounds",
+          "columnsFrom": [
+            "topic_round"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "posts_answers_topic_posts_id_fk": {
+          "name": "posts_answers_topic_posts_id_fk",
+          "tableFrom": "posts",
+          "tableTo": "posts",
+          "columnsFrom": [
+            "answers_topic"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
@@ -975,6 +940,100 @@
             "post"
           ],
           "name": "saves_owner_post_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "topic_rounds": {
+      "name": "topic_rounds",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "closed": {
+          "name": "closed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "topic_one_open": {
+          "name": "topic_one_open",
+          "columns": [
+            "closed"
+          ],
+          "isUnique": true,
+          "where": "closed = 0"
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "topic_supports": {
+      "name": "topic_supports",
+      "columns": {
+        "post": {
+          "name": "post",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "owner": {
+          "name": "owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "topic_supports_post_posts_id_fk": {
+          "name": "topic_supports_post_posts_id_fk",
+          "tableFrom": "topic_supports",
+          "tableTo": "posts",
+          "columnsFrom": [
+            "post"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "topic_supports_post_owner_pk": {
+          "columns": [
+            "post",
+            "owner"
+          ],
+          "name": "topic_supports_post_owner_pk"
         }
       },
       "uniqueConstraints": {},

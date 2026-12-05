@@ -3,6 +3,7 @@ import baseMigration from "../../supabase/migrations/20261129000100_community_pi
 import mentorMigration from "../../supabase/migrations/20261130000100_community_pilot_mentor_access.sql";
 import lockMigration from "../../supabase/migrations/20261201000100_community_post_locked.sql";
 import identityMigration from "../../supabase/migrations/20261203000100_community_identity.sql";
+import topicsMigration from "../../supabase/migrations/20261204000100_community_topics.sql";
 import activityMigration from "../../supabase/migrations/20261204000300_community_activity_registrations.sql";
 import { api } from "../server/api.js";
 import { identity } from "../server/membership.js";
@@ -51,6 +52,7 @@ async function start() {
   await engine.exec(mentorMigration);
   await engine.exec(lockMigration);
   await engine.exec(identityMigration);
+  await engine.exec(topicsMigration);
   await engine.exec(activityMigration);
   // 示例帖子和回复使用独立的浏览器数据库。
   await engine.exec(`

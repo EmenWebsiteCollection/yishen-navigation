@@ -134,7 +134,7 @@ function CommunitySearch({ query, detail, inSection, onQuery, onSearch }) {
 export function CommunityShell({
   state, view, query, order, highlights, onView, onQuery, onSearch, onOrder, onCompose,
   onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview,
-  children, status, postId, profileScreen, standalonePage,
+  children, status, postId, profileScreen, standalonePage, topicBoard,
 }) {
   const { role, profiles, user, circles } = state;
   const admitted = Boolean(user?.admitted);
@@ -230,6 +230,7 @@ export function CommunityShell({
             </button>}
           </header>}
           {home && <HomeHighlights posts={highlights} onPost={onPost}/>}
+          {topicBoard}
           <div id="ym-co-results" tabIndex={-1} className="ym-co-tools" role="group" aria-label="帖子列表选项">
             {section?.id === "knowledge" && <div className="ym-co-knowledge-views" role="group" aria-label="经验与资源视图">
               <button type="button" className="ym-co-secondary" aria-pressed={view === "knowledge"}
@@ -452,7 +453,38 @@ function PostResults({ listKey, posts, renderCard, older }) {
   </>;
 }
 
-export function ComposeDialog({ state, view, postType, initial, onClose, onSubmit }) {
+export function WorkDiscussion({ id, request, onPost, onCompose }) {
+  const [result,setResult] = useState(null);
+  const [error,setError] = useState("");
+  const [attempt,setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    request("/api/community/works/"+encodeURIComponent(id),undefined,controller.signal)
+      .then(value => { if (!controller.signal.aborted) setResult(value); })
+      .catch(cause => { if (!controller.signal.aborted) setError(cause.message); });
+    return () => controller.abort();
+  },[id,attempt,request]);
+  if (!result) return <main><StatePanel heading="h1" title={error ? "暂时无法查看作品讨论" : "正在加载作品讨论…"}
+    kind={error ? "error" : "loading"} message={error}>
+    {error && <Button onClick={() => {setError(""); setAttempt(attempt+1);}}>重试</Button>}
+  </StatePanel></main>;
+  return <main className="ym-co-page-stack">
+    <section className="ym-co-panel ym-co-aside">
+      <h1>{result.work.name} · 社区讨论</h1>
+      <div className="ym-co-hero-actions">
+        <ResourceLink resource={result.work} label="返回导航作品 ↗"/>
+        <Button variant="primary" onClick={() => onCompose(result.work)}>发起讨论</Button>
+      </div>
+    </section>
+    <section className="ym-co-panel ym-co-aside" aria-label="作品相关帖子">
+      <h2>相关帖子</h2>
+      {result.posts.length ? <ul>{result.posts.map(post => <li key={post.id}><PostLink post={post} onPost={onPost}/></li>)}</ul> :
+        <p className="ym-co-muted">还没有关联的讨论。</p>}
+    </section>
+  </main>;
+}
+
+export function ComposeDialog({ state, view, postType, initial, work, editing = false, onClose, onSubmit }) {
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -462,16 +494,18 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
   const sharingMaterial = view === materialsView && requestedType === "resource";
   const officialEntry = officialTypes.includes(requestedType) && state.types[requestedType]?.role === state.role
     ? state.types[requestedType] : null;
-  const fixedType = entry?.postType ?? (officialEntry || sharingMaterial ? requestedType : undefined);
+  const fixedType = editing ? initial.type : entry?.postType ?? (officialEntry || sharingMaterial ? requestedType : undefined);
   const allowed = Object.entries(state.types).filter(([key, item]) =>
     key !== "activity" && (!item.role || item.role === state.role) && (key !== "discussion" || fixedType === "discussion"));
   const defaultType = fixedType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
     ?? (view === "knowledge" ? "experience" : "question");
-  const draftKey = ["ym-co-draft", state.user.id, state.role, view, initial?.id || postType || ""].join(":");
+  const draftKey = editing ? ["ym-co-edit",state.user.id,initial.id].join(":") :
+    ["ym-co-draft", state.user.id, state.role, view, initial?.id || work?.id || postType || ""].join(":");
+  const editBase = editing ? JSON.stringify([initial.title,initial.body,initial.policy]) : null;
   const policyBlank = { school:"", department:"", cohort:"", source:"" };
   const [fields, setFields] = useState(() => {
     const blank = { type: defaultType, title: "", body: "", circle: view.startsWith("circle-") ? view.slice(7) : "",
-      resource: "", token: "", policy:null };
+      resource: work?.id || "", token: "", policy:null };
     if (initial) Object.assign(blank,{
       type:allowed.some(([key]) => key === initial.type) ? initial.type : defaultType,
       title:initial.title, body:initial.body, circle:initial.circle || "", resource:initial.resource || "", policy:initial.policy,
@@ -479,12 +513,13 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
     try {
       const saved = JSON.parse(sessionStorage.getItem(draftKey));
       if (!saved || typeof saved.title !== "string" || typeof saved.body !== "string") return blank;
+      if (editing && saved.editBase !== editBase) return blank;
       const type = fixedType ?? (allowed.some(([key]) => key === saved.type) ? saved.type : blank.type);
       return {
         title: saved.title, body: saved.body, type,
         token: saved.type === type && typeof saved.token === "string" ? saved.token : "",
         circle: state.circles.some(item => item.id === saved.circle) ? saved.circle : blank.circle,
-        resource: state.resources.some(item => item.id === saved.resource) ? saved.resource : "",
+        resource: work?.id || (state.resources.some(item => item.id === saved.resource) ? saved.resource : ""),
         policy: saved.policy ? Object.fromEntries(Object.entries(policyBlank).map(([key]) =>
           [key,typeof saved.policy[key] === "string" ? saved.policy[key] : ""])) : null,
       };
@@ -497,7 +532,7 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
       /政策|规则|办法|细则|规定|通知|方案|简章|公示|名额|指标|资格|排名|成绩|绩点|学分|加分|比例|条件|认定|口径|要求|材料|流程|截止/.test(postText)));
   function saveDraft(next) {
     setFields(next);
-    try { sessionStorage.setItem(draftKey, JSON.stringify(next)); } catch { /* 私密浏览下仍允许发帖。 */ }
+    try { sessionStorage.setItem(draftKey, JSON.stringify({...next,editBase})); } catch { /* 私密浏览下仍允许发帖。 */ }
   }
 
   function change(event) {
@@ -527,7 +562,10 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
       const token = fields.token || crypto.randomUUID();
       const { type, circle, resource, policy } = fields;
       saveDraft({ ...fields, token });
-      await onSubmit({ type, circle, resource, title, body, policy: policyEnabled ? policy : initial?.policy ?? null }, token, file);
+      const publication = {type,circle,resource,title,body,policy:policyEnabled ? policy : initial?.policy ?? null};
+      if (topicPublication?.topicRound) publication.topicRound=topicPublication.topicRound;
+      if (topicPublication?.answersTopic) publication.answersTopic=topicPublication.answersTopic;
+      await onSubmit(publication,token,file);
       try { sessionStorage.removeItem(draftKey); } catch { /* 草稿存储不可用。 */ }
     } catch (err) {
       setError(err.message || "暂时无法发布，请重试。");
@@ -537,9 +575,10 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
     }
   }
 
-  const heading = initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
+  const heading = editing ? "编辑帖子" : initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
   return <Dialog title={heading} close={onClose} busy={pending}>
-    <p className="ym-co-muted">发布后试点成员可见。</p>
+    <p className="ym-co-muted">{editing ? "保存后继续使用原帖链接，现有回复和附件会保留。" : "发布后试点成员可见。"}</p>
+    {work && <p className="ym-co-muted">关联导航作品 {work.name}</p>}
     <form className="ym-co-form" onSubmit={publish} aria-busy={pending}>
       {!fixedType && <label>内容类型<select name="type" value={fields.type} onChange={change} disabled={pending}>
         {allowed.map(([key, type]) => <option key={key} value={key}>{type.label}</option>)}
@@ -559,13 +598,14 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
               ...fields,policy:{...fields.policy,[key]:event.target.value},token:"",
             })}/></label>)}
       </div>}
-      <label>发布位置<select name="circle" value={fields.circle} onChange={change} disabled={pending}>
+      {!editing && <label>发布位置<select name="circle" value={fields.circle} onChange={change} disabled={pending}>
         <option value="">全体社区</option>
         {state.circles.map(item => <option key={item.id} value={item.id}>{item.name}{item.example ? "（示例）" : ""}</option>)}
-      </select></label>
-      <AttachmentField file={file} onChange={selectAttachment} onProblem={setError} disabled={pending}/>
+      </select></label>}
+      {!editing && <AttachmentField file={file} onChange={selectAttachment} onProblem={setError} disabled={pending}/>}
+      {editing && initial.attachment && <p className="ym-co-muted">保留附件 {initial.attachment.name}</p>}
       <FormStatus error={error}/>
-      <Button type="submit" variant="primary" disabled={pending}>{pending ? "发布中…" : "发布"}</Button>
+      <Button type="submit" variant="primary" disabled={pending}>{editing ? pending ? "保存中…" : "保存修改" : pending ? "发布中…" : "发布"}</Button>
     </form>
   </Dialog>;
 }

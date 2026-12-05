@@ -1,3 +1,5 @@
+-- 活动报名与活动发布（本机 sqlite 版本对应 drizzle/0011_activity_registration）。
+-- 本文件保持独立编号，供 Supabase 按日期顺序执行；正文与 drizzle 0011 的表结构一致。
 BEGIN;
 
 CREATE TABLE yimen_community.activities (
