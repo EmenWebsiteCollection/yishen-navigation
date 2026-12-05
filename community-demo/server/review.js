@@ -8,6 +8,9 @@ const parentIsPublic = `EXISTS (SELECT 1 FROM posts p WHERE p.id=replies.post AN
   AND (parent IS NULL OR parent IN (SELECT id FROM public_replies))`;
 const reportIsPublic = `p.decision='allow' AND (f.reply='' OR f.reply IN
   (SELECT id FROM public_replies WHERE post=f.post))`;
+const reportResolutionJoin = `LEFT JOIN moderation_events settled ON settled.id=(SELECT event.id
+  FROM moderation_events event WHERE event.target=f.id AND event.action IN ('dismiss','report_hidden')
+  ORDER BY event.date DESC,event.id DESC LIMIT 1)`;
 
 const reviewPageSize = 100;
 const reviewQueries = {
@@ -21,6 +24,20 @@ const reviewQueries = {
   reports: `SELECT f.id,f.post,f.reply,f.reason,p.title,COALESCE(r.body,p.body) AS body,f.date FROM reports f
     JOIN posts p ON p.id=f.post LEFT JOIN replies r ON r.id=f.reply AND r.post=f.post
     WHERE f.closed=0 AND ${reportIsPublic}`,
+  processed: `SELECT f.id,f.post,f.reply,f.reason,f.closed,p.title,COALESCE(r.body,p.body) AS body,
+    COALESCE(settled.date,f.date) AS date,settled.action,settled.reason AS explanation,
+    COALESCE(profile.display_name,substr(settled.actor,1,8)) AS operator,
+    restored.date AS "restoredAt",restored.reason AS "restoreReason",
+    COALESCE(restorer.display_name,substr(restored.actor,1,8)) AS "restoredBy",
+    CASE WHEN (f.reply='' AND p.decision='hidden') OR (r.decision='hidden' AND p.decision='allow')
+      THEN 1 ELSE 0 END AS restorable
+    FROM reports f JOIN posts p ON p.id=f.post LEFT JOIN replies r ON r.id=f.reply AND r.post=f.post
+    ${reportResolutionJoin} LEFT JOIN community_profiles profile ON profile.owner=settled.actor
+    LEFT JOIN moderation_events restored ON restored.id=(SELECT event.id FROM moderation_events event
+      WHERE event.target=COALESCE(NULLIF(f.reply,''),f.post) AND event.action='restore'
+      ORDER BY event.date DESC,event.id DESC LIMIT 1)
+    LEFT JOIN community_profiles restorer ON restorer.owner=restored.actor
+    WHERE f.closed=1 OR NOT (${reportIsPublic})`,
 };
 
 export async function reviewQueue(db, actor, { kind = null, rawCursor = null } = {}) {
@@ -41,10 +58,12 @@ export async function reviewQueue(db, actor, { kind = null, rawCursor = null } =
   const priorityPattern=priorityReviewPrefix+"%";
   const pages = await db.batch(kinds.map(queue => {
     const columns=queue==="pending" ? "priority,date,id" : "date,id";
-    const where=cursor ? `WHERE (${columns})>(${cursor.map(()=>"?").join(",")})` : "";
+    const newest=queue==="processed";
+    const order=newest ? "date DESC,id DESC" : columns;
+    const where=cursor ? `WHERE (${columns})${newest ? "<" : ">"}(${cursor.map(()=>"?").join(",")})` : "";
     const bindings=queue==="pending" ? [priorityPattern,actor.id,priorityPattern,actor.id] : [];
     return db.prepare(`${publicReplies}, queue AS (${reviewQueries[queue]})
-      SELECT * FROM queue ${where} ORDER BY ${columns} LIMIT ${reviewPageSize+1}`).bind(...bindings,...(cursor ?? []));
+      SELECT * FROM queue ${where} ORDER BY ${order} LIMIT ${reviewPageSize+1}`).bind(...bindings,...(cursor ?? []));
   }));
   const result = {cursors:{}};
   for (const [index,queue] of kinds.entries()) {
@@ -59,21 +78,46 @@ export async function reviewQueue(db, actor, { kind = null, rawCursor = null } =
   return result;
 }
 
-async function changeDecision(db, actor, table, predicate, keys, decision, reason, { clearAttachment = false, extraStatements = [] } = {}) {
+async function changeDecision(db, actor, table, predicate, keys, decision, reason, { clearAttachment = false } = {}) {
   const date = new Date().toISOString();
-  const clearClause = clearAttachment ? ", attachment=NULL" : "";
+  const attachmentClause = clearAttachment ? ",attachment=NULL" : "";
   // 处置与流水使用同一个条件和事务。重试或他人已处理时不会写入重复流水。
   const [, result] = await db.batch([
     db.prepare(`${publicReplies} INSERT INTO moderation_events(id,target,actor,action,reason,date)
       SELECT ?,id,?,?,?,? FROM ${table} WHERE ${predicate}`)
       .bind(crypto.randomUUID(),actor.id,decision,reason,date,...keys),
-    db.prepare(`${publicReplies} UPDATE ${table} SET decision=?,reason=?,reviewed=1,
-      published=CASE WHEN ?='allow' THEN ? ELSE published END${clearClause}
+    db.prepare(`${publicReplies} UPDATE ${table} SET decision=?,reason=?,reviewed=1${attachmentClause},
+      published=CASE WHEN ?='allow' THEN ? ELSE published END
       WHERE ${predicate} RETURNING id`).bind(decision,reason,decision,date,...keys),
-    ...extraStatements,
+    ...(post ? closeHiddenReports(db, actor, post, reply, event, reason, date) : []),
   ]);
   if (!result.results.length) throw new Problem(409,"内容已处理或当前不可操作。");
   return {decision};
+}
+
+function closeHiddenReports(db, actor, post, reply, event, reason, date) {
+  // 下架主帖覆盖整条讨论，下架回复只覆盖该回复和后续追问。
+  const scope = reply ? `WITH RECURSIVE hidden_threads(id) AS (
+    SELECT id FROM replies WHERE post=? AND id=?
+    UNION SELECT r.id FROM replies r JOIN hidden_threads h ON r.parent=h.id WHERE r.post=?
+  )` : "";
+  const replyFilter = reply ? "AND reply IN (SELECT id FROM hidden_threads)" : "";
+  return [
+    db.prepare(`${scope} INSERT INTO moderation_events(id,target,actor,action,reason,date)
+      SELECT ? || ':' || id,id,?,'report_hidden',?,? FROM reports
+      WHERE post=? AND closed=0 ${replyFilter} AND EXISTS (SELECT 1 FROM moderation_events WHERE id=?)`)
+      .bind(...(reply ? [post,reply,post] : []),event,actor.id,reason,date,post,event),
+    db.prepare(`UPDATE reports SET closed=1 WHERE post=? AND closed=0 AND EXISTS
+      (SELECT 1 FROM moderation_events WHERE id=? || ':' || reports.id)`).bind(post,event),
+  ];
+}
+
+export async function ownReports(db,actor) {
+  await requireMember(db,actor);
+  const [history] = await db.batch([db.prepare(`SELECT f.id,f.reason,f.date,f.closed,
+    settled.action,settled.date AS "resolvedAt" FROM reports f ${reportResolutionJoin}
+    WHERE f.reporter=? ORDER BY f.date DESC,f.id DESC LIMIT 100`).bind(actor.id)]);
+  return {reports:history.results};
 }
 
 export async function reviewItem(db, actor, id, data) {
@@ -95,26 +139,9 @@ export async function handleContent(db, actor, post, action, data, store = null)
   const keys = reply ? [reply,post] : [post];
   const visibility = reply ? "id IN (SELECT id FROM public_replies)" : "decision='allow'";
   if (action === "withdraw") {
-    const predicate = match + " AND owner=? AND decision IN ('allow','review','revise')";
-    const withdrawKeys = [...keys, actor.id];
-    const existing = store
-      ? await db.prepare(`SELECT attachment FROM ${table} WHERE ${predicate}`).bind(...withdrawKeys).first()
-      : null;
-    const outcome = await changeDecision(
-      db,
-      actor,
-      table,
-      predicate,
-      withdrawKeys,
-      "withdrawn",
-      "作者已撤回。",
-      { clearAttachment: true }
-    );
-    // 撤回没有恢复路径：数据库状态切换成功后再回收私有桶中的附件对象；
-    // 若对象删除偶发失败，discardAttachment 会记录告警，后续可由孤儿清理脚本补扫。
-    if (existing?.attachment && store) {
-      await discardAttachment(store, reply || post);
-    }
+    const outcome = await changeDecision(db,actor,table,match + " AND owner=? AND decision IN ('allow','review','revise')",
+      [...keys,actor.id],"withdrawn","作者已撤回。",{ clearAttachment: true });
+    if (store) await discardAttachment(store, reply || post);
     return outcome;
   }
   if (action === "hide") {
@@ -122,13 +149,12 @@ export async function handleContent(db, actor, post, action, data, store = null)
     // 下载接口已按 decision='allow' 拒绝访问（返回 404）；
     // 同时自动关闭指向该帖（或其下全部回复）/ 该回复的未处理举报，避免陈旧举报残留（#237-15）。
     const reason = textField(data,"reason",180);
-    const closeReports = db.prepare(`UPDATE reports SET closed=1
-      WHERE closed=0 AND post=? AND (?='' OR reply=?)
-        AND EXISTS (SELECT 1 FROM ${table} WHERE ${match} AND decision='hidden')`)
-      .bind(post,reply,reply,...keys);
-    return changeDecision(db,actor,table,match + " AND " + visibility,keys,"hidden",reason,{
-      extraStatements:[closeReports],
-    });
+    return changeDecision(db,actor,table,match + " AND " + visibility,keys,"hidden",reason,{post,reply});
+  }
+  if (action === "restore") {
+    const reason = textField(data,"reason",180);
+    const publicParent = reply ? " AND " + parentIsPublic : "";
+    return changeDecision(db,actor,table,match + " AND decision='hidden'" + publicParent,keys,"allow",reason,{restore:true});
   }
   if (typeof data.reason!=="string" || !Object.hasOwn(reportReasons,data.reason)) throw new Problem(400,"请选择举报原因。");
   const result = await db.prepare(`${publicReplies}
@@ -137,10 +163,11 @@ export async function handleContent(db, actor, post, action, data, store = null)
     ON CONFLICT(reporter,post,reply) DO NOTHING`)
     .bind(crypto.randomUUID(),post,reply,actor.id,data.reason,new Date().toISOString(),...keys,actor.id).run();
   if (!result.meta.changes) {
-    const prior = await db.prepare("SELECT id FROM reports WHERE reporter=? AND post=? AND reply=?").bind(actor.id,post,reply).first();
+    const prior = await db.prepare("SELECT id,closed FROM reports WHERE reporter=? AND post=? AND reply=?").bind(actor.id,post,reply).first();
     if (!prior) throw new Problem(404,"内容当前不可举报。");
+    return {reported:true,status:prior.closed ? "resolved" : "pending"};
   }
-  return {reported:true};
+  return {reported:true,status:"pending"};
 }
 
 export async function dismissReport(db, actor, id) {

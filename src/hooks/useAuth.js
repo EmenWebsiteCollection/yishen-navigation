@@ -1,28 +1,31 @@
 // src/hooks/useAuth.js
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../services/supabase.js';
-import { createAuthStore } from '../services/auth-store.js';
+import {
+  createAuthSessionStore,
+  isAnonymousAuthEnabled,
+} from '../services/authSessionStore.js';
 
-const allowAnonymous = import.meta.env?.VITE_ANONYMOUS_AUTH_ENABLED !== '0';
-const sharedAuthStore = createAuthStore(supabase.auth, { allowAnonymous });
+const sharedAuthStore = createAuthSessionStore({
+  auth: supabase.auth,
+  anonymousEnabled: isAnonymousAuthEnabled(import.meta?.env),
+});
 
 export function useAuth() {
-  const [authState, setAuthState] = useState(() => sharedAuthStore.getSnapshot());
+  const [snapshot, setSnapshot] = useState(() => sharedAuthStore.getSnapshot());
 
   useEffect(() => {
-    const unsubscribe = sharedAuthStore.subscribe(setAuthState);
-    setAuthState(sharedAuthStore.getSnapshot());
-    sharedAuthStore.ensureInitialized();
-    return unsubscribe;
+    setSnapshot(sharedAuthStore.getSnapshot());
+    return sharedAuthStore.subscribe(setSnapshot);
   }, []);
 
   const refreshAnonymous = useCallback(() => sharedAuthStore.refreshAnonymous(), []);
   const signInAnonymously = useCallback(() => sharedAuthStore.signInAnonymously(), []);
 
   return {
-    user: authState.user,
-    loading: authState.loading,
-    isAnonymous: authState.isAnonymous,
+    user: snapshot.user,
+    loading: snapshot.loading,
+    isAnonymous: snapshot.isAnonymous,
     refreshAnonymous,
     signInAnonymously,
   };

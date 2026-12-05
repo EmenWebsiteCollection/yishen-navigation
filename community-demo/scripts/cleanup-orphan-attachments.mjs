@@ -1,167 +1,144 @@
 #!/usr/bin/env node
 // community-demo/scripts/cleanup-orphan-attachments.mjs
-// Issue #227：巡检并清理社区私有桶（yimen-community-private/attachments/）中无数据库引用的孤儿附件对象。
-// 默认仅输出清理清单（--dry-run），需显式传入 --apply 才会调用对象存储删除接口。
+// 一次性盘点并清理 yimen-community-private/attachments/ 中无数据库引用的孤儿对象（#227）。
+// 默认 dry-run，仅列出孤儿对象；传入 --apply 时才实际删除。
+import { pathToFileURL } from "node:url";
 
-import { readFile } from "node:fs/promises";
-import { createSupabaseObjectStore } from "../server/supabase-store.js";
-import { upstreamFetch, UPSTREAM_DEADLINES_MS } from "../server/upstream.js";
-
-const DEFAULT_PREFIX = "attachments/";
-const DEFAULT_BUCKET = "yimen-community-private";
+const BUCKET = "yimen-community-private";
+const DIRECTORY = "attachments";
 
 /**
- * 纯函数：根据私有桶对象键列表与数据库有效引用 ID 集合，计算孤儿对象键与对应附件 ID。
- * - storedKeys: 对象键数组（可带或不带 `attachments/` 前缀）
- * - referencedIds: 数据库中仍存在且 attachment IS NOT NULL 且 decision <> 'withdrawn' 的帖子/回复 ID 集合
+ * 纯函数：根据存储桶中的对象键列表与数据库仍有效引用的内容 ID 集合，筛出孤儿对象键。
  */
-export function findOrphanAttachmentKeys(storedKeys, referencedIds, prefix = DEFAULT_PREFIX) {
-  const validSet = referencedIds instanceof Set ? referencedIds : new Set(referencedIds || []);
-  const orphans = [];
-
-  for (const rawKey of storedKeys || []) {
-    if (typeof rawKey !== "string" || !rawKey.trim()) continue;
-    const normalized = rawKey.trim();
-    if (prefix && !normalized.startsWith(prefix)) continue;
-
-    const encodedId = prefix ? normalized.slice(prefix.length) : normalized;
-    if (!encodedId || encodedId.endsWith("/")) continue;
-
-    let id = encodedId;
+export function findOrphanAttachmentKeys(storageNames, activeIds) {
+  const active = activeIds instanceof Set ? activeIds : new Set(activeIds);
+  return storageNames.filter((name) => {
+    if (typeof name !== "string" || !name || name.endsWith("/")) return false;
+    let decoded = name;
     try {
-      id = decodeURIComponent(encodedId);
+      decoded = decodeURIComponent(name);
     } catch {
-      id = encodedId;
+      decoded = name;
     }
-
-    if (!validSet.has(id)) {
-      orphans.push({ key: normalized, id });
-    }
-  }
-
-  return orphans;
+    return !active.has(name) && !active.has(decoded);
+  });
 }
 
-async function listSupabaseAttachmentKeys(env, { bucket = DEFAULT_BUCKET, prefix = "attachments" } = {}) {
-  const url = new URL(`/storage/v1/object/list/${bucket}`, env.SUPABASE_URL);
-  const key = env.COMMUNITY_STORAGE_SERVICE_KEY;
-  if (url.protocol !== "https:" || !key) {
-    throw new Error("缺少 SUPABASE_URL（HTTPS）或 COMMUNITY_STORAGE_SERVICE_KEY。");
-  }
-
-  const keys = [];
-  let offset = 0;
+async function listBucketAttachments(supabaseUrl, serviceKey) {
+  const names = [];
   const limit = 100;
+  let offset = 0;
 
-  for (;;) {
-    const { response, data } = await upstreamFetch(
-      url,
-      {
-        method: "POST",
-        headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ prefix, limit, offset, sortBy: { column: "name", order: "asc" } }),
+  while (true) {
+    const url = new URL(`/storage/v1/object/list/${BUCKET}`, supabaseUrl);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "Content-Type": "application/json",
       },
-      {
-        timeoutMs: UPSTREAM_DEADLINES_MS.storageRead,
-        readMode: "json",
-        timeoutMessage: "列举附件存储对象超时。",
-        unavailableMessage: "无法列举附件存储对象。",
-      }
-    );
-
-    if (!response.ok || !Array.isArray(data)) {
-      throw new Error(`列举附件存储失败：HTTP ${response.status}`);
+      body: JSON.stringify({
+        prefix: DIRECTORY,
+        limit,
+        offset,
+        sortBy: { column: "name", order: "asc" },
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`列举存储对象失败: HTTP ${res.status}`);
     }
-
-    for (const item of data) {
-      if (item?.name) keys.push(`${prefix}/${item.name}`);
+    const items = await res.json();
+    if (!Array.isArray(items) || items.length === 0) break;
+    for (const item of items) {
+      if (item?.name) names.push(item.name);
     }
-
-    if (data.length < limit) break;
+    if (items.length < limit) break;
     offset += limit;
   }
 
-  return keys;
+  return names;
 }
 
-function parseCliArgs(argv) {
-  const args = { apply: false, manifest: null };
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
-    if (token === "--apply") args.apply = true;
-    else if (token === "--dry-run") args.apply = false;
-    else if (token === "--manifest" && argv[i + 1]) {
-      args.manifest = argv[i + 1];
-      i += 1;
-    }
-  }
-  return args;
-}
-
-async function runCli() {
-  const args = parseCliArgs(process.argv.slice(2));
-  let storedKeys = [];
-  let referencedIds = [];
-
-  if (args.manifest) {
-    const raw = await readFile(args.manifest, "utf8");
-    const parsed = JSON.parse(raw);
-    referencedIds = Array.isArray(parsed.referencedIds) ? parsed.referencedIds : [];
-    storedKeys = Array.isArray(parsed.storedKeys)
-      ? parsed.storedKeys
-      : await listSupabaseAttachmentKeys(process.env);
-  } else {
-    console.error(
-      "用法: node community-demo/scripts/cleanup-orphan-attachments.mjs --manifest <清单.json> [--dry-run|--apply]\n" +
-      "清单 JSON 格式: {\"referencedIds\": [\"p-...\", \"r-...\"], \"storedKeys\": [\"attachments/p-...\"]（可选，省略则从 Supabase 私有桶在线列举）}"
-    );
-    process.exitCode = 2;
-    return;
-  }
-
-  const orphans = findOrphanAttachmentKeys(storedKeys, referencedIds);
-  console.log(
-    JSON.stringify(
-      {
-        mode: args.apply ? "apply" : "dry-run",
-        totalStored: storedKeys.length,
-        totalReferenced: referencedIds.length,
-        orphanCount: orphans.length,
-        orphans: orphans.map((item) => item.key),
-      },
-      null,
-      2
-    )
-  );
-
-  if (!args.apply || orphans.length === 0) return;
-
-  const store = createSupabaseObjectStore(process.env, "attachments");
+async function deleteBucketAttachments(supabaseUrl, serviceKey, orphanNames) {
+  const batchSize = 50;
   let deleted = 0;
-  let failed = 0;
-
-  for (const item of orphans) {
-    try {
-      await store.delete(item.id);
-      deleted += 1;
-    } catch (error) {
-      failed += 1;
-      console.error(`清理失败 ${item.key}: ${error?.message || error}`);
+  for (let i = 0; i < orphanNames.length; i += batchSize) {
+    const chunk = orphanNames.slice(i, i + batchSize);
+    const prefixes = chunk.map((name) => `${DIRECTORY}/${name}`);
+    const url = new URL(`/storage/v1/object/${BUCKET}`, supabaseUrl);
+    const res = await fetch(url, {
+      method: "DELETE",
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ prefixes }),
+    });
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`删除孤儿对象失败: HTTP ${res.status}`);
     }
+    deleted += chunk.length;
   }
-
-  console.log(`清理完成：成功 ${deleted} 个，失败 ${failed} 个。`);
-  if (failed > 0) process.exitCode = 1;
+  return deleted;
 }
 
-const isMain = process.argv[1] && new URL(`file://${process.argv[1]}`).href === import.meta.url;
-if (isMain) {
-  runCli().catch((error) => {
-    console.error(error?.message || error);
-    process.exitCode = 1;
+async function main() {
+  const apply = process.argv.includes("--apply");
+  const includeHidden = process.argv.includes("--include-hidden");
+  const databaseUrl = process.env.DATABASE_URL;
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const serviceKey = process.env.COMMUNITY_STORAGE_SERVICE_KEY;
+
+  if (!databaseUrl || !supabaseUrl || !serviceKey) {
+    console.error("缺少必要环境变量：DATABASE_URL、SUPABASE_URL、COMMUNITY_STORAGE_SERVICE_KEY");
+    process.exit(1);
+  }
+
+  const { default: postgres } = await import("postgres");
+  const sql = postgres(databaseUrl, { prepare: false });
+  try {
+    const decisions = includeHidden
+      ? ["allow", "review", "revise"]
+      : ["allow", "review", "revise", "hidden"];
+
+    const [postRows, replyRows] = await Promise.all([
+      sql`SELECT id FROM yimen_community.posts WHERE attachment IS NOT NULL AND decision = ANY(${decisions})`,
+      sql`SELECT id FROM yimen_community.replies WHERE attachment IS NOT NULL AND decision = ANY(${decisions})`,
+    ]);
+
+    const activeIds = new Set([
+      ...postRows.map((row) => row.id),
+      ...replyRows.map((row) => row.id),
+    ]);
+    const storageNames = await listBucketAttachments(supabaseUrl, serviceKey);
+    const orphans = findOrphanAttachmentKeys(storageNames, activeIds);
+
+    console.log(`存储桶对象总数: ${storageNames.length}`);
+    console.log(`数据库有效引用数: ${activeIds.size}`);
+    console.log(`孤儿对象数: ${orphans.length}`);
+    for (const name of orphans) {
+      console.log(`  - ${DIRECTORY}/${name}`);
+    }
+
+    if (!apply) {
+      console.log("当前为 dry-run 模式，未执行删除。确认后请加 --apply 运行。");
+      return;
+    }
+
+    if (orphans.length > 0) {
+      const deleted = await deleteBucketAttachments(supabaseUrl, serviceKey, orphans);
+      console.log(`已删除 ${deleted} 个孤儿对象。`);
+    }
+  } finally {
+    await sql.end();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(err.message || err);
+    process.exit(1);
   });
 }

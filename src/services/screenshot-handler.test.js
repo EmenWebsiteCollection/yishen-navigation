@@ -1,198 +1,181 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import screenshot, { createScreenshotHandler } from '../../workers/functions/screenshot.mjs';
-import { getStore, setClock, setEnv } from '../../workers/lib/blobs.mjs';
 import {
   buildScreenshotCacheKey,
-  legacyScreenshotCacheKey,
-  normalizeScreenshotUrl,
-} from '../../workers/lib/screenshot-cache.mjs';
+  CACHE_TTL_MS,
+  CACHE_TTL_SECONDS,
+  createScreenshotHandler,
+  normalizeCacheTarget,
+  sanitizeScreenshotPayload,
+} from '../../workers/functions/screenshot.mjs';
+import { getStore, setEnv } from '../../workers/lib/blobs.mjs';
 
-test('截图代理冷缓存与热缓存返回一致的最小化白名单响应且不泄露原始 URL 键名', async (t) => {
-  setEnv({});
-  setClock(() => Date.now());
-  const target = 'https://8.8.8.8/screenshot-regression?page=2';
-  const v2Key = await buildScreenshotCacheKey(target);
-  const store = getStore('screenshots');
-  await store.delete(v2Key);
-  t.after(() => store.delete(v2Key));
+test('截图缓存键规范化且不携带原始 URL，保留路径与查询参数区分', async () => {
+  assert.equal(
+    normalizeCacheTarget('HTTPS://Example.COM:443/path?a=1#section'),
+    'https://example.com/path?a=1'
+  );
+  const keyA = await buildScreenshotCacheKey('https://8.8.8.8/page?id=1#top');
+  const keyB = await buildScreenshotCacheKey('HTTPS://8.8.8.8:443/page?id=1#bottom');
+  const keyC = await buildScreenshotCacheKey('https://8.8.8.8/page?id=2');
 
-  const upstream = {
-    status: 'success',
-    data: {
-      screenshot: { url: 'https://example.invalid/shot.png', width: 1280, height: 720, type: 'png' },
-      title: '示例站点',
-      url: target,
-      headers: { 'set-cookie': 'secret=1' },
-    },
-    extra: '应被白名单裁掉的第三方扩展字段',
-  };
-  let calls = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
-    calls++;
-    return Response.json(upstream);
-  });
-
-  const request = () => new Request(`https://worker.invalid/screenshot?url=${encodeURIComponent(target)}`);
-  const cold = await screenshot(request());
-  const warm = await screenshot(request());
-  assert.equal(cold.status, 200);
-  assert.equal(warm.status, 200);
-
-  const expectedMinimal = {
-    status: 'success',
-    data: {
-      screenshot: { url: 'https://example.invalid/shot.png', width: 1280, height: 720, type: 'png' },
-      title: '示例站点',
-      url: target,
-    },
-  };
-  assert.deepEqual(await cold.json(), { cached: false, ...expectedMinimal });
-  assert.deepEqual(await warm.json(), { cached: true, ...expectedMinimal });
-  assert.equal(calls, 1);
-
-  // 缓存键不可读且不含明文输入 URL
-  assert.equal(v2Key.includes('8.8.8.8'), false);
-  assert.equal(v2Key.includes('page=2'), false);
-  assert.ok(store.keys().includes(v2Key));
-  // 内存缓存中保存的 JSON 也不含被裁剪字段
-  const stored = await store.get(v2Key, { type: 'json' });
-  assert.equal('headers' in stored.data.data, false);
-  assert.equal('extra' in stored.data, false);
+  assert.equal(keyA, keyB);
+  assert.notEqual(keyA, keyC);
+  assert.match(keyA, /^shot:v2:[0-9a-f]{64}$/);
+  assert.equal(keyA.includes('8.8.8.8'), false);
+  assert.equal(keyA.includes('page'), false);
 });
 
-test('Issue #255：可控时钟验证内存后备存储与持久 KV 均真实过期并清理', async (t) => {
-  let nowMs = 1_700_000_000_000;
-  const now = () => nowMs;
-  setClock(now);
-  t.after(() => {
-    setEnv({});
-    setClock(() => Date.now());
+test('截图响应白名单只保留展示所需最小字段', () => {
+  const sanitized = sanitizeScreenshotPayload({
+    status: 'success',
+    data: {
+      screenshot: { url: 'https://example.invalid/shot.png', width: 1280, height: 720, type: 'png', extraSecret: 'drop' },
+      headers: { 'set-cookie': 'secret' },
+      author: 'drop',
+    },
+    extra: '应被剥离',
   });
-
-  const ttlMs = 60_000;
-  const handler = createScreenshotHandler({ now, ttlMs });
-  const target = 'https://8.8.8.8/expiry-check';
-  let calls = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
-    calls++;
-    return Response.json({
-      status: 'success',
-      data: { screenshot: { url: `https://example.invalid/shot-${calls}.png` } },
-    });
+  assert.deepEqual(sanitized, {
+    status: 'success',
+    data: {
+      screenshot: { url: 'https://example.invalid/shot.png', width: 1280, height: 720, type: 'png' },
+    },
   });
+});
 
-  // 1) 内存后备存储
+test('内存后备存储：保留期内复用白名单缓存，到期后显式清理并重新抓取', async (t) => {
   setEnv({});
-  const memStore = getStore('screenshots');
-  const v2Key = await buildScreenshotCacheKey(target);
-  await memStore.delete(v2Key);
+  let currentTime = 1_700_000_000_000;
+  const target = 'https://8.8.8.8/screenshot-memory-contract';
+  const cacheKey = await buildScreenshotCacheKey(target);
+  const store = getStore('screenshots');
+  await store.delete(cacheKey);
+  t.after(() => store.delete(cacheKey));
 
-  const r1 = await handler(new Request(`https://worker.invalid/screenshot?url=${encodeURIComponent(target)}`));
-  assert.equal((await r1.json()).cached, false);
-  const r2 = await handler(new Request(`https://worker.invalid/screenshot?url=${encodeURIComponent(target)}`));
-  assert.equal((await r2.json()).cached, true);
+  let calls = 0;
+  const handler = createScreenshotHandler({
+    now: () => currentTime,
+    fetchImpl: async () => {
+      calls++;
+      return Response.json({
+        status: 'success',
+        data: { screenshot: { url: `https://example.invalid/shot-${calls}.png` } },
+        extra: '不应落盘',
+      });
+    },
+  });
+
+  const req = () => new Request(`https://worker.invalid/screenshot?url=${encodeURIComponent(target)}`);
+
+  const cold = await handler(req());
+  assert.equal(cold.status, 200);
+  assert.deepEqual(await cold.json(), {
+    status: 'success',
+    data: { screenshot: { url: 'https://example.invalid/shot-1.png' } },
+    cached: false,
+  });
+
+  // 保留期内命中缓存
+  currentTime += 60_000;
+  const warm = await handler(req());
+  assert.equal(warm.status, 200);
+  assert.deepEqual(await warm.json(), {
+    status: 'success',
+    data: { screenshot: { url: 'https://example.invalid/shot-1.png' } },
+    cached: true,
+  });
   assert.equal(calls, 1);
 
-  // 推进时钟至过期后，purgeExpired 真实删除并触发回源
-  nowMs += ttlMs + 1;
-  assert.ok(memStore.purgeExpired(nowMs) >= 1);
-  assert.equal(memStore.keys().includes(v2Key), false);
-  const r3 = await handler(new Request(`https://worker.invalid/screenshot?url=${encodeURIComponent(target)}`));
-  assert.equal((await r3.json()).cached, false);
+  // 验证落盘元数据带有真实 TTL 且不含 extra
+  const meta = await store.getMetadata(cacheKey);
+  assert.equal(meta?.metadata?.ttlSeconds, CACHE_TTL_SECONDS);
+  const rawStored = await store.get(cacheKey, { type: 'json' });
+  assert.equal('extra' in rawStored.data, false);
+
+  // 超过 TTL 后应清理旧缓存并重新回源
+  currentTime += CACHE_TTL_MS;
+  const refreshed = await handler(req());
+  assert.equal(refreshed.status, 200);
+  assert.deepEqual(await refreshed.json(), {
+    status: 'success',
+    data: { screenshot: { url: 'https://example.invalid/shot-2.png' } },
+    cached: false,
+  });
+  assert.equal(calls, 2);
+});
+
+test('持久 KV 存储：写入带 expirationTtl，过期时显式 delete，并清理旧版明文键', async () => {
+  const kvBacking = new Map();
+  const putParams = [];
+  const deletedKeys = [];
+
+  const fakeKv = {
+    async get(key) {
+      return kvBacking.has(key) ? kvBacking.get(key) : null;
+    },
+    async put(key, value, params) {
+      putParams.push({ key, params });
+      kvBacking.set(key, value);
+    },
+    async delete(key) {
+      deletedKeys.push(key);
+      kvBacking.delete(key);
+    },
+  };
+
+  setEnv({ CACHE: fakeKv });
+
+  let currentTime = 1_700_000_000_000;
+  const target = 'https://8.8.8.8/screenshot-kv-contract';
+  const legacyKey = `shot:${target}`;
+  const v2Key = await buildScreenshotCacheKey(target);
+
+  // 预置旧版明文缓存记录
+  await getStore('screenshots').set(legacyKey, JSON.stringify({
+    fetchedAt: currentTime,
+    data: { status: 'success', data: { screenshot: { url: 'https://example.invalid/legacy.png' } } },
+  }));
+
+  let calls = 0;
+  const handler = createScreenshotHandler({
+    now: () => currentTime,
+    fetchImpl: async () => {
+      calls++;
+      return Response.json({
+        status: 'success',
+        data: { screenshot: { url: `https://example.invalid/kv-${calls}.png` } },
+        leaked: 'strip-me',
+      });
+    },
+  });
+
+  const req = () => new Request(`https://worker.invalid/screenshot?url=${encodeURIComponent(target)}`);
+
+  // 首次访问不应复用旧版明文键，且应清理旧键并写入带 expirationTtl 的 v2 键
+  const res1 = await handler(req());
+  assert.equal(res1.status, 200);
+  assert.deepEqual(await res1.json(), {
+    status: 'success',
+    data: { screenshot: { url: 'https://example.invalid/kv-1.png' } },
+    cached: false,
+  });
+  assert.equal(deletedKeys.includes(`screenshots:${legacyKey}`), true);
+  assert.equal(kvBacking.has(`screenshots:${legacyKey}`), false);
+  const v2Put = putParams.find((p) => p.key === `screenshots:${v2Key}`);
+  assert.equal(v2Put?.params?.expirationTtl, CACHE_TTL_SECONDS);
+
+  // 推进时钟超过 TTL：读取时触发显式 delete 并回源
+  currentTime += CACHE_TTL_MS + 1;
+  const res2 = await handler(req());
+  assert.equal(res2.status, 200);
+  assert.deepEqual(await res2.json(), {
+    status: 'success',
+    data: { screenshot: { url: 'https://example.invalid/kv-2.png' } },
+    cached: false,
+  });
+  assert.equal(deletedKeys.includes(`screenshots:${v2Key}`), true);
   assert.equal(calls, 2);
 
-  // 2) 模拟持久 KV 存储：写入携带 expirationTtl，过期读取触发真实 kv.delete
-  const kvMap = new Map();
-  const kvPutMeta = [];
-  const kvDeletes = [];
-  const mockKv = {
-    async get(k) { return kvMap.has(k) ? kvMap.get(k) : null; },
-    async put(k, v, params) {
-      kvMap.set(k, v);
-      kvPutMeta.push({ k, params });
-    },
-    async delete(k) {
-      kvDeletes.push(k);
-      kvMap.delete(k);
-    },
-  };
-  setEnv({ CACHE: mockKv });
-
-  const kv1 = await handler(new Request(`https://worker.invalid/screenshot?url=${encodeURIComponent(target)}`));
-  assert.equal((await kv1.json()).cached, false);
-  assert.equal(kvPutMeta.at(-1)?.params?.expirationTtl, 60);
-
-  nowMs += ttlMs + 1;
-  const kvStore = getStore('screenshots');
-  assert.equal(await kvStore.get(v2Key, { type: 'json' }), null);
-  assert.ok(kvDeletes.includes(`screenshots:${v2Key}`));
-  assert.equal(kvMap.has(`screenshots:${v2Key}`), false);
-});
-
-test('Issue #255：旧明文缓存迁移不延长原保留时长，且立即删除明文旧键', async (t) => {
-  let nowMs = 1_700_100_000_000;
-  const now = () => nowMs;
-  setClock(now);
   setEnv({});
-  t.after(() => setClock(() => Date.now()));
-
-  const ttlMs = 100_000;
-  const handler = createScreenshotHandler({ now, ttlMs });
-  const target = 'https://8.8.8.8/legacy-migrate';
-  const legacyKey = legacyScreenshotCacheKey(target);
-  const v2Key = await buildScreenshotCacheKey(target);
-  const store = getStore('screenshots');
-  await store.delete(legacyKey);
-  await store.delete(v2Key);
-
-  // 写入 70 秒前的旧格式缓存（只剩 30 秒寿命，且含多余字段）
-  await store.set(
-    legacyKey,
-    JSON.stringify({
-      fetchedAt: nowMs - 70_000,
-      data: {
-        status: 'success',
-        data: { screenshot: { url: 'https://example.invalid/legacy.png' }, leaked: 'bad' },
-      },
-    })
-  );
-
-  let fetchCalls = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
-    fetchCalls++;
-    return Response.json({
-      status: 'success',
-      data: { screenshot: { url: 'https://example.invalid/fresh.png' } },
-    });
-  });
-
-  // 命中旧缓存 → 迁移到 v2 键、删除旧键、裁掉多余字段、不触发回源
-  const migrated = await handler(new Request(`https://worker.invalid/screenshot?url=${encodeURIComponent(target)}`));
-  const migratedBody = await migrated.json();
-  assert.equal(migratedBody.cached, true);
-  assert.equal(migratedBody.data.screenshot.url, 'https://example.invalid/legacy.png');
-  assert.equal('leaked' in migratedBody.data, false);
-  assert.equal(fetchCalls, 0);
-  assert.equal(await store.get(legacyKey, { type: 'json' }), null);
-
-  // 经过 31 秒（超过原剩余的 30 秒，但远小于完整 100 秒 TTL）→ 必须过期，不可延长保留
-  nowMs += 31_000;
-  const afterExpiry = await handler(new Request(`https://worker.invalid/screenshot?url=${encodeURIComponent(target)}`));
-  const freshBody = await afterExpiry.json();
-  assert.equal(freshBody.cached, false);
-  assert.equal(freshBody.data.screenshot.url, 'https://example.invalid/fresh.png');
-  assert.equal(fetchCalls, 1);
-});
-
-test('Issue #255：URL 规范化折叠大小写/默认端口/hash，但保留不同查询参数区分', async () => {
-  assert.equal(
-    normalizeScreenshotUrl('HTTPS://EXAMPLE.COM:443/a/b?x=1#top'),
-    'https://example.com/a/b?x=1'
-  );
-  const k1 = await buildScreenshotCacheKey('https://example.com/p?id=1');
-  const k2 = await buildScreenshotCacheKey('https://example.com/p?id=2');
-  const k3 = await buildScreenshotCacheKey('HTTPS://EXAMPLE.COM:443/p?id=1#sec');
-  assert.notEqual(k1, k2);
-  assert.equal(k1, k3);
 });
