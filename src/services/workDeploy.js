@@ -8,6 +8,7 @@
 import JSZip from 'jszip';
 import { supabase } from './supabase.js';
 import { assertCanDeployWork } from './work-visibility-logic.js';
+import { canMaintainWork } from './workMaintainers.js';
 
 const BUCKET = 'work_deploys';
 const MAX_ZIP_MB = 50;
@@ -97,7 +98,7 @@ export async function uploadWorkDeploy(workId, file, userId) {
   if (!workId) throw new Error('缺少作品 ID');
   validateDeployFile(file);
 
-  // 权限：仅作品作者（或管理员）可上传部署；私密作品禁止上传公开静态预览（#237-01）
+  // 权限：仅作品作者、共同维护者（或管理员）可上传部署；私密作品禁止上传公开静态预览（#237-01）
   const { data: work, error: workErr } = await supabase
     .from('works')
     .select('id, user_id, deploy_url, visibility')
@@ -105,7 +106,9 @@ export async function uploadWorkDeploy(workId, file, userId) {
     .maybeSingle();
   if (workErr) throw workErr;
   if (!work) throw new Error('作品不存在');
-  if (work.user_id !== userId) throw new Error('只有作品作者可以上传部署文件');
+  if (work.user_id !== userId && !(await canMaintainWork(workId))) {
+    throw new Error('只有作品作者或维护者可以上传部署文件');
+  }
   assertCanDeployWork(work);
 
   // 解压 + 收集
@@ -143,7 +146,9 @@ export async function deleteWorkDeploy(workId, userId) {
     .maybeSingle();
   if (workErr) throw workErr;
   if (!work) throw new Error('作品不存在');
-  if (work.user_id !== userId) throw new Error('只有作品作者可以删除部署');
+  if (work.user_id !== userId && !(await canMaintainWork(workId))) {
+    throw new Error('只有作品作者或维护者可以删除部署');
+  }
 
   const { data: list, error: listErr } = await supabase.storage.from(BUCKET).list(workId, { limit: 500 });
   if (listErr) throw listErr;
