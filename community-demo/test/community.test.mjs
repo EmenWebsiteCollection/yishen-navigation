@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { createLocalDatabase as database } from "../dev/local-db.mjs";
 import { createObjectStore } from "../dev/object-store.mjs";
 import { api } from "../server/api.js";
+import { activityLock, registrationMutation } from "../server/activities.js";
 import { moderate, moderatePublication } from "../server/moderate.js";
 import { snapshot } from "../server/storage.js";
 import { attachmentLimit } from "../shared/content.js";
@@ -173,6 +174,103 @@ test("活动并发报名不超卖，取消释放名额，手机核验和开始�
   assert.equal((await c(list)).data.items[0].phoneVerified,false);
   assert.equal((await a(endpoint+"/"+id+"/withdraw",{})).status,200);
   assert.equal((await b(route)).status,404);
+});
+
+test("活动名额的计数与写入在 db.batch 里串行判定，同一批次的两条报名只成交一条",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"race_a"), b=client(env,"race_b");
+  for (const member of [a,b]) await enroll(reviewer,member);
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=(await a()).data.user.id;
+  const created=await a(endpoint,{type:"activity",title:"名额串行验证",body:"验证同一个事务里的名额判定。",token:"race-one",
+    capacity:1,startsAt:new Date(Date.now()+3600_000).toISOString()});
+  assert.equal(created.status,201,JSON.stringify(created.data));
+  const id=created.data.id, at=new Date().toISOString();
+  const first={id:(await a()).data.user.id,pilotMentor:false};
+  const second={id:(await b()).data.user.id,pilotMentor:false};
+  // 本机 sqlite 是同步的，db.batch 就是一个事务、语句按顺序执行；生产里 D1 的 batch 同样串行，
+  // Postgres 侧再由 activityLock 的 UPDATE 行锁把跨请求的两个批次排成先后。这里把两次报名放进
+  // 同一批次，验证「计数 → 写入」的条件本身足以挡住超卖，不需要另造假异步。
+  await env.DB.batch([
+    activityLock(env.DB,id),registrationMutation(env.DB,first,id,true,at),
+    activityLock(env.DB,id),registrationMutation(env.DB,second,id,true,at),
+  ]);
+  const [{results}]=await env.DB.batch([
+    env.DB.prepare("SELECT owner FROM activity_registrations WHERE activity=?").bind(id),
+  ]);
+  assert.deepEqual(results.map(row=>row.owner),[first.id]);
+});
+
+test("活动列表按开始时间游标翻页，非公开活动不进列表",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"page_a");
+  await enroll(reviewer,a);
+  const owner=(await a()).data.user.id, base=Date.now()+3600_000;
+  const startsAt=index=>new Date(base+index*60_000).toISOString();
+  const statements=[];
+  const add=(id,index,{circle=null,decision="allow"}={})=>{
+    statements.push(env.DB.prepare(`INSERT INTO posts(id,type,title,owner,author,author_name,date,body,circle,decision)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(id,"activity","分页活动"+index,owner,"同学·page","同学·page",
+      startsAt(index),"分页样本。",circle,decision));
+    statements.push(env.DB.prepare("INSERT INTO activities(post,starts_at,capacity) VALUES(?,?,2)")
+      .bind(id,startsAt(index)));
+  };
+  for (let index=0;index<21;index++) add("p-page-"+String(index).padStart(2,"0"),index);
+  add("p-page-withdrawn",5,{decision:"withdrawn"});
+  add("p-page-circle",6,{circle:"ai"});
+  await env.DB.batch(statements);
+  const expected=Array.from({length:21},(_,index)=>startsAt(20-index));
+  const first=await a(root+"/activities");
+  assert.equal(first.status,200);
+  assert.equal(first.data.items.length,20);
+  assert.deepEqual(first.data.items.map(row=>row.startsAt),expected.slice(0,20));
+  assert.ok(!first.data.items.some(row=>["p-page-withdrawn","p-page-circle"].includes(row.id)));
+  assert.ok(first.data.cursor);
+  const second=await a(root+"/activities?cursor="+encodeURIComponent(first.data.cursor));
+  assert.deepEqual(second.data.items.map(row=>row.startsAt),[expected[20]]);
+  assert.equal(second.data.cursor,null);
+  assert.equal((await a(root+"/activities?cursor="+encodeURIComponent('"bad"'))).status,400);
+});
+
+test("停用成员不再占用活动名额，失败提示按活动状态区分",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"seat_a"), b=client(env,"seat_b"), c=client(env,"seat_c");
+  for (const member of [a,b,c]) await enroll(reviewer,member);
+  const owner=(await a()).data.user.id, bId=(await b()).data.user.id, cId=(await c()).data.user.id;
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=[owner,bId,cId].join(",");
+  const list=root+"/activities", future=()=>new Date(Date.now()+3600_000).toISOString();
+  const created=await a(endpoint,{type:"activity",title:"实验室开放日",body:"参观实验室并听公开讲座。",token:"seat-one",
+    capacity:1,startsAt:future()});
+  assert.equal(created.status,201,JSON.stringify(created.data));
+  const id=created.data.id, route=list+"/"+id, signup=route+"/registration";
+  assert.equal((await b(signup,{registered:true})).status,200);
+  const full=await c(signup,{registered:true});
+  assert.equal(full.status,409);
+  assert.match(full.data.error,/名额已满/);
+  // 停用占位成员：报名行保留，但不再计入名额，其他成员可以报名。
+  assert.equal((await reviewer(root+"/invite",{action:"suspend",account:bId})).status,200);
+  assert.equal((await a(route)).data.registered,0);
+  const seated=await c(signup,{registered:true});
+  assert.equal(seated.status,200,JSON.stringify(seated.data));
+  assert.equal(seated.data.registered,1);
+  const kept=await env.DB.prepare("SELECT COUNT(*) AS total FROM activity_registrations WHERE activity=?")
+    .bind(id).first();
+  assert.equal(Number(kept.total),2);
+  // 已开始与已撤回给出各自的提示，不再一律报「名额已满」。
+  await env.DB.prepare("UPDATE activities SET starts_at=? WHERE post=?")
+    .bind("2000-01-01T00:00:00.000Z",id).run();
+  const started=await a(signup,{registered:true});
+  assert.equal(started.status,409);
+  assert.match(started.data.error,/活动已开始/);
+  const cancelStarted=await c(signup,{registered:false});
+  assert.equal(cancelStarted.status,409);
+  assert.match(cancelStarted.data.error,/活动已开始/);
+  const second=await a(endpoint,{type:"activity",title:"线上答疑",body:"交流公开文献和组会经验。",token:"seat-two",
+    capacity:2,startsAt:future()});
+  assert.equal(second.status,201,JSON.stringify(second.data));
+  assert.equal((await a(endpoint+"/"+second.data.id+"/withdraw",{})).status,200);
+  const withdrawn=await c(list+"/"+second.data.id+"/registration",{registered:true});
+  assert.equal(withdrawn.status,409);
+  assert.match(withdrawn.data.error,/已撤回/);
 });
 test("审核员可批量查询和处理邀请，失败项目不会覆盖已有邀请",async ()=>{
   const env={...reviewerEnv(),COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1"};

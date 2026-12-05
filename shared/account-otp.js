@@ -16,6 +16,15 @@ export function normalizeOtpContact(channel, raw) {
     && !email.endsWith('.local') ? email : '';
 }
 
+// 主站「账号安全」与社区活动发布共用的手机核验判据：auth.users 里该通道的联系方式
+// 规范化后非空，且对应通道的 confirmed_at 已写入。绑定接口写的是 phone + phone_confirm，
+// Supabase 会同时置上 phone_confirmed_at；旧账号与切站时间等额外判断仍留在主站服务端。
+export function confirmedOtpContact(user, channel) {
+  const contact = normalizeOtpContact(channel, user?.[channel]);
+  if (!contact || !user?.[channel + '_confirmed_at']) return '';
+  return contact;
+}
+
 export function maskOtpContact(channel, raw) {
   const contact = normalizeOtpContact(channel, raw);
   if (!contact) return '';

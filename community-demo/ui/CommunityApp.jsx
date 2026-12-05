@@ -11,6 +11,7 @@ import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLo
 import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
+import { TopicBoard } from './TopicCollection.jsx';
 import { ActivityBoard, ActivityRegistration } from './Activities.jsx';
 import { communityWorkId } from '../../shared/community-work.js';
 

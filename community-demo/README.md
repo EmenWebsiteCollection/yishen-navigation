@@ -18,6 +18,11 @@
 - 审核通过后，邀请自动出现在申请人的「加入试点」页面。审核员在「身份核验 → 最近处理 → 站内邀请记录」查看发放、续领、接受和撤销记录。到期后可重发同一份邀请，当前仍有效的邀请保留原期限。
 - 「活动招募」让已验证手机号的试点成员发起全社区活动，并从原帖报名或取消。已开始的活动停止报名，名额按成功登记计算。正式环境启用前，由数据库组评审[活动报名迁移](../supabase/migrations/20261204000300_community_activity_registrations.sql)。
 
+### 活动报名的两条口径
+
+- **手机核验**：服务端读 Supabase Auth 的 `auth.users.phone` 与 `phone_confirmed_at`，判据与主站「账号安全」页同一处代码（`shared/account-otp.js` 的 `confirmedOtpContact`）。绑定接口写的是 `phone` + `phone_confirm`，GoTrue 随之置上 `phone_confirmed_at`，所以两处看到的是同一个字段。旧账号是否算已验证（切站前的联系方式、`yimen_verified_contacts` 标记）仍由主站服务端判断，社区只取「已确认的手机号」这一步。
+- **名额**：只统计仍在有效期内的成员。成员被停用（`verified_at` 置空）或邀请过期后，报名行原样保留，本人恢复资格后依旧有效，但不再占用名额；因此停用成员不会把名额永久卡死。计数与写入在同一事务里完成，先 `UPDATE activities` 取行锁再判断 `count < capacity`，重复提交由 `PRIMARY KEY(activity,owner)` 与 `ON CONFLICT` 兜住。
+
 ## 本机运行
 
 社区列表服务端接口支持 `GET /api/community/posts?view=all&sort=active&limit=20`。显式传入 `view` 启用新查询，可带 `q`、`circle` 和上次返回的 `cursor`。搜索响应在 `matches` 中提供命中的回复编号。稀疏搜索可能返回空页与续页游标，只有游标为空时才已查完。原接口参数保持兼容。首页重点和回复提醒可分别读取 `/api/community/feed/highlights` 和 `/api/community/feed/replies`。
