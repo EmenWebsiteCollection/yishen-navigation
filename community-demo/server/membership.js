@@ -205,12 +205,19 @@ export async function confirmCode(db, actor, data) {
   if (!/^[A-F0-9]{16}$/.test(code)) throw new Problem(400, "请填入收到的 16 位邀请码。");
   const codeHash = await digest(actor.id + ":" + code);
   const now = Date.now();
-  const updated = await db.prepare(`UPDATE pilot_members SET
-    code_hash=CASE WHEN code_hash=? OR attempts>=4 THEN NULL ELSE code_hash END,
-    attempts=attempts+1,verified_at=CASE WHEN code_hash=? THEN CAST(? AS bigint) ELSE NULL END
-    WHERE owner=? AND code_hash IS NOT NULL AND code_expires>? RETURNING verified_at`)
-    .bind(codeHash,codeHash,now,actor.id,now).first();
-  if (!updated?.verified_at) {
+  const activeCode = "owner=? AND code_hash IS NOT NULL AND code_expires>?";
+  // 审批前发出的邀请码在审批后兑换时，同一事务内记一次站内邀请已领取（#212）。
+  const [,accepted] = await db.batch([
+    db.prepare(`INSERT INTO moderation_events(id,target,actor,action,reason,date)
+      SELECT ?,application_invite,owner,'identity_invite_accepted','申请人使用原邀请链接加入',?
+      FROM pilot_members WHERE ${activeCode} AND code_hash=? AND application_invite IS NOT NULL`)
+      .bind(crypto.randomUUID(),new Date(now).toISOString(),actor.id,now,codeHash),
+    db.prepare(`UPDATE pilot_members SET
+      code_hash=CASE WHEN code_hash=? OR attempts>=4 THEN NULL ELSE code_hash END,
+      attempts=attempts+1,verified_at=CASE WHEN code_hash=? THEN CAST(? AS bigint) ELSE NULL END
+      WHERE ${activeCode} RETURNING verified_at`).bind(codeHash,codeHash,now,actor.id,now),
+  ]);
+  if (!accepted.results[0]?.verified_at) {
     const invite = await db.prepare(`SELECT code_expires AS "expiresAt",attempts,code_hash IS NOT NULL AS "activeCode"
       FROM pilot_members WHERE owner=?`).bind(actor.id).first();
     if (invite?.expiresAt > 0 && invite.expiresAt <= now) throw new Problem(422,"邀请已过期，请联系审核员换发邀请。");
