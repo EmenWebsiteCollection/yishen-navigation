@@ -4,8 +4,9 @@ import { navigationAccountSettings, navigationPasswordRecovery } from "../shared
 import {normalizeOtpContact, otpChannels, otpSent, otpUnavailable} from "../../shared/account-otp.js";
 import { formatJoinCode, formatUid, invitationTarget } from "../../shared/account-numbers.js";
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
-import { PendingQueue, ReportsQueue } from "./ReviewQueues.jsx";
+import { PendingQueue, ProcessedReports, ReportsQueue } from "./ReviewQueues.jsx";
 import { IdentityReviewQueue } from "./IdentityApplications.jsx";
+import { BatchInvitations } from "./BatchInvitations.jsx";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   const href = safeWebUrl(resource?.url);
@@ -188,16 +189,42 @@ function MyPosts({ notices, revise, withdraw, openPost }) {
     </div>;
 }
 
-export function ActivityDialog({ state, close, openPost, revise, withdraw }) {
+function MyReports({ request }) {
+  const [records,setRecords] = useState(null);
+  const [error,setError] = useState("");
+  const [attempt,setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    request("/api/community/reports/mine",undefined,controller.signal)
+      .then(data => { if (!controller.signal.aborted) setRecords(data.reports); })
+      .catch(cause => { if (!controller.signal.aborted) setError(cause.message); });
+    return () => controller.abort();
+  }, [attempt,request]);
+  if (error) return <><FormStatus error={error}/><Button onClick={() => {
+    setError(""); setAttempt(attempt+1);
+  }}>重试</Button></>;
+  if (!records) return <p role="status">正在加载举报记录…</p>;
+  if (!records.length) return <p className="ym-co-muted">你还没有提交过举报。</p>;
+  return <div className="ym-co-queue">{records.map(item => <section className="ym-co-queue-item" key={item.id}>
+    <h3>{reportReasons[item.reason] || "内容举报"}</h3>
+    <p>{item.closed ? item.action === "report_hidden" ? "已处理，内容已下架" : "已处理" : "等待审核员处理"}</p>
+    <small>提交于 {item.date?.replace("T"," ").slice(0,16)}</small>
+    {item.resolvedAt && <p className="ym-co-muted">处理于 {item.resolvedAt.replace("T"," ").slice(0,16)}</p>}
+  </section>)}</div>;
+}
+
+export function ActivityDialog({ state, close, openPost, revise, withdraw, request }) {
   const [view, setView] = useState("replies");
   return <Dialog title="我的动态" close={close}>
     <div className="ym-co-activity-switch" role="group" aria-label="动态类型">
       <button type="button" className="ym-co-secondary" aria-pressed={view === "replies"} onClick={() => setView("replies")}>回复我的</button>
       <button type="button" className="ym-co-secondary" aria-pressed={view === "posts"} onClick={() => setView("posts")}>我的发言</button>
+      <button type="button" className="ym-co-secondary" aria-pressed={view === "reports"} onClick={() => setView("reports")}>我的举报</button>
     </div>
     <div className="ym-co-activity-content">
-      {view === "replies" ? <RepliesToMe state={state} openPost={openPost}/> :
-        <MyPosts notices={state.notices} openPost={openPost} revise={revise} withdraw={withdraw}/>}
+      {view === "replies" && <RepliesToMe state={state} openPost={openPost}/>}
+      {view === "posts" && <MyPosts notices={state.notices} openPost={openPost} revise={revise} withdraw={withdraw}/>}
+      {view === "reports" && <MyReports request={request}/>}
     </div>
   </Dialog>;
 }
@@ -283,7 +310,7 @@ function InviteLookup({ invite, update }) {
   </>;
 }
 
-export function ReviewPanel({ items, invite, review, dismiss, hide, error, identity }) {
+export function ReviewPanel({ items, invite, review, dismiss, hide, restore, error, identity }) {
   const [issued, setIssued] = useState(null);
   const [copyStatus, setCopyStatus] = useState("");
   function updateInvitation(result) {
@@ -304,7 +331,7 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error, ident
   }
   const [current, setCurrent] = useState(identity?.applicationId ? "identity" : "invites");
   const { refresh, refreshing, loadPage, decide } = review;
-  const sections = [["invites","邀请与成员"],["pending","风险审核"],["reports","举报队列"]];
+  const sections = [["invites","邀请与成员"],["pending","风险审核"],["reports","举报队列"],["processed","已处理举报"]];
   if (identity) sections.splice(1,0,["identity","身份核验"]);
   return <section className="ym-co-panel ym-co-aside ym-co-review" aria-labelledby="ym-co-review-title">
     <div className="ym-review-row-head">
@@ -338,17 +365,20 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, error, ident
       </>}
       {issued?.revoked && <p role="status">未用邀请已撤销。</p>}
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
+      {items.accountNumbersEnabled && <BatchInvitations invite={invite}/>}
     </section>
     {current==="identity" && identity && <IdentityReviewQueue {...identity}/>}
     {current==="pending" && <PendingQueue items={items.pending} review={decide}
       cursor={items.cursors?.pending} load={cursor => loadPage("pending",cursor)} refreshing={refreshing}/>}
     {current==="reports" && <ReportsQueue items={items.reports} dismiss={dismiss} hide={hide}
       cursor={items.cursors?.reports} load={cursor => loadPage("reports",cursor)} refreshing={refreshing}/>}
+    {current==="processed" && <ProcessedReports items={items.processed ?? []} restore={restore} dismiss={dismiss}
+      cursor={items.cursors?.processed} load={cursor => loadPage("processed",cursor)} refreshing={refreshing}/>}
   </section>;
 }
 
 export function ContentDialog({ action, close, submit }) {
-  const title = { report:"举报发言", withdraw:"撤回发言", hide:"下架发言" }[action];
+  const title = { report:"举报发言", withdraw:"撤回发言", hide:"下架发言", restore:"恢复发言" }[action];
   return <Dialog title={title} close={close}>
     <Form run={submit} label={action === "report" ? "提交举报" : "确认" + title.slice(0,2)}>
       {action === "report" && <label>举报原因<select name="reason" required defaultValue="">
@@ -356,7 +386,7 @@ export function ContentDialog({ action, close, submit }) {
         {Object.entries(reportReasons).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>}
       {action === "withdraw" && <p>撤回后，这条发言及其相关回复将从社区隐藏。</p>}
-      {action === "hide" && <label>下架原因<input name="reason" required maxLength={180}/></label>}
+      {["hide","restore"].includes(action) && <label>{action === "hide" ? "下架原因" : "恢复原因"}<input name="reason" required maxLength={180}/></label>}
     </Form>
   </Dialog>;
 }

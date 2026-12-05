@@ -65,12 +65,12 @@ async function discardAvatar(store,key) {
   try { await store.delete(key); } catch { console.warn("Unable to remove an unused community avatar."); }
 }
 
-export async function saveAvatar(db,store,actor,bytes) {
+export async function saveAvatar(db,store,actor,bytes,{signal} = {}) {
   if (!store) throw new Problem(503,"头像存储暂未连接。");
   if (!validAvatar(bytes)) throw new Problem(422,"头像无法读取，请重新选择图片。");
   const current = await ownProfile(db,actor);
   const key = crypto.randomUUID();
-  await store.put(key,bytes);
+  await (signal ? store.put(key,bytes,{signal}) : store.put(key,bytes));
 
   let saved;
   try {
@@ -94,9 +94,9 @@ export async function saveAvatar(db,store,actor,bytes) {
   return profileView(saved);
 }
 
-export async function readAvatar(db,store,key) {
+export async function readAvatar(db,store,key,{signal} = {}) {
   const reference = await db.prepare("SELECT 1 FROM community_profiles WHERE avatar_key=?").bind(key).first();
-  const image = reference && await store?.get(key);
+  const image = reference && (signal ? await store?.get(key,{signal}) : await store?.get(key));
   if (!image) throw new Problem(404,"头像暂时不可查看。");
   return new Response(image.body,{headers:{
     "Content-Type":"image/png",
