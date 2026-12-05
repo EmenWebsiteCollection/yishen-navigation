@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { matchFeedPost, searchKeywords, searchText } from "../shared/feed-search.js";
 import { postsForResource, safeWebUrl } from "../shared/content.js";
 import { navigationSite } from "../shared/routes.js";
 import { AttachmentField } from "./AttachmentField.jsx";
@@ -19,14 +20,6 @@ const sections = [
 export const navigation = [...sections, { id: "saved", label: "我的收藏", icon: "☆" }];
 export const materialsView = "knowledge-materials";
 const officialTypes = ["letter", "release"];
-
-function normalizeSearch(text) {
-  return text.normalize("NFKC").toLowerCase().replace(/保研|推荐免试/gu, "推免");
-}
-
-function searchText(fields) {
-  return fields.map(value => normalizeSearch(value ?? "").replace(/\s+/gu, "")).join("\n");
-}
 
 function currentSection(view) {
   if (view === materialsView) return navigation.find(item => item.id === "knowledge");
@@ -356,9 +349,12 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
   const postType = currentSection(view)?.postType;
   const materials = view === materialsView;
   const selectedTopic = materials && (topic === "community" || state.circles.some(circle => circle.id === topic)) ? topic : "";
-  const keywords = [...new Set(normalizeSearch(query).split(/[\s,、]+/u).filter(Boolean))];
+  const keywords = searchKeywords(query);
   const replyMatches = new Map();
   const resourceNames = new Map(state.resources.map(item => [item.id,item.name]));
+  // 匹配规则（全角半角、推免同义词、回复定位）只在 shared/feed-search.js 实现一份。
+  const matchContext = {types: state.types, profiles: state.profiles, resources: resourceNames,
+    circles: new Map(state.circles.map(item => [item.id,item.name]))};
   const highlightedIds = new Set(highlights.map(post => post.id));
   const posts = state.posts.filter(post => {
     if (highlightedIds.has(post.id)) return false;
@@ -370,19 +366,10 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
     if (view === "saved" && !state.saved.includes(post.id)) return false;
     if (view.startsWith("circle-") && view !== "circle-" + post.circle) return false;
     if (!keywords.length) return true;
-    const author = post.authorName || state.profiles[post.author]?.name;
-    const circle = state.circles.find(item => item.id === post.circle);
-    const text = searchText([post.title, post.body, author, state.types[post.type]?.label, circle?.name,
-      resourceNames.get(post.resource), post.attachment?.name, post.policy?.school, post.policy?.department, post.policy?.cohort]);
-    const missing = keywords.filter(keyword => !text.includes(keyword));
-    if (!missing.length) return true;
-    const reply = post.replies?.find(item => {
-      const replyText = searchText([item.body,item.authorName || state.profiles[item.author]?.name,
-        resourceNames.get(item.resource),item.attachment?.name]);
-      return missing.every(keyword => replyText.includes(keyword));
-    });
-    if (reply) replyMatches.set(post.id, reply);
-    return Boolean(reply);
+    const match = matchFeedPost(post, keywords, matchContext);
+    if (!match) return false;
+    if (match.replyId) replyMatches.set(post.id, post.replies.find(reply => reply.id === match.replyId));
+    return true;
   });
   const ordered = orderPosts(posts, order);
   if (materials) return <Materials state={state} posts={ordered} keywords={keywords} topic={selectedTopic} replyMatches={replyMatches}
