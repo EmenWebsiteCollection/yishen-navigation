@@ -33,7 +33,26 @@
 > `008a`/`008b` 排在 `008` 之后、`009` 之前（字母后缀是为了不再新增同号文件）。
 >
 > 提示：同名编号（002×3、007×2）为历史遗留，各脚本相互独立、幂等可重复执行；
-> 另有 `supabase/migrations/` 目录为同一批迁移的日期命名副本（供 Supabase CLI 用），内容一致。
+> 另有 `supabase/migrations/` 目录为同一批迁移的日期命名副本，且 2026-11 之后的新迁移只在那里。
+
+## supabase/migrations 从空库执行
+
+`supabase/migrations/` 按文件名字典序（`LC_ALL=C`）执行即可从空库跑通：
+
+- `20260805_baseline.sql`：同 `000_bootstrap.sql`，但表按 001 之前的历史名 `websites` 建；
+- `20260806_works_generalization.sql`、`20260808_add_partitions.sql`、`20260808_add_password_reset.sql`：
+  分别镜像 `001`、`002_partitions`、`002_password_reset`，此前只在 `sql/` 里；
+- 已按 `sql/` 建好的库也可以再按文件名顺跑一遍 `supabase/migrations/` 补齐只在那里的迁移。
+
+本地检查（需要 psql 和带 pgvector 的 Postgres，连接参数走 `PGHOST` / `PGUSER` / `PGPASSWORD`）：
+
+```bash
+bash scripts/db/check-migrations.sh
+```
+
+脚本先装 `scripts/db/supabase-stub.sql`（模拟 Supabase 的 auth / storage 和角色，只用于测试），
+再分别回放 `sql/` 链、`supabase/migrations/` 链，以及在 `sql/` 库上补跑 `supabase/migrations/`。
+CI 的 `db-migrations` 任务跑的就是它，新迁移任一链报错都会让 PR 变红。
 
 ## 执行 001 之后
 

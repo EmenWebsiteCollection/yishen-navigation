@@ -108,6 +108,22 @@ end $do$;
 
 grant execute on function public.is_admin() to anon, authenticated;
 
+-- ---------- set_updated_at() ----------
+-- 通用 updated_at 触发器函数，线上库早期在 Dashboard 建过。idea_camp 直接引用它，
+-- 而 supabase/migrations 里 20260808_add_idea_camp 排在 add_yili_ai_v3（就地建函数）之前，
+-- 空库会因函数不存在中断。与 007_yili_ai_v3 同一实现；仅缺失时创建，不覆盖线上版本。
+do $do$
+begin
+  if not exists (
+    select 1
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where p.proname = 'set_updated_at' and n.nspname = 'public'
+  ) then
+    execute 'create function public.set_updated_at() returns trigger language plpgsql as $fn$ begin new.updated_at := now(); return new; end $fn$';
+  end if;
+end $do$;
+
 -- ---------- 6. 基础索引 ----------
 create index if not exists idx_website_likes_website_id on public.website_likes (website_id);
 create index if not exists idx_comments_website_id on public.comments (website_id);
