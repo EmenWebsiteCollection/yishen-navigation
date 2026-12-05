@@ -124,7 +124,7 @@ export function ReportsQueue({ items, dismiss, hide, cursor, load, refreshing })
       <div className="ym-co-hero-actions">
         <label className="ym-co-check"><input type="checkbox" checked={active.length === visible.length}
           onChange={event => setSelected(event.target.checked ? visible.map(item => item.id) : [])}/>选择当前结果</label>
-        <Button disabled={!active.length} onClick={() => ask(active)}>批量保留内容（{active.length}）</Button>
+        <Button disabled={!active.length} onClick={() => ask(active)}>批量结案（{active.length}）</Button>
       </div>
       <table className="ym-review-report-table" aria-label="待处理举报" role="table">
         <thead><tr><th scope="col">选择</th><th scope="col">举报内容</th><th scope="col">处理</th></tr></thead>
@@ -145,14 +145,50 @@ export function ReportsQueue({ items, dismiss, hide, cursor, load, refreshing })
       </table>
     </>}
     <QueueMore cursor={cursor} load={load} refreshing={refreshing}/>
-    {confirmation.length > 0 && <Dialog title="确认保留内容" close={() => setConfirmation([])} busy={busy}>
-      <p>将关闭选中的 {confirmation.length} 条举报，并保留对应发言。</p>
+    {confirmation.length > 0 && <Dialog title="确认结案" close={() => setConfirmation([])} busy={busy}>
+      <p>将关闭选中的 {confirmation.length} 条举报。结案会保留这些发言当前的状态。</p>
       <ul className="ym-review-confirm-list">{confirmation.map(item => <li key={item.id}>{item.title}</li>)}</ul>
       <FormStatus error={error}/>
       <div className="ym-co-hero-actions">
         <Button disabled={busy} onClick={() => setConfirmation([])}>取消</Button>
-        <Button disabled={busy} variant="primary" onClick={confirm}>{busy ? "处理中…" : "确认保留"}</Button>
+        <Button disabled={busy} variant="primary" onClick={confirm}>{busy ? "处理中…" : "确认结案"}</Button>
       </div>
     </Dialog>}
+  </section>;
+}
+
+export function ProcessedReports({ items, restore, dismiss, cursor, load, refreshing }) {
+  const [query,setQuery] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const visible = matching(items,query,item => reportReasons[item.reason] || item.reason);
+  async function closeLegacy(id) {
+    setBusy(true);
+    setError("");
+    try {
+      const {failed} = await dismiss([id]);
+      if (failed.length) setError(failed[0].message);
+    } catch (cause) { setError(cause.message); }
+    finally {setBusy(false);}
+  }
+  return <section className="ym-review-workspace" aria-labelledby="ym-review-processed-title">
+    <h2 id="ym-review-processed-title">已处理举报</h2>
+    <QueueFilter query={query} change={setQuery} count={items.length} cursor={cursor}/>
+    <FormStatus error={error}/>
+    {!visible.length && <StatePanel title={emptyQueueTitle(items,cursor,"已处理举报")}/>}
+    <div className="ym-co-queue">
+      {visible.map(item => <section className="ym-co-queue-item" key={item.id}>
+        <h3>{item.title}{item.reply ? " · 回复" : ""}</h3>
+        <p>{!item.closed ? "内容当前不可见，待补记结案" : item.action === "report_hidden" ? "已下架并结案" : "已结案"}</p>
+        <p className="ym-co-muted">{reportReasons[item.reason] || item.reason}</p>
+        {item.explanation && <p>{item.explanation}</p>}
+        <small>{item.date?.replace("T"," ").slice(0,16)}{item.operator ? " · 处理人 " + item.operator : ""}</small>
+        {item.restoredAt && <p className="ym-co-muted">恢复记录 {item.restoredAt.replace("T"," ").slice(0,16)}
+          {item.restoredBy ? " · 操作人 " + item.restoredBy : ""}{item.restoreReason ? " · " + item.restoreReason : ""}</p>}
+        {!item.closed && <Button variant="quiet" disabled={busy || refreshing} onClick={() => closeLegacy(item.id)}>补记结案</Button>}
+        {Boolean(item.closed && item.restorable) && <Button variant="quiet" onClick={() => restore(item)}>恢复发言</Button>}
+      </section>)}
+    </div>
+    <QueueMore cursor={cursor} load={load} refreshing={refreshing}/>
   </section>;
 }

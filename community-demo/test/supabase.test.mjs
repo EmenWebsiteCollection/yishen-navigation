@@ -14,6 +14,7 @@ const lockMigration = new URL("../../supabase/migrations/20261201000100_communit
 const numbersMigration = new URL("../../supabase/migrations/20261202000100_shared_account_numbers.sql",import.meta.url);
 const identityMigration = new URL("../../supabase/migrations/20261203000100_community_identity.sql",import.meta.url);
 const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_short_join_codes.sql",import.meta.url);
+const topicsMigration = new URL("../../supabase/migrations/20261204000100_community_topics.sql",import.meta.url);
 const mailMigration = new URL("../../supabase/migrations/20261204000200_community_identity_mail.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
@@ -43,7 +44,7 @@ function postgresDatabase(engine) {
   });
 }
 
-function mockSupabase(context) {
+function mockSupabase(context, work) {
   const files = new Map();
   const session = (name,access = "access-"+name) => Response.json({
     access_token:access,refresh_token:"refresh-"+name,expires_in:3600,user:users[name],
@@ -52,6 +53,11 @@ function mockSupabase(context) {
     const url = new URL(input);
     assert.equal(url.origin,"https://supabase.test");
     const headers = new Headers(options.headers);
+    if (url.pathname === "/rest/v1/works") {
+      assert.equal(headers.get("apikey"),"fixture-public-key");
+      assert.equal(url.searchParams.get("visibility"),"eq.public");
+      return Response.json(work.visibility === "public" && url.searchParams.get("id").includes(work.id) ? [work] : []);
+    }
     if (url.pathname==="/auth/v1/token") {
       const data = JSON.parse(options.body);
       if (url.searchParams.get("grant_type") === "refresh_token") {
@@ -115,6 +121,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(mentorMigration,"utf8"));
   await pg.exec(await readFile(lockMigration,"utf8"));
   await pg.exec(await readFile(identityMigration,"utf8"));
+  await pg.exec(await readFile(topicsMigration,"utf8"));
   await pg.exec(await readFile(mailMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
@@ -127,14 +134,18 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.deepEqual((await pg.query("SELECT name FROM storage.objects")).rows,[{name:"old-object"}]);
   await assert.rejects(pg.query("SELECT id FROM yimen_community.posts"),{code:"42501"});
   await assert.rejects(pg.query("SELECT evidence FROM yimen_community.identity_applications"),{code:"42501"});
+  await assert.rejects(pg.query("SELECT owner FROM yimen_community.topic_supports"),{code:"42501"});
+  await assert.rejects(pg.query("SELECT id FROM yimen_community.topic_rounds"),{code:"42501"});
   await pg.exec("RESET ROLE; SET ROLE yimen_community_runtime");
 
-  const files = mockSupabase(context);
+  const work = {id:"00000000-0000-4000-8000-000000000111",title:"联调导航作品",visibility:"public"};
+  const files = mockSupabase(context,work);
   const env = {
     DB:postgresDatabase(pg),COMMUNITY_AUTH:"supabase",SUPABASE_URL:"https://supabase.test",
     SUPABASE_ANON_KEY:"fixture-public-key",COMMUNITY_STORAGE_SERVICE_KEY:"fixture-storage-key",
     COMMUNITY_REVIEWERS_IDS:users.operator.id,COMMUNITY_MENTORS_IDS:users.mentor.id,
     COMMUNITY_ACCOUNT_OTP_URL:"https://account.test/account-otp",
+    COMMUNITY_NAVIGATION_URL:"https://navigation.test/project/",
   };
   env.ATTACHMENTS=createSupabaseObjectStore(env,"attachments");
   env.AVATARS=createSupabaseObjectStore(env,"avatars");
@@ -243,6 +254,17 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     assert.equal((await request(path,{cookies,data:{account:user.uid,action:"status"}})).status,403);
     let code=legacyInvite;
     if (name==="writer") {
+      const batch=path+"/batch";
+      const apply=(action,accounts)=>request(batch,{cookies:operator,data:{action,accounts}});
+      const [issued,duplicate]=(await (await apply("issue",[user.joinCode,user.uid])).json()).results;
+      assert.equal(issued.ok,true);
+      assert.equal(duplicate.status,409);
+      const [revoked]=(await (await apply("revoke",[user.uid])).json()).results;
+      assert.equal(revoked.ok,true);
+      assert.equal((await request(root+"/verify",{cookies,data:{code:issued.code}})).status,422);
+      const [checked]=(await (await apply("status",[user.uid])).json()).results;
+      assert.equal(checked.status,"inactive");
+      assert.deepEqual(checked.history.map(event=>event.action).sort(),["invite_issued","invite_revoked"]);
       const response=await request(path,{cookies:operator,data:{account:user.joinCode}});
       assert.equal(response.status,200);
       code=(await response.json()).code;
@@ -282,6 +304,13 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:writer})).status,404);
   const approval = await request(reviewIdentity,{cookies:operator,data:{action:"approve",revision:application.revision}});
   assert.equal(approval.status,200,JSON.stringify(await approval.clone().json()));
+  const approvalData=await approval.json();
+  assert.equal(approvalData.delivery.status,"available");
+  const applicantId=(await readAccount(applicant)).id;
+  await pg.query("UPDATE yimen_community.pilot_members SET code_expires=1 WHERE owner=$1",[applicantId]);
+  const redispatch=await request(reviewIdentity,{cookies:operator,data:{action:"retry-invite",revision:approvalData.application.revision}});
+  assert.equal(redispatch.status,200,JSON.stringify(await redispatch.clone().json()));
+  assert.equal((await redispatch.json()).delivery.history.filter(event=>event.action==="identity_invite_renewed").length,1);
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:operator})).status,404);
   const queuedMail=(await (await request(mail,{cookies:operator})).json()).events;
   assert.deepEqual(queuedMail,[{kind:"approved",waiting:true}]);
@@ -291,6 +320,9 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal((await request(accept,{cookies:writer,data:{}})).status,409);
   assert.equal((await request(accept,{cookies:applicant,data:{}})).status,200);
   assert.equal((await readAccount(applicant)).admitted,true);
+  const delivery=(await (await request(reviewIdentity,{cookies:operator})).json()).delivery;
+  assert.equal(delivery.status,"used");
+  assert.ok(delivery.history.some(event=>event.action==="identity_invite_accepted"));
   delete env.COMMUNITY_IDENTITY_GROUPS;
   assert.equal((await readAccount(applicant)).admitted,true);
   const renewed = await request(root,{cookies:"__Host-yimen-access=expired; __Host-yimen-refresh=refresh-reader"});
@@ -310,6 +342,25 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
 
   const answered=await request(root+"/posts/"+post+"/replies",{cookies:reader,data:{body:"我会先分出背景和下一步。",token:"answer"}});
   assert.equal(answered.status,201,JSON.stringify(await answered.clone().json()));
+  const queryFeed=async (scope, extra={}) => {
+    const response=await request(root+"/posts?"+new URLSearchParams({view:scope,...extra}),{cookies:writer});
+    assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
+    return response.json();
+  };
+  const exactSearch=await queryFeed("question",{q:"背景",sort:"hot"});
+  assert.deepEqual(exactSearch.posts.map(item=>item.id),[post]);
+  assert.ok(exactSearch.matches[post]);
+  const newest=await queryFeed("all",{sort:"newest",limit:"1"});
+  assert.deepEqual(newest.posts.map(item=>item.id),[post]);
+  assert.ok(newest.cursor);
+  const older=await queryFeed("all",{sort:"newest",limit:"1",cursor:newest.cursor});
+  assert.equal(older.posts[0].type,"letter");
+  const highlight=await request(root+"/feed/highlights",{cookies:writer});
+  assert.equal(highlight.status,200);
+  assert.equal((await highlight.json()).posts[0].type,"letter");
+  const repliesToWriter=await request(root+"/feed/replies",{cookies:writer});
+  assert.equal(repliesToWriter.status,200);
+  assert.deepEqual((await repliesToWriter.json()).items.map(item=>item.post),[post]);
   assert.equal((await request(root+"/posts/"+post+"/save",{cookies:reader,data:{saved:true}})).status,200);
   const {id:replyId}=await answered.json();
   assert.equal((await request(root+"/posts/"+post+"/accept",{cookies:writer,data:{replyId}})).status,200);
@@ -368,10 +419,67 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   }),{cookies:operator})).json();
   assert.deepEqual(nextReports.reports.map(item=>item.id),["report-101","report-102"]);
   assert.equal(nextReports.cursors.reports,null);
+  const original = {title:"习题讨论",body:"分享本周练习心得。"};
+  const extra = await (await request(root+"/posts",{cookies:writer,data:{...original,type:"experience",token:"edited-post",
+    resource:"work:"+work.id}})).json();
+  const editPath = root+"/posts/"+extra.id;
+  const edited = await request(editPath+"/edit",{cookies:writer,data:{original,title:"习题与讨论",body:original.body}});
+  assert.equal(edited.status,200);
+  assert.equal((await (await request(editPath,{cookies:reader})).json()).post.title,"习题与讨论");
+  const workPath=root+"/works/"+work.id;
+  assert.equal((await request(workPath)).status,401);
+  const related = await (await request(workPath,{cookies:reader})).json();
+  assert.equal(related.work.url,"https://navigation.test/project/website/"+work.id);
+  assert.deepEqual(related.posts.map(post=>post.id),[extra.id]);
+  assert.equal((await request(editPath+"/report",{cookies:reader,data:{reason:"spam"}})).status,200);
+  assert.equal((await request(editPath+"/hide",{cookies:operator,data:{reason:"测试下架及结案。"}})).status,200);
+  assert.deepEqual((await (await request(workPath,{cookies:reader})).json()).posts,[]);
+  const reportHistory = await (await request(root+"/reports/mine",{cookies:reader})).json();
+  assert.equal(reportHistory.reports[0].action,"report_hidden");
+  assert.equal((await request(editPath,{cookies:reader})).status,404);
+  assert.equal((await request(editPath+"/restore",{cookies:operator,data:{reason:"测试恢复原帖。"}})).status,200);
+  assert.equal((await request(editPath,{cookies:reader})).status,200);
+  work.visibility = "private";
+  assert.equal((await request(workPath,{cookies:reader})).status,404);
+  const hiddenAssociation = await (await request(editPath,{cookies:reader})).json();
+  assert.equal(hiddenAssociation.post.resource,null);
+  assert.equal(hiddenAssociation.post.navigationWork,undefined);
+  assert.equal((await request(root+"/posts",{cookies:writer,data:{...original,type:"experience",token:"private-work",
+    resource:"work:"+work.id}})).status,409);
+  work.visibility = "public";
   const filePath=root+"/posts/"+post+"/attachment";
   const received=await request(filePath,{cookies:reader});
   assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);
   assert.equal((await request(filePath,{cookies:mentor})).status,200);
+
+  const topicPath=root+"/topics";
+  const round=await request(topicPath+"/rounds",{cookies:mentor,data:{title:"科研经验征集"}});
+  assert.equal(round.status,201);
+  const topicRound=(await round.json()).id;
+  const topic=await request(root+"/posts",{cookies:reader,data:{
+    type:"discussion",title:"准备初次组会",body:"第一次组会需要准备什么？",token:"pg-topic",topicRound,
+  }});
+  assert.equal(topic.status,201);
+  const topicId=(await topic.json()).id;
+  const entry=topicPath+"/posts/"+topicId;
+  for(let count=0;count<2;count++) {
+    assert.equal((await request(entry+"/support",{cookies:writer,data:{supported:true}})).status,200);
+  }
+  assert.equal((await request(root+"/posts/"+topicId+"/replies",{cookies:writer,data:{
+    body:"我也有这个问题。",token:"pg-topic-reply",
+  }})).status,201);
+  assert.equal((await request(entry+"/select",{cookies:mentor,data:{}})).status,200);
+  const official=await request(root+"/posts",{cookies:mentor,data:{
+    type:"letter",title:"如何准备第一次组会",body:"可以先列问题和读过的参考资料。",token:"pg-topic-answer",answersTopic:topicId,
+  }});
+  assert.equal(official.status,201);
+  const answerId=(await official.json()).id;
+  const board=await (await request(topicPath+"?sort=participants",{cookies:writer})).json();
+  assert.deepEqual(board.topics.map(row=>[row.id,row.supports,row.participants,row.answerId]),[[topicId,1,1,answerId]]);
+  assert.equal((await (await request(topicPath+"/posts/"+answerId,{cookies:reader})).json()).source.id,topicId);
+  assert.equal((await request(topicPath+"/rounds/"+topicRound+"/close",{cookies:mentor,data:{}})).status,200);
+  assert.equal((await request(entry+"/support",{cookies:writer,data:{supported:false}})).status,409);
+
   const stopped=await request(root+"/invite",{cookies:operator,data:{action:"stop-mentor"}});
   assert.deepEqual(await stopped.json(),{mentorAccess:false});
   assert.equal((await request(filePath,{cookies:mentor})).status,403);

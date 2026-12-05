@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { isOtpCode, legacyLoginEmail, normalizeOtpContact, otpInvalid, otpUnavailable } from '../../shared/account-otp.js';
 import { functionUrl } from './functionsBase.js';
-import { supabase, supabaseUrl, supabaseAnonKey } from './supabase.js';
+import { supabase, supabaseUrl, supabaseAnonKey, isMockSupabase } from './supabase.js';
 
 export const accountOtpEnabled = import.meta.env.VITE_ACCOUNT_OTP_ENABLED === '1';
 
@@ -34,9 +34,9 @@ async function verify(client, channel, raw, code) {
 
 export const verifyAccountOtp = (...args) => verify(supabase,...args);
 
-const proofClient = () => createClient(supabaseUrl,supabaseAnonKey,{
+const proofClient = () => (isMockSupabase ? supabase : createClient(supabaseUrl,supabaseAnonKey,{
   auth:{storageKey:'ym-otp-check',persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
-});
+}));
 
 export async function proveExistingOtp(userId, ...args) {
   const result = await verify(proofClient(),...args);

@@ -179,7 +179,7 @@ function LegacyForgotPasswordPage({ onClose, onBackToLogin }) {
         找回密码
       </h2>
       <p style={{ fontSize: '13px', color: 'var(--ym-text-muted)', marginBottom: '16px' }}>
-        通过绑定邮箱或手机号接收验证码，验证后重置密码。
+        通过绑定邮箱接收验证码后重置密码（手机短信找回正在部署中，暂未开放）。
       </p>
 
       {/* 邮箱 / 手机 切换 */}
