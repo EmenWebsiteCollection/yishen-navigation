@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
 
+# 来自 fork 的 PR 也会跑这里，所以只给只读权限，不读任何 Secrets；
+# 发布权限只在 deploy-pages.yml 的 deploy job 里单独授予（#249）。
 permissions:
   contents: read
 
@@ -13,9 +15,11 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -32,9 +36,11 @@ jobs:
       run:
         working-directory: community-demo
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -45,3 +51,17 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+
+  # PR 引入或升级依赖时，列出新增依赖的已知漏洞和许可证；
+  # high 及以上直接失败，其余写进检查结果供维护者判断（#249）。
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
