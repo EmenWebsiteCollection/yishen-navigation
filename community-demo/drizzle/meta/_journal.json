@@ -82,8 +82,15 @@
     {
       "idx": 11,
       "version": "6",
+      "when": 1796366600458,
+      "tag": "0011_activity_registration",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
       "when": 1796436716435,
-      "tag": "0011_circle_members",
+      "tag": "0012_circle_members",
       "breakpoints": true
     }
   ]

@@ -22,6 +22,7 @@ INSERT INTO yimen_community.circle_members(circle,owner,role,joined_at)
   ON CONFLICT (circle,owner) DO NOTHING;
 
 ALTER TABLE yimen_community.circle_members ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS circle_member_runtime ON yimen_community.circle_members;
 CREATE POLICY circle_member_runtime ON yimen_community.circle_members
   FOR ALL TO yimen_community_runtime USING (true) WITH CHECK (true);
 REVOKE ALL ON yimen_community.circle_members FROM PUBLIC,anon,authenticated;

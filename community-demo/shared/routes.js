@@ -13,6 +13,7 @@ export function communityPage(pathname) {
     case "/":
     case "/forum": return { screen: "home" };
     case "/join": return { screen: "join" };
+    case "/activities": return { screen: "activities" };
     case "/profile": return { screen: "profile", ownProfile: true };
     case "/profile/security": return { screen: "security", ownProfile: true };
     case "/review": return { screen: "review" };

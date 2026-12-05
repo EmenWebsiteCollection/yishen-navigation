@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { api } from "../server/api.js";
+import { verifyNavigationOtp } from "../server/navigation-auth.js";
 import { createPostgresDatabase } from "../server/postgres-db.js";
 import { createSupabaseObjectStore } from "../server/supabase-store.js";
 
@@ -15,12 +16,14 @@ const numbersMigration = new URL("../../supabase/migrations/20261202000100_share
 const identityMigration = new URL("../../supabase/migrations/20261203000100_community_identity.sql",import.meta.url);
 const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_short_join_codes.sql",import.meta.url);
 const topicsMigration = new URL("../../supabase/migrations/20261204000100_community_topics.sql",import.meta.url);
-const circleMembersMigration = new URL("../../supabase/migrations/20261205000100_community_circle_members.sql",import.meta.url);
+const mailMigration = new URL("../../supabase/migrations/20261204000200_community_identity_mail.sql",import.meta.url);
+const activityMigration = new URL("../../supabase/migrations/20261204000300_community_activity_registrations.sql",import.meta.url);
+const circleMembersMigration = new URL("../../supabase/migrations/20261206000400_community_circle_members.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
-  reader:{id:"00000000-0000-4000-8000-000000000002",email:"reader@nav.local"},
-  writer:{id:"00000000-0000-4000-8000-000000000003",email:"writer@nav.local"},
+  reader:{id:"00000000-0000-4000-8000-000000000002",email:"reader@nav.local",phone:"8613900000001",phone_confirmed_at:"2026-12-01T00:00:00Z"},
+  writer:{id:"00000000-0000-4000-8000-000000000003",email:"writer@nav.local",phone:"+8613900000002",phone_confirmed_at:"2026-12-01T00:00:00Z"},
   mentor:{id:"00000000-0000-4000-8000-000000000004",email:"mentor@nav.local"},
   applicant:{id:"00000000-0000-4000-8000-000000000006",email:"applicant@nav.local"},
 };
@@ -70,6 +73,10 @@ function mockSupabase(context, work) {
     }
     if (url.pathname==="/auth/v1/verify") {
       const data=JSON.parse(options.body);
+      if (data.email==="limited@example.test") return Response.json({error_code:"over_request_rate_limit"},{status:429});
+      if (data.email==="disabled@example.test") return Response.json({error_code:"otp_disabled"},{status:400});
+      if (data.email==="expired@example.test") return Response.json({error_code:"otp_expired"},{status:400});
+      if (data.email==="cancelled@example.test") throw new DOMException("Cancelled fixture","AbortError");
       const known=(data.type==="email"&&data.email==="verified@example.test")||
         (data.type==="sms"&&data.phone==="+8613900000001");
       return known&&data.token==="012345" ? session("reader") : Response.json({}, {status:403});
@@ -102,7 +109,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     CREATE ROLE anon;
     CREATE ROLE authenticated;
     CREATE SCHEMA auth;
-    CREATE TABLE auth.users(id uuid PRIMARY KEY,is_anonymous boolean);
+    CREATE TABLE auth.users(id uuid PRIMARY KEY,is_anonymous boolean,email text,email_confirmed_at timestamptz);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
       'SELECT nullif(current_setting(''request.jwt.claim.sub'',true),'''')::uuid';
     CREATE SCHEMA storage;
@@ -113,8 +120,8 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     GRANT SELECT ON storage.objects TO authenticated;
     CREATE POLICY old_read ON storage.objects FOR SELECT TO authenticated USING (true);
   `);
-  for (const user of Object.values(users)) await pg.query("INSERT INTO auth.users VALUES ($1,false)",[user.id]);
-  await pg.query("INSERT INTO auth.users VALUES ($1,true)",[anonymousUid]);
+  for (const user of Object.values(users)) await pg.query("INSERT INTO auth.users(id,is_anonymous) VALUES ($1,false)",[user.id]);
+  await pg.query("INSERT INTO auth.users(id,is_anonymous) VALUES ($1,true)",[anonymousUid]);
   await pg.exec(await readFile(migration,"utf8"));
   await pg.exec(`INSERT INTO yimen_community.pilot_members(owner,verifier,code_expires,verified_at)
     VALUES ('legacy-fixture','operator',0,42)`);
@@ -122,6 +129,8 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(lockMigration,"utf8"));
   await pg.exec(await readFile(identityMigration,"utf8"));
   await pg.exec(await readFile(topicsMigration,"utf8"));
+  await pg.exec(await readFile(mailMigration,"utf8"));
+  await pg.exec(await readFile(activityMigration,"utf8"));
   await pg.exec(await readFile(circleMembersMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
@@ -134,6 +143,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.deepEqual((await pg.query("SELECT name FROM storage.objects")).rows,[{name:"old-object"}]);
   await assert.rejects(pg.query("SELECT id FROM yimen_community.posts"),{code:"42501"});
   await assert.rejects(pg.query("SELECT evidence FROM yimen_community.identity_applications"),{code:"42501"});
+  await assert.rejects(pg.query("SELECT owner FROM yimen_community.activity_registrations"),{code:"42501"});
   await assert.rejects(pg.query("SELECT owner FROM yimen_community.topic_supports"),{code:"42501"});
   await assert.rejects(pg.query("SELECT id FROM yimen_community.topic_rounds"),{code:"42501"});
   await assert.rejects(pg.query("SELECT owner FROM yimen_community.circle_members"),{code:"42501"});
@@ -150,12 +160,12 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   };
   env.ATTACHMENTS=createSupabaseObjectStore(env,"attachments");
   env.AVATARS=createSupabaseObjectStore(env,"avatars");
-  function request(path=root,{cookies="",data,body,headers} = {}) {
+  function request(path=root,{cookies="",data,body,headers,previewUser} = {}) {
     const fields = new Headers({Origin:origin,...headers});
     if (cookies) fields.set("Cookie",cookies);
     if (data !== undefined) fields.set("Content-Type","application/json");
     return api(new Request(origin+path,{method:data!==undefined || body ? "POST":"GET",
-      headers:fields,body:data!==undefined ? JSON.stringify(data) : body}),env);
+      headers:fields,body:data!==undefined ? JSON.stringify(data) : body}),env,previewUser);
   }
   async function signIn(account) {
     const response = await request(root+"/login",{data:{account,password:"fixture-password"}});
@@ -165,9 +175,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     assert.ok(cookies.every(value=>/(?:^|; )HttpOnly; Secure; SameSite=Lax;/.test(value)));
     return cookies.map(value=>value.split(";")[0]).join("; ");
   }
-  const anonymous = await request(root,{headers:{
-    "oai-authenticated-user-id":users.operator.id,"oai-authenticated-user-email":users.operator.email,
-  }});
+  const anonymous = await request(root,{previewUser:users.operator});
   const guest=await anonymous.json();
   assert.equal(guest.user,null);
   assert.equal(guest.navigationOtpUrl,"https://account.test/account-otp");
@@ -211,6 +219,15 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await assert.rejects(pg.query("SELECT user_id FROM yimen_account.account_numbers"),{code:"42501"});
   assert.equal((await submitOtp("email","verified@example.test","999999")).status,400);
   assert.equal((await submitOtp("phone","+85362123456","012345")).status,400);
+  // 取消语义跟随 #256 的上游契约：没有调用方 signal 的 AbortError 是上游超时(504)，
+  // 499 只留给真实调用方取消；这里不再压平成「服务暂时不可用」。
+  for (const [account,status,pattern] of [["limited",429,/验证次数/],["disabled",503,/暂时不可用/],
+    ["expired",400,/过期/],["cancelled",504,/超时/]]) {
+    const denied=await submitOtp("email",account+"@example.test","012345");
+    assert.equal(denied.status,status);
+    assert.equal(denied.headers.getSetCookie().length,0);
+    assert.match((await denied.json()).error,pattern);
+  }
   for (const [channel,contact] of [["email","verified@example.test"],["phone","13900000001"]]) {
     const res=await submitOtp(channel,contact,"012345");
     assert.equal(res.status,200);
@@ -296,8 +313,22 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const submitted = await request(identity,{cookies:applicant,body:proof});
   assert.equal(submitted.status,200,JSON.stringify(await submitted.clone().json()));
   const {application} = await submitted.json();
+  const inbox=root+"/notifications";
+  const reviewNotice=(await (await request(inbox,{cookies:operator})).json()).pending;
+  assert.equal(reviewNotice[0].path,"/review?identity="+application.id);
+  assert.deepEqual((await (await request(inbox,{cookies:writer})).json()).pending,[]);
   const reviewIdentity = identity+"/applications/"+application.id;
+  const mail = reviewIdentity+"/mail";
+  assert.equal((await request(mail,{cookies:operator})).status,404);
+  env.COMMUNITY_IDENTITY_MAIL_ENABLED="1";
+  assert.equal((await request(mail,{cookies:writer})).status,403);
+  assert.equal((await (await request(mail,{cookies:operator})).json()).events[0].kind,"pending");
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:writer})).status,404);
+  // 审核台队列走 .all()：确认 Postgres 适配器与本地适配器形状一致（此前只有 first/run/batch，正式后端会 TypeError）。
+  assert.equal((await request(identity+"/queue",{cookies:writer})).status,403);
+  const queue = await request(identity+"/queue",{cookies:operator});
+  assert.equal(queue.status,200,JSON.stringify(await queue.clone().json()));
+  assert.ok((await queue.json()).items.some(item=>item.id===application.id));
   const approval = await request(reviewIdentity,{cookies:operator,data:{action:"approve",revision:application.revision}});
   assert.equal(approval.status,200,JSON.stringify(await approval.clone().json()));
   const approvalData=await approval.json();
@@ -307,7 +338,12 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const redispatch=await request(reviewIdentity,{cookies:operator,data:{action:"retry-invite",revision:approvalData.application.revision}});
   assert.equal(redispatch.status,200,JSON.stringify(await redispatch.clone().json()));
   assert.equal((await redispatch.json()).delivery.history.filter(event=>event.action==="identity_invite_renewed").length,1);
+  assert.deepEqual((await (await request(inbox,{cookies:operator})).json()).pending,[]);
+  assert.deepEqual((await (await request(inbox,{cookies:applicant})).json()).notices.map(item=>item.path),["/join"]);
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:operator})).status,404);
+  const queuedMail=(await (await request(mail,{cookies:operator})).json()).events;
+  assert.deepEqual(queuedMail,[{kind:"approved",waiting:true}]);
+  assert.equal((await request(mail,{cookies:operator,data:{deliveryId:"missing"}})).status,409);
   const accept = identity+"/invitations/"+application.id+"/accept";
   assert.equal((await readAccount(applicant)).admitted,false);
   assert.equal((await request(accept,{cookies:writer,data:{}})).status,409);
@@ -335,6 +371,25 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
 
   const answered=await request(root+"/posts/"+post+"/replies",{cookies:reader,data:{body:"我会先分出背景和下一步。",token:"answer"}});
   assert.equal(answered.status,201,JSON.stringify(await answered.clone().json()));
+  const queryFeed=async (scope, extra={}) => {
+    const response=await request(root+"/posts?"+new URLSearchParams({view:scope,...extra}),{cookies:writer});
+    assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
+    return response.json();
+  };
+  const exactSearch=await queryFeed("question",{q:"背景",sort:"hot"});
+  assert.deepEqual(exactSearch.posts.map(item=>item.id),[post]);
+  assert.ok(exactSearch.matches[post]);
+  const newest=await queryFeed("all",{sort:"newest",limit:"1"});
+  assert.deepEqual(newest.posts.map(item=>item.id),[post]);
+  assert.ok(newest.cursor);
+  const older=await queryFeed("all",{sort:"newest",limit:"1",cursor:newest.cursor});
+  assert.equal(older.posts[0].type,"letter");
+  const highlight=await request(root+"/feed/highlights",{cookies:writer});
+  assert.equal(highlight.status,200);
+  assert.equal((await highlight.json()).posts[0].type,"letter");
+  const repliesToWriter=await request(root+"/feed/replies",{cookies:writer});
+  assert.equal(repliesToWriter.status,200);
+  assert.deepEqual((await repliesToWriter.json()).items.map(item=>item.post),[post]);
   assert.equal((await request(root+"/posts/"+post+"/save",{cookies:reader,data:{saved:true}})).status,200);
   const {id:replyId}=await answered.json();
   assert.equal((await request(root+"/posts/"+post+"/accept",{cookies:writer,data:{replyId}})).status,200);
@@ -444,7 +499,6 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const received=await request(filePath,{cookies:reader});
   assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);
   assert.equal((await request(filePath,{cookies:mentor})).status,200);
-
   const topicPath=root+"/topics";
   const round=await request(topicPath+"/rounds",{cookies:mentor,data:{title:"科研经验征集"}});
   assert.equal(round.status,201);
@@ -473,6 +527,19 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal((await request(topicPath+"/rounds/"+topicRound+"/close",{cookies:mentor,data:{}})).status,200);
   assert.equal((await request(entry+"/support",{cookies:writer,data:{supported:false}})).status,409);
 
+  // 合并 main 后前面的用例变多，写操作配额（25/分钟）会先被用掉；清一次窗口再继续。
+  await pg.exec("RESET ROLE; DELETE FROM yimen_community.limits; SET ROLE yimen_community_runtime");
+  const activity=await request(root+"/posts",{cookies:writer,data:{
+    type:"activity",title:"线上组会答疑",body:"交流公开文献和组会经验。",token:"activity-post",capacity:1,
+    startsAt:new Date(Date.now()+3600_000).toISOString(),
+  }});
+  assert.equal(activity.status,201,JSON.stringify(await activity.clone().json()));
+  const activityPath=root+"/activities/"+(await activity.json()).id;
+  const register=cookies=>request(activityPath+"/registration",{cookies,data:{registered:true}});
+  assert.equal((await register(applicant)).status,403);
+  assert.equal((await register(reader)).status,200);
+  assert.equal((await register(writer)).status,409);
+  assert.equal((await (await request(activityPath,{cookies:reader})).json()).myRegistration,true);
   const stopped=await request(root+"/invite",{cookies:operator,data:{action:"stop-mentor"}});
   assert.deepEqual(await stopped.json(),{mentorAccess:false});
   assert.equal((await request(filePath,{cookies:mentor})).status,403);
@@ -501,4 +568,18 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.deepEqual(Buffer.from(await (await request(filePath,{cookies:writer})).arrayBuffer()),bytes);
   const logout=await request(root+"/logout",{cookies:writer,data:{}});
   assert.ok(logout.headers.getSetCookie().every(value=>value.endsWith("Max-Age=0")));
+});
+
+test("社区核验按上游契约区分调用方取消(499)与上游超时(504)",async ()=>{
+  const env={COMMUNITY_ACCOUNT_OTP_URL:"https://account.test/account-otp",
+    SUPABASE_URL:"https://supabase.test",SUPABASE_ANON_KEY:"fixture-public-key"};
+  const data={channel:"email",contact:"reader@example.test",code:"012345"};
+  const cancelled=new AbortController();
+  cancelled.abort();
+  await assert.rejects(verifyNavigationOtp(env,data,{signal:cancelled.signal,
+    fetchImpl:async()=>{ throw new DOMException("caller cancelled","AbortError"); }}),
+  error=>error.status===499);
+  await assert.rejects(verifyNavigationOtp(env,data,{
+    fetchImpl:async()=>{ throw new DOMException("upstream timeout","AbortError"); }}),
+  error=>error.status===504);
 });

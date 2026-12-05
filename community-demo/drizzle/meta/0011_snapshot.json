@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c8c5bad1-0388-4c99-8261-e0d973094b24",
+  "id": "528a183b-3f72-45bb-af8a-da748bd70965",
   "prevId": "093c387e-a7e2-4522-9ae2-6901b067f3f7",
   "tables": {
     "account_numbers": {
@@ -50,11 +50,65 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "circle_members": {
-      "name": "circle_members",
+    "activities": {
+      "name": "activities",
       "columns": {
-        "circle": {
-          "name": "circle",
+        "post": {
+          "name": "post",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "starts_at": {
+          "name": "starts_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "capacity": {
+          "name": "capacity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "activity_schedule": {
+          "name": "activity_schedule",
+          "columns": [
+            "starts_at",
+            "post"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "activities_post_posts_id_fk": {
+          "name": "activities_post_posts_id_fk",
+          "tableFrom": "activities",
+          "tableTo": "posts",
+          "columnsFrom": [
+            "post"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "activity_registrations": {
+      "name": "activity_registrations",
+      "columns": {
+        "activity": {
+          "name": "activity",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -66,54 +120,31 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'member'"
-        },
-        "joined_at": {
-          "name": "joined_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
         }
       },
-      "indexes": {
-        "circle_member_owner": {
-          "name": "circle_member_owner",
-          "columns": [
-            "owner"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
-        "circle_members_circle_circles_id_fk": {
-          "name": "circle_members_circle_circles_id_fk",
-          "tableFrom": "circle_members",
-          "tableTo": "circles",
+        "activity_registrations_activity_activities_post_fk": {
+          "name": "activity_registrations_activity_activities_post_fk",
+          "tableFrom": "activity_registrations",
+          "tableTo": "activities",
           "columnsFrom": [
-            "circle"
+            "activity"
           ],
           "columnsTo": [
-            "id"
+            "post"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
-        "circle_members_circle_owner_pk": {
+        "activity_registrations_activity_owner_pk": {
           "columns": [
-            "circle",
+            "activity",
             "owner"
           ],
-          "name": "circle_members_circle_owner_pk"
+          "name": "activity_registrations_activity_owner_pk"
         }
       },
       "uniqueConstraints": {},
@@ -157,14 +188,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "visibility": {
-          "name": "visibility",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'public'"
         }
       },
       "indexes": {
