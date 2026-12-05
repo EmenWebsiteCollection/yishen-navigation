@@ -225,8 +225,6 @@ test("#227 findOrphanAttachmentKeys 准确识别私有桶中的孤儿附件对�
   const referencedIds = ["p-live-1", "r-live-2"];
 
   const orphans = findOrphanAttachmentKeys(storedKeys, referencedIds);
-  assert.deepEqual(orphans, [
-    { key: "attachments/p-withdrawn-old", id: "p-withdrawn-old" },
-    { key: "attachments/r-orphan-3", id: "r-orphan-3" },
-  ]);
+  // 返回裸文件名，与清理脚本按 attachments/ 前缀拼接删除路径的约定一致。
+  assert.deepEqual(orphans, ["p-withdrawn-old", "r-orphan-3"]);
 });
