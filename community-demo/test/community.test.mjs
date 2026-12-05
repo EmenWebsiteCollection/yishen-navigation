@@ -874,3 +874,56 @@ test("审核与举报队列按稳定游标遍历同时间记录，处置后可�
   assert.deepEqual(refreshed.pending.slice(0,2).map(item=>item.id),["p-priority","p-earlier"]);
   assert.ok(!refreshed.reports.some(item=>item.id===reportIds[99]));
 });
+
+test("话题征集保留旧帖子，独立统计支持与讨论，宗主答疑双向回链",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1",
+    COMMUNITY_MENTORS:"mentor@example.test",COMMUNITY_PREVIEW_MENTOR_ID:"mentor"};
+  const reviewer=client(env,"operator"), mentor=client(env,"mentor"), a=client(env,"a"), b=client(env,"b");
+  const topics=root+"/topics";
+  assert.equal((await client(env)(topics)).status,401);
+  assert.equal((await a(topics)).status,403);
+  assert.equal((await reviewer(root+"/invite",{action:"open-mentor"})).status,200);
+  await enroll(reviewer,a);
+  await enroll(reviewer,b);
+  assert.equal((await a(topics+"/rounds",{title:"本周选题"})).status,403);
+  const round=await mentor(topics+"/rounds",{title:"本周选题"});
+  assert.equal(round.status,201);
+  const topicRound=round.data.id;
+  assert.equal((await mentor(topics+"/rounds",{title:"另一轮"})).status,409);
+  const fields={type:"discussion",body:"想请老师分享具体做法。"};
+  const create=(client,title,token,extra)=>client(endpoint,{...fields,title,token,...extra});
+  const [one,two,legacy]=await Promise.all([
+    create(a,"资助申请的经验","one",{topicRound}),create(b,"如何准备科研初面","two",{topicRound}),create(a,"以往的讨论","legacy",{}),
+  ]);
+  assert.deepEqual([one.status,two.status,legacy.status],[201,201,201]);
+  const first=one.data.id, second=two.data.id;
+  const topicRoute=id=>topics+"/posts/"+id;
+  assert.deepEqual((await a(topicRoute(legacy.data.id))).data,{topic:null,source:null});
+  const support=topicRoute(first)+"/support";
+  const votes=await Promise.all([a(support,{supported:true}),a(support,{supported:true}),b(support,{supported:true})]);
+  assert.deepEqual(votes.map(result=>result.status),[200,200,200]);
+  assert.equal((await a(support,{supported:false})).status,200);
+  assert.equal((await a(support,{supported:true})).status,200);
+  const replyPath=endpoint+"/"+second+"/replies";
+  const visible=await a(replyPath,{body:"我也想了解。",token:"a1"});
+  assert.equal(visible.status,201);
+  assert.equal((await a(replyPath,{body:"还有材料准备。",token:"a2"})).status,201);
+  assert.equal((await b(replyPath,{body:"可以从经验谈起。",parent:visible.data.id,token:"b1"})).status,201);
+  const board=(await a(topics)).data;
+  assert.deepEqual(board.topics.map(item=>[item.id,item.supports,item.participants]),[[first,2,0],[second,0,2]]);
+  assert.deepEqual((await b(topics+"?sort=participants")).data.topics.map(item=>item.id),[second,first]);
+  assert.equal((await a(topicRoute(first)+"/select",{})).status,403);
+  assert.equal((await mentor(topicRoute(first)+"/select",{})).status,200);
+  const answer=await mentor(endpoint,{type:"letter",title:"关于资助申请",body:"请从公开办事指南核对材料。",token:"answer",answersTopic:first});
+  assert.equal(answer.status,201);
+  assert.equal((await b(topicRoute(first))).data.topic.answerId,answer.data.id);
+  assert.equal((await b(topicRoute(answer.data.id))).data.source.id,first);
+  assert.equal((await mentor(endpoint+"/"+answer.data.id+"/withdraw",{})).status,200);
+  assert.equal((await b(topicRoute(first))).data.topic.answerId,null);
+  assert.equal((await b(topicRoute(answer.data.id))).data.source,null);
+  assert.equal((await mentor(topics+"/rounds/"+topicRound+"/close",{})).status,200);
+  assert.equal((await a(support,{supported:false})).status,409);
+  assert.equal((await create(a,"结束后的议题","closed",{topicRound})).status,409);
+  assert.equal((await a(topics+"?round="+topicRound)).data.rounds[0].closed,true);
+  assert.equal((await b(replyPath,{body:"结束后继续补充。",token:"after"})).status,201);
+});

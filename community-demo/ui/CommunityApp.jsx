@@ -441,8 +441,8 @@ function App() {
   }
   function close() {setOverlay(null);}
   function perform(action) {action().catch(err => setNotice(err.message));}
-  function compose(postType) {
-    const intent={kind:'compose',postType};
+  function compose(postType,topicPublication) {
+    const intent={kind:'compose',postType,topicPublication};
     if (!state.user) return signIn(intent);
     setOverlay(state.user.admitted ? intent : {kind:'verify',intent});
   }
@@ -709,6 +709,8 @@ function App() {
     </div>}
     <CommunityShell state={state} view={view} query={route.query} order={route.order} postId={route.postId} highlights={highlights}
       profileScreen={profileScreen} standalonePage={standalonePage} status={status}
+      topicBoard={admitted && route.screen === 'home' && view === 'discussion' && !route.query && <TopicBoard key={state.user.id}
+        request={request} canManage={state.canManageTopics} compose={compose} openPost={openPost}/>}
       onView={(v, q = route.query) => go(listUrl(v,q,route.order,v === view ? route.topic : ''),{})}
       onQuery={q => go(listUrl(view,q,route.order,route.topic),{},true)} onSearch={submitSearch}
       onOrder={order => go(listUrl(view,route.query,order,route.topic),{scrollY:0})}

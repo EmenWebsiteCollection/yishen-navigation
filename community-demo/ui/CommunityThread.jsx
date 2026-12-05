@@ -352,6 +352,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       {locked && canReopen && <button type="button" className="ym-co-quiet" onClick={() => action(onLock, false)}>重新开放</button>}
       {contentActions(post)}
       {linkNotice && <small role="status" className="ym-co-muted">{linkNotice}</small>}
+      {topicPanel}
     </article>
     <section id="answers" tabIndex={-1} className="ym-co-panel ym-thread-conversation" aria-labelledby="community-reply-title">
       <div className="ym-co-discuss"><h2 id="community-reply-title">{question ? "回答" : "讨论"} · {question ? groups.length : byId.size}</h2>

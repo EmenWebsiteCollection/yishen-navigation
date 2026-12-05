@@ -133,7 +133,7 @@ function CommunitySearch({ query, detail, inSection, onQuery, onSearch }) {
 export function CommunityShell({
   state, view, query, order, highlights, onView, onQuery, onSearch, onOrder, onCompose,
   onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview,
-  children, status, postId, profileScreen, standalonePage,
+  children, status, postId, profileScreen, standalonePage, topicBoard,
 }) {
   const { role, profiles, user, circles } = state;
   const admitted = Boolean(user?.admitted);
@@ -229,6 +229,7 @@ export function CommunityShell({
             </button>}
           </header>}
           {home && <HomeHighlights posts={highlights} onPost={onPost}/>}
+          {topicBoard}
           <div id="ym-co-results" tabIndex={-1} className="ym-co-tools" role="group" aria-label="帖子列表选项">
             {section?.id === "knowledge" && <div className="ym-co-knowledge-views" role="group" aria-label="经验与资源视图">
               <button type="button" className="ym-co-secondary" aria-pressed={view === "knowledge"}
@@ -560,7 +561,10 @@ export function ComposeDialog({ state, view, postType, initial, work, editing = 
       const token = fields.token || crypto.randomUUID();
       const { type, circle, resource, policy } = fields;
       saveDraft({ ...fields, token });
-      await onSubmit({ type, circle, resource, title, body, policy: policyEnabled ? policy : initial?.policy ?? null }, token, file);
+      const publication = {type,circle,resource,title,body,policy:policyEnabled ? policy : initial?.policy ?? null};
+      if (topicPublication?.topicRound) publication.topicRound=topicPublication.topicRound;
+      if (topicPublication?.answersTopic) publication.answersTopic=topicPublication.answersTopic;
+      await onSubmit(publication,token,file);
       try { sessionStorage.removeItem(draftKey); } catch { /* 草稿存储不可用。 */ }
     } catch (err) {
       setError(err.message || "暂时无法发布，请重试。");

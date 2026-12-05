@@ -1,4 +1,5 @@
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { type AnySQLiteColumn, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 const authorFields = () => ({
   owner: text("owner"),
@@ -15,6 +16,13 @@ const authorFields = () => ({
   token: text("token"),
 });
 
+export const topicRounds = sqliteTable("topic_rounds", {
+  id: text("id").primaryKey().notNull(),
+  title: text("title").notNull(),
+  createdAt: text("created_at").notNull(),
+  closed: integer("closed").notNull().default(0),
+}, table => [uniqueIndex("topic_one_open").on(table.closed).where(sql`closed = 0`)]);
+
 export const posts = sqliteTable("posts", {
   id: text("id").primaryKey(),
   type: text("type").notNull(),
@@ -24,8 +32,20 @@ export const posts = sqliteTable("posts", {
   accepted: text("accepted"),
   locked: text("locked"),
   policy: text("policy"),
+  topicRound: text("topic_round").references(() => topicRounds.id),
+  topicSelected: integer("topic_selected").notNull().default(0),
+  answersTopic: text("answers_topic").references((): AnySQLiteColumn => posts.id),
   ...authorFields(),
-}, table => [uniqueIndex("post_token").on(table.owner, table.token)]);
+}, table => [
+  uniqueIndex("post_token").on(table.owner, table.token),
+  index("post_topic_round").on(table.topicRound, table.decision),
+  index("post_answers_topic").on(table.answersTopic, table.decision),
+]);
+
+export const topicSupports = sqliteTable("topic_supports", {
+  post: text("post").notNull().references(() => posts.id),
+  owner: text("owner").notNull(),
+}, table => [primaryKey({columns: [table.post,table.owner]})]);
 
 export const replies = sqliteTable("replies", {
   id: text("id").primaryKey(),
