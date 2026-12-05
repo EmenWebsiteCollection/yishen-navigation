@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from "react";
 import { Badge, Button, Dialog, FormStatus } from "./CommunityUI.jsx";
+import { IdentityMailButton } from "./IdentityMailStatus.jsx";
 
 const root = "/api/community/identity";
 const statuses = {pending:"待审核",changes:"需要补交",approved:"身份已通过",rejected:"申请未通过",revoked:"认证已撤销"};
@@ -324,5 +325,6 @@ function IdentityReviewItem({ item, open, openDelivery }) {
       <Button onClick={() => open(item)}>{item.status==="pending" ? "核验申请" : "撤销认证"}</Button>}
     {["approved","revoked"].includes(item.status) &&
       <Button onClick={()=>openDelivery(item)}>站内邀请记录</Button>}
+    <IdentityMailButton item={item}/>
   </article>;
 }

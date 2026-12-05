@@ -369,7 +369,9 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, restore, err
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
       {items.accountNumbersEnabled && <BatchInvitations invite={invite}/>}
     </section>
-    {current==="identity" && identity && <IdentityReviewQueue {...identity}/>}
+    {current==="identity" && identity && <IdentityMailRequest.Provider value={items.identityMailEnabled ? identity.request : null}>
+      <IdentityReviewQueue {...identity}/>
+    </IdentityMailRequest.Provider>}
     {current==="pending" && <PendingQueue items={items.pending} review={decide}
       cursor={items.cursors?.pending} load={cursor => loadPage("pending",cursor)} refreshing={refreshing}/>}
     {current==="reports" && <ReportsQueue items={items.reports} dismiss={dismiss} hide={hide}

@@ -6,6 +6,7 @@ import { checkTopicPublication, closeTopicRound, openTopicRound, readTopicBoard,
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
+import { identityMailEnabled, requeueIdentityMail, retryIdentityMail, setMailPreference, viewIdentityMail, viewMailPreference } from "./identity-mail-queue.js";
 import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { addPublicWorkLinks, publicationResource, publicNavigationWorks } from "./navigation-works.js";
@@ -360,6 +361,20 @@ export async function api(request,env) {
       if (!groups.length) throw new Problem(404,"身份核验暂未开放。");
       if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
       const route=path.slice(identityPath.length);
+      const mail=/^\/applications\/([a-f0-9-]{36})\/mail$/.exec(route);
+      if (mail) {
+        if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"事务邮件暂未开放。");
+        if (request.method==="GET") return json(await viewIdentityMail(db,actor,mail[1]));
+        if (request.method==="POST") {
+          const fields=await payload(request);
+          await allowance(db,actor.id);
+          // 「发送结果不明」没有自动重试出口，管理员核对服务商结果后用 requeue-unknown 重新入队。
+          return json(await (fields.action==="requeue-unknown"
+            ? requeueIdentityMail(db,actor,mail[1],fields)
+            : retryIdentityMail(db,actor,mail[1],fields)));
+        }
+        throw new Problem(404,"邮件操作不存在。");
+      }
       const application=/^\/applications\/([a-f0-9-]{36})(?:\/evidence\/([01]))?$/.exec(route);
       const invitation=/^\/invitations\/([a-f0-9-]{36})\/(accept|renew)$/.exec(route);
       if (request.method==="GET") {
@@ -409,7 +424,8 @@ export async function api(request,env) {
     }
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);
-      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env)});
+      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env),
+        identityMailEnabled:usesNavigation && identityMailEnabled(env)});
     }
     // #228 分页：GET /posts 按最近活跃取更早的一页，GET /posts/<编号> 取单帖。
     if (request.method==="GET" && [root+"/feed/highlights",root+"/feed/replies"].includes(path)) {
@@ -477,7 +493,7 @@ export async function api(request,env) {
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
     const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
-    if (!review && !report && !match && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
+    if (!review && !report && !match && !["posts","verify","invite","circles","profile","profile/mail"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
     const publishing=path===root+"/posts" || match?.[2]==="replies";
@@ -497,6 +513,10 @@ export async function api(request,env) {
     // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
     const moderating = ["hide","restore"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
     if (!withFile && !moderating) await requireMember(db,actor);
+    if (path===root+"/profile/mail") {
+      if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
+      return json(await setMailPreference(db,actor,data));
+    }
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
     if (publishing) {
