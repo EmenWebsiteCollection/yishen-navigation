@@ -25,6 +25,7 @@
 | `012_works_download_url.sql` | works 新增 download_url 列 |
 | `013_grant_profiles_update.sql` | 补 profiles UPDATE 授权 |
 | `014_rpc_increment_view_return_count.sql` | #149：rpc_increment_view 返回计数后真实浏览量（镜像自 supabase/migrations/20260824 同名迁移） |
+| `015_discovery_rail_identity.sql` | #133 归属校验补强：get_discovery_rail 个性化 rail 只允许本人，未登录调用同样拒绝（镜像自 supabase/migrations/20261205000200 同名迁移；002 中的旧版本没有这项校验，空库按本目录初始化时必须执行） |
 | `fix_bind_contact.sql` | 修复旧版 bind_contact（执行 002 报错时补跑） |
 | `work_media_bucket.sql` | ⚠️ 早期脚本，已被 003 正式迁移取代，仅作参考不要单独执行 |
 
