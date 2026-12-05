@@ -150,6 +150,13 @@ export async function confirmCode(db, actor, data) {
     attempts=attempts+1,verified_at=CASE WHEN code_hash=? THEN CAST(? AS bigint) ELSE NULL END
     WHERE owner=? AND code_hash IS NOT NULL AND code_expires>? RETURNING verified_at`)
     .bind(codeHash,codeHash,now,actor.id,now).first();
-  if (!updated?.verified_at) throw new Problem(422, "邀请码不可用。请核对邀请，或联系审核员。");
+  if (!updated?.verified_at) {
+    const invite = await db.prepare(`SELECT code_expires AS "expiresAt",attempts,code_hash IS NOT NULL AS "activeCode"
+      FROM pilot_members WHERE owner=?`).bind(actor.id).first();
+    if (invite?.expiresAt > 0 && invite.expiresAt <= now) throw new Problem(422,"邀请已过期，请联系审核员换发邀请。");
+    if (invite?.attempts >= 5 && !invite.activeCode) throw new Problem(422,"邀请码尝试次数已用完，请联系审核员换发邀请。");
+    if (!invite?.activeCode) throw new Problem(422,"此账号没有待兑换的邀请，请核对登录账号或联系审核员。");
+    throw new Problem(422,"邀请码与当前账号不匹配，请核对后重试。");
+  }
   return {verified:true};
 }
