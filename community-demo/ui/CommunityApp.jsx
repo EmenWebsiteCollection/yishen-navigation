@@ -10,6 +10,7 @@ import { feedOrders, homeHighlights } from './feedSort.js';
 import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLogin, ResourceLink, ReviewPanel, VerificationForm } from './PilotDialogs.jsx';
 import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
+import { pageTitle } from './document-title.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
 import { TopicBoard } from './TopicCollection.jsx';
 import { ActivityBoard, ActivityRegistration } from './Activities.jsx';
@@ -391,6 +392,12 @@ function App() {
   const viewLabel = labels[view] || state.circles.find(c => 'circle-'+c.id === view)?.name || '社区首页';
   const highlights = view === 'all' && !route.postId && !profileScreen && !route.query.trim()
     ? pagedFeed ? (featured?.viewerId===viewerId ? featured.posts : []) : homeHighlights(state.posts) : [];
+
+  // #309：标签页标题跟随当前页面；拿不到内容（未入会、无权限、已撤回）时只用站点名，不泄露标题。
+  const pageName = route.screen === 'member' ? state.profiles?.[route.profileId]?.name : undefined;
+  useEffect(() => {
+    document.title = pageTitle(route, {post: current, profileName: pageName, viewLabel});
+  }, [route, current?.title, pageName, viewLabel]);
 
   function go(url, info, replace = false) {
     url = pageUrl(url);
