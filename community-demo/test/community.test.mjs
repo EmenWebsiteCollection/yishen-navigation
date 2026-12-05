@@ -39,6 +39,77 @@ async function legacyPendingReply(db, id) {
   await db.prepare("UPDATE replies SET decision='review',published=NULL WHERE id=?").bind(id).run();
 }
 
+test("服务端按成员范围筛选、排序和分页，搜索保持原有中文与回复定位语义",async ()=>{
+  const env=reviewerEnv();
+  const reviewer=client(env,"operator"), a=client(env,"feed_a"), b=client(env,"feed_b"), guest=client(env);
+  await enroll(reviewer,a);
+  await enroll(reviewer,b);
+  const page=(client,params)=>client(endpoint+"?"+new URLSearchParams({view:"all",...params}));
+  assert.equal((await page(guest,{})).status,401);
+  assert.equal((await page(a,{view:"bad"})).status,400);
+  assert.equal((await page(a,{sort:"hot",cursor:'[0,"wrong","","",""]'})).status,400);
+  const circle=(await a(root+"/circles",{name:"研讨练习"})).data.id;
+  const first=(await a(endpoint,{type:"question",title:"申请经验",body:"ＡＩ 课程和推荐免试",token:"feed-q",circle})).data.id;
+  const second=(await b(endpoint,{type:"experience",title:"字面百分号 %",body:"处理引用资料。",token:"feed-exp"})).data.id;
+  const third=(await a(endpoint,{type:"question",title:"暂无回答",body:"开学后怎么熟悉课程？",token:"feed-empty"})).data.id;
+  const hidden=(await b(endpoint,{type:"discussion",title:"仅占位的帖子",body:"草稿测试数据。",token:"feed-removed"})).data.id;
+  assert.equal((await b(endpoint+"/"+hidden+"/withdraw",{})).status,200);
+  assert.equal((await a(endpoint+"/"+second+"/save",{saved:true})).status,200);
+  const firstReply=(await b(endpoint+"/"+first+"/replies",{body:"参考读书清单。",token:"feed-r1"})).data.id;
+  await b(endpoint+"/"+first+"/replies",{body:"还要检查出处。",token:"feed-r2"});
+  await a(endpoint+"/"+first+"/replies",{body:"谢谢分享。",parent:firstReply,token:"feed-r3"});
+  const risk=(await b(endpoint+"/"+third+"/replies",{body:"网传考试取消。",token:"feed-held"})).data;
+  assert.equal(risk.decision,"review");
+  const ids=result=>result.data.posts.map(post=>post.id);
+  assert.deepEqual(ids(await page(a,{q:"ai 保研 读书清单"})),[first]);
+  assert.equal((await page(a,{q:"读书清单"})).data.matches[first],firstReply);
+  assert.deepEqual(ids(await page(a,{q:"％"})),[second]);
+  assert.deepEqual(ids(await page(a,{q:"占位"})),[]);
+  assert.deepEqual(ids(await page(a,{q:"考试取消"})),[]);
+  assert.deepEqual(ids(await page(a,{view:"question-unanswered"})),[third]);
+  assert.deepEqual(ids(await page(a,{view:"question",circle})),[first]);
+  assert.deepEqual(ids(await page(a,{view:"saved"})),[second]);
+  assert.deepEqual(ids(await page(b,{view:"saved"})),[]);
+  const ordinary=(await a()).data;
+  const compact=(await a(root+"?compact=1")).data;
+  assert.equal(compact.feedQueryAvailable,true);
+  assert.deepEqual(compact.posts,[]);
+  assert.deepEqual(compact.saved,ordinary.saved);
+  assert.deepEqual(compact.notices,ordinary.notices);
+  for (const sort of ["active","newest","replies","hot"]) {
+    const all=await page(a,{sort});
+    const limited=await page(a,{sort,limit:1});
+    const more=await page(a,{sort,limit:5,cursor:limited.data.cursor});
+    assert.deepEqual([...ids(limited),...ids(more)],ids(all));
+    for (const id of [first,second,third]) assert.ok(ids(all).includes(id));
+    assert.ok(!ids(all).includes(hidden));
+  }
+  const incoming=(await a(root+"/feed/replies?limit=1")).data;
+  const next=(await a(root+"/feed/replies?cursor="+encodeURIComponent(incoming.cursor))).data;
+  assert.equal(incoming.items.length,1);
+  assert.equal(next.items.length,1);
+  assert.ok([...incoming.items,...next.items].every(item=>item.post===first && item.id!==risk.id));
+  assert.equal((await guest(root+"/feed/highlights")).status,401);
+});
+
+test("搜索扫描上限后可以从空页继续定位更早的帖子",async ()=>{
+  const env=reviewerEnv();
+  const a=client(env,"feed-reader"), reviewer=client(env,"operator");
+  await enroll(reviewer,a);
+  await env.DB.prepare(`WITH RECURSIVE numbers(i) AS (
+    SELECT 1 UNION ALL SELECT i+1 FROM numbers WHERE i<301
+  ) INSERT INTO posts(id,type,author,author_name,date,title,body)
+    SELECT 'older-' || i,'experience','member','测试成员','2026-11-29T12:00:00.000Z',
+    CASE WHEN i=1 THEN '唯一目标' ELSE '检索边界样本' END,'公开资料' FROM numbers`).run();
+  const found=await a(endpoint+"?view=all&sort=newest&q="+encodeURIComponent("唯一目标"));
+  assert.equal(found.status,200);
+  assert.deepEqual(found.data.posts,[]);
+  assert.ok(found.data.cursor);
+  const next=await a(endpoint+"?view=all&sort=newest&q="+encodeURIComponent("唯一目标")+"&cursor="+encodeURIComponent(found.data.cursor));
+  assert.deepEqual(next.data.posts.map(post=>post.id),["older-1"]);
+  assert.equal(next.data.cursor,null);
+});
+
 test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀请",async ()=>{
   const env={...reviewerEnv(),COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1"};
   const reviewer=client(env,"operator"), a=client(env,"a"), b=client(env,"b");
