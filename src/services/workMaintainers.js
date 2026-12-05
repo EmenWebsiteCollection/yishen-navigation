@@ -1,5 +1,5 @@
 // 作品共同维护与交接（#237 第 05 项）数据访问层。
-// 写操作全部走 SECURITY DEFINER RPC（见 supabase/migrations/20261205000100_work_maintainers.sql），
+// 写操作全部走 SECURITY DEFINER RPC（见 supabase/migrations/20261206000200_work_maintainers.sql），
 // 前端不直接写 work_maintainers / work_ownership_requests / work_ownership_events。
 import { supabase } from './supabase.js';
 import { isAdmin } from './works.js';

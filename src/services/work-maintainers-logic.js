@@ -1,5 +1,5 @@
 // 作品共同维护与交接（#237 第 05 项）的纯逻辑。
-// 与 supabase/migrations/20261205000100_work_maintainers.sql 中的 RPC 规则一一对应：
+// 与 supabase/migrations/20261206000200_work_maintainers.sql 中的 RPC 规则一一对应：
 // 本地示例数据模式（mockSupabase）直接调用这里的函数，测试也覆盖这里。
 
 export const MAX_MAINTAINERS = 5;
