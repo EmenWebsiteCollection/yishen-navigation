@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { postsForResource, safeWebUrl } from "../shared/content.js";
+import { RelatedResourcePosts } from "./ServerFeed.jsx";
 import { AttachmentField } from "./AttachmentField.jsx";
 import { ResourceLink } from "./PilotDialogs.jsx";
 import { PolicyContext } from "./CommunityUI.jsx";
@@ -58,7 +59,7 @@ function groupReplies(replies) {
   return { groups: Array.from(groups.values()), byId };
 }
 
-function Resource({ item, posts, postId, open, onToggle, onRelated }) {
+function Resource({ item, posts, postId, open, onToggle, onRelated, readFeed }) {
   const panelId = React.useId();
   if (!item) return null;
   const related = open ? postsForResource(posts, item.id, postId) : [];
@@ -68,7 +69,9 @@ function Resource({ item, posts, postId, open, onToggle, onRelated }) {
     <div id={panelId} className="ym-thread-document" hidden={!open}>
       {item.body && <p>{item.body}</p>}
       <ResourceLink resource={item}/>
-      {related.length > 0 && <div><strong>相关帖子</strong>{related.map(p => {
+      {open && readFeed && <div><strong>相关帖子</strong><RelatedResourcePosts request={readFeed}
+        resource={item.id} exclude={postId} openPost={onRelated}/></div>}
+      {!readFeed && related.length > 0 && <div><strong>相关帖子</strong>{related.map(p => {
         const nextAnchor = p.resource === item.id ? "" : "reply-" + p.replies.find(r => r.resource === item.id).id;
         return <button key={p.id} type="button" className="ym-co-related"
           onClick={e => onRelated(p.id, nextAnchor, e.currentTarget)}>{p.title}</button>;
@@ -94,7 +97,7 @@ export function CommunityThread(props) {
 }
 
 function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onLock, onContent, onEdit, onProfile,
-  onDownload, anchor, originLabel, revision, request, compose, canManageTopics }) {
+  onDownload, anchor, originLabel, revision, request, compose, canManageTopics, readFeed }) {
   const { user, profiles, types, resources, circles } = state;
   const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
   const [drafts, setDrafts] = useState(() => {
@@ -207,7 +210,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
   }
 
   function resourceFor(item, location) {
-    return <Resource item={item.navigationWork ?? resources.find(r => r.id === item.resource)} posts={state.posts} postId={post.id}
+    return <Resource item={item.navigationWork ?? resources.find(r => r.id === item.resource)} posts={state.posts} postId={post.id} readFeed={readFeed}
       open={expanded.includes(location)} onToggle={() => setExpanded(current =>
         current.includes(location) ? current.filter(key => key !== location) : [...current, location])}
       onRelated={goRelated}/>;
@@ -353,7 +356,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       {locked && canReopen && <button type="button" className="ym-co-quiet" onClick={() => action(onLock, false)}>重新开放</button>}
       {contentActions(post)}
       {linkNotice && <small role="status" className="ym-co-muted">{linkNotice}</small>}
-      {/* 征集议题面板：由 #215 的 TopicThread 提供，帖子若是某轮议题的来源或答疑帖，就在这里显示支持数与选题操作。 */}
+      {/* 征集议题面板：帖子若某轮议题的来源或答疑帖，显示支持数与选题操作（此前这里引用了未定义的 topicPanel）。 */}
       {request && <TopicThread postId={post.id} request={request} canManage={canManageTopics} compose={compose} openPost={onPost}/>}
     </article>
     <section id="answers" tabIndex={-1} className="ym-co-panel ym-thread-conversation" aria-labelledby="community-reply-title">

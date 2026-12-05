@@ -6,6 +6,7 @@ import { formatJoinCode, formatUid, invitationTarget } from "../../shared/accoun
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { PendingQueue, ProcessedReports, ReportsQueue } from "./ReviewQueues.jsx";
 import { IdentityReviewQueue } from "./IdentityApplications.jsx";
+import { ServerRepliesToMe } from "./ServerFeed.jsx";
 import { BatchInvitations } from "./BatchInvitations.jsx";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
@@ -213,7 +214,7 @@ function MyReports({ request }) {
   </section>)}</div>;
 }
 
-export function ActivityDialog({ state, close, openPost, revise, withdraw, request }) {
+export function ActivityDialog({ state, close, openPost, revise, withdraw, request, readFeed }) {
   const [view, setView] = useState("replies");
   return <Dialog title="我的动态" close={close}>
     <div className="ym-co-activity-switch" role="group" aria-label="动态类型">
@@ -222,7 +223,8 @@ export function ActivityDialog({ state, close, openPost, revise, withdraw, reque
       <button type="button" className="ym-co-secondary" aria-pressed={view === "reports"} onClick={() => setView("reports")}>我的举报</button>
     </div>
     <div className="ym-co-activity-content">
-      {view === "replies" && <RepliesToMe state={state} openPost={openPost}/>}
+      {view === "replies" && (readFeed ? <ServerRepliesToMe request={readFeed} openPost={openPost}/>
+        : <RepliesToMe state={state} openPost={openPost}/>)}
       {view === "posts" && <MyPosts notices={state.notices} openPost={openPost} revise={revise} withdraw={withdraw}/>}
       {view === "reports" && <MyReports request={request}/>}
     </div>
@@ -329,7 +331,7 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, restore, err
       setCopyStatus("点邀请链接输入框可选中并复制。");
     }
   }
-  const [current, setCurrent] = useState("invites");
+  const [current, setCurrent] = useState(identity?.applicationId ? "identity" : "invites");
   const { refresh, refreshing, loadPage, decide } = review;
   const sections = [["invites","邀请与成员"],["pending","风险审核"],["reports","举报队列"],["processed","已处理举报"]];
   if (identity) sections.splice(1,0,["identity","身份核验"]);

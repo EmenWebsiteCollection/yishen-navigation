@@ -132,7 +132,7 @@ function CommunitySearch({ query, detail, inSection, onQuery, onSearch }) {
 
 export function CommunityShell({
   state, view, query, order, highlights, onView, onQuery, onSearch, onOrder, onCompose,
-  onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview,
+  onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview, onNotifications,
   children, status, postId, profileScreen, standalonePage, topicBoard,
 }) {
   const { role, profiles, user, circles } = state;
@@ -161,6 +161,7 @@ export function CommunityShell({
         onQuery={onQuery} onSearch={onSearch}/>}
       <div className="ym-co-account" role="group" aria-label="账号入口">
         {user ? <>
+          {onNotifications && <Button aria-haspopup="dialog" onClick={onNotifications}>通知</Button>}
           {admitted && <button type="button" className="ym-co-secondary ym-co-activity-button" onClick={onActivity}
             aria-haspopup="dialog">我的动态</button>}
           <button type="button" className="ym-co-secondary ym-co-account-button" onClick={onAccount}
@@ -301,11 +302,11 @@ function PostCard({ post, matchedReply, state, onPost, onSave, onResource, onPro
   </article>;
 }
 
-function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource, onSearchAll, replyMatches }) {
+function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource, onSearchAll, replyMatches, serverPage }) {
   const official = state.resources.filter(item => safeWebUrl(item.url) &&
     keywords.every(keyword => searchText([item.name,item.body]).includes(keyword)));
   const circleIds = new Set(state.posts.filter(post => post.type === "resource").map(post => post.circle || "community"));
-  const circles = state.circles.filter(circle => circle.id === topic || circleIds.has(circle.id));
+  const circles = state.circles.filter(circle => serverPage || circle.id === topic || circleIds.has(circle.id));
 
   return <>
     {official.length > 0 && <section className="ym-co-panel ym-co-aside" aria-labelledby="ym-co-resources-title">
@@ -313,7 +314,7 @@ function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource,
       {official.map(item => <div className="ym-co-source" key={item.id}>
         <div className="ym-co-hero-actions">
           <strong><ResourceLink resource={item} label={`${item.name} ↗`}/></strong>
-          {postsForResource(state.posts, item.id).length > 0 &&
+          {(serverPage || postsForResource(state.posts, item.id).length > 0) &&
             <button type="button" className="ym-co-quiet" onClick={() => onResource(item.id)}>相关讨论</button>}
         </div>
         <p>{item.body}</p>
@@ -322,10 +323,10 @@ function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource,
     <section className="ym-co-panel ym-co-aside ym-co-materials" aria-labelledby="ym-co-materials-title">
       <div className="ym-co-materials-heading">
         <h2 id="ym-co-materials-title">成员资料</h2>
-        {(circles.length > 0 || circleIds.has("community") || topic === "community") &&
+        {(serverPage || circles.length > 0 || circleIds.has("community") || topic === "community") &&
           <select aria-label="资料主题" value={topic} onChange={event => onTopic(event.target.value)}>
             <option value="">全部主题</option>
-            {(circleIds.has("community") || topic === "community") && <option value="community">全社区</option>}
+            {(serverPage || circleIds.has("community") || topic === "community") && <option value="community">全社区</option>}
             {circles.map(circle => <option key={circle.id} value={circle.id}>{circle.name}</option>)}
           </select>}
       </div>
@@ -343,14 +344,15 @@ function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource,
           <p className="ym-co-excerpt">{reply ? "回复 · " + reply.body : post.body}</p>
         </article>;
       })}
-      {!posts.length && <p className="ym-co-muted">{keywords.length || topic ? "没有找到相关成员资料。" : "还没有成员分享资料。"}</p>}
-      {!posts.length && !official.length && keywords.length > 0 &&
+      {!posts.length && <p className="ym-co-muted">{serverPage?.more ? "当前页没有匹配的成员资料。"
+        : keywords.length || topic ? "没有找到相关成员资料。" : "还没有成员分享资料。"}</p>}
+      {!serverPage?.more && !posts.length && !official.length && keywords.length > 0 &&
         <button type="button" className="ym-co-quiet" onClick={onSearchAll}>搜索全社区</button>}
     </section>
   </>;
 }
 
-export function CommunityFeed({ state, view, query, topic, order, highlights, older, onTopic, onPost, onSave, onResource, onProfile, onSearchAll }) {
+export function CommunityFeed({ state, view, query, topic, order, highlights, older, serverPage, onTopic, onPost, onSave, onResource, onProfile, onSearchAll }) {
   const unanswered = view === "question-unanswered";
   const postType = currentSection(view)?.postType;
   const materials = view === materialsView;
@@ -361,6 +363,12 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
   const highlightedIds = new Set(highlights.map(post => post.id));
   const posts = state.posts.filter(post => {
     if (highlightedIds.has(post.id)) return false;
+    if (serverPage) {
+      if (view==="saved" && !state.saved.includes(post.id)) return false;
+      const found=post.replies.find(reply=>reply.id===serverPage.matches[post.id]);
+      if (found) replyMatches.set(post.id,found);
+      return true;
+    }
     if (view === "official" && !officialTypes.includes(post.type)) return false;
     if (view === "knowledge" && !["experience", "resource"].includes(post.type)) return false;
     if (materials && (post.type !== "resource" || (selectedTopic && (post.circle || "community") !== selectedTopic))) return false;
@@ -383,9 +391,9 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
     if (reply) replyMatches.set(post.id, reply);
     return Boolean(reply);
   });
-  const ordered = orderPosts(posts, order);
+  const ordered = serverPage ? posts : orderPosts(posts, order);
   if (materials) return <Materials state={state} posts={ordered} keywords={keywords} topic={selectedTopic} replyMatches={replyMatches}
-    onTopic={onTopic} onPost={onPost} onResource={onResource} onSearchAll={onSearchAll}/>;
+    onTopic={onTopic} onPost={onPost} onResource={onResource} onSearchAll={onSearchAll} serverPage={serverPage}/>;
   const renderCard = (post, showType = true) => <PostCard key={post.id} post={post}
     matchedReply={replyMatches.get(post.id)} state={state} showType={showType}
     onPost={onPost} onSave={onSave} onResource={onResource} onProfile={onProfile}/>;
@@ -404,6 +412,8 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
   });
 
   const listKey = JSON.stringify([view, query, order]);
+  if (serverPage && ordered.length) return ordered.map(post=>renderCard(post));
+  if (serverPage?.more) return <StatePanel title="当前页没有匹配的帖子"/>;
   if (ordered.length) return <PostResults key={listKey} listKey={listKey} posts={ordered} renderCard={renderCard} older={older}/>;
   if (highlights.length) return null;
   return <StatePanel title={keywords.length ? "未找到匹配的帖子" : "暂无帖子"}
