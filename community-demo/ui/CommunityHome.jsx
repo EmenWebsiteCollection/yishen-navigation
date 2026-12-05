@@ -483,7 +483,7 @@ export function WorkDiscussion({ id, request, onPost, onCompose }) {
   </main>;
 }
 
-export function ComposeDialog({ state, view, postType, initial, work, editing = false, onClose, onSubmit }) {
+export function ComposeDialog({ state, view, postType, initial, work, editing = false, topicPublication, onClose, onSubmit }) {
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -499,7 +499,8 @@ export function ComposeDialog({ state, view, postType, initial, work, editing = 
   const defaultType = fixedType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
     ?? (view === "knowledge" ? "experience" : "question");
   const draftKey = editing ? ["ym-co-edit",state.user.id,initial.id].join(":") :
-    ["ym-co-draft", state.user.id, state.role, view, initial?.id || work?.id || postType || ""].join(":");
+    ["ym-co-draft", state.user.id, state.role, view,
+      topicPublication?.topicRound || topicPublication?.answersTopic || initial?.id || work?.id || postType || ""].join(":");
   const editBase = editing ? JSON.stringify([initial.title,initial.body,initial.policy]) : null;
   const policyBlank = { school:"", department:"", cohort:"", source:"" };
   const [fields, setFields] = useState(() => {
@@ -574,9 +575,10 @@ export function ComposeDialog({ state, view, postType, initial, work, editing = 
     }
   }
 
-  const heading = editing ? "编辑帖子" : initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
+  const heading = editing ? "编辑帖子" : topicPublication?.answersTopic ? "发布答疑" : topicPublication?.topicRound ? "提交议题"
+    : initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
   return <Dialog title={heading} close={onClose} busy={pending}>
-    <p className="ym-co-muted">{editing ? "保存后继续使用原帖链接，现有回复和附件会保留。" : "发布后试点成员可见。"}</p>
+    <p className="ym-co-muted">{editing ? "保存后继续使用原帖链接，现有回复和附件会保留。" : topicPublication?.caption || "发布后试点成员可见。"}</p>
     {work && <p className="ym-co-muted">关联导航作品 {work.name}</p>}
     <form className="ym-co-form" onSubmit={publish} aria-busy={pending}>
       {!fixedType && <label>内容类型<select name="type" value={fields.type} onChange={change} disabled={pending}>

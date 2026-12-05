@@ -93,7 +93,7 @@ export function CommunityThread(props) {
 }
 
 function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onLock, onContent, onEdit, onProfile,
-  onDownload, anchor, originLabel, revision }) {
+  onDownload, anchor, originLabel, revision, topicPanel }) {
   const { user, profiles, types, resources, circles } = state;
   const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
   const [drafts, setDrafts] = useState(() => {
