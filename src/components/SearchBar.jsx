@@ -2,7 +2,7 @@
 // 自包含组件：输入 → 防抖 → 服务端搜索 → 下拉结果（键盘/鼠标均可操作）。
 // 集成只需在 HomePage 挂载 <SearchBar />（详见 docs/search-integration.md）。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { searchWebsites, highlightHtml, normalizeQuery, resolveSearchEnterTarget } from '../services/search.js';
 import '../styles/search.css';
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { PageHero } from '../components/PageHero.jsx';
 
 const COMMUNITY_URL = (import.meta.env.VITE_COMMUNITY_URL || '').trim();

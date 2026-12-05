@@ -2,7 +2,7 @@
 // Issue #39 P1：灵感地图 —— 以当前作品为中心的创作关系节点图
 // 数据 = work_relations 显式关系（衍生/改编/同灵感/合作）+ 标签/风格/工具重叠自动相似边
 import React, { useEffect, useState, useCallback } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router';
 import { getWorkById } from '../services/works.js';
 import { getWorkRelations, getDiscoveryRail, RELATION_TYPES } from '../services/discovery.js';
 import { workTypeLabel } from '../services/works.js';

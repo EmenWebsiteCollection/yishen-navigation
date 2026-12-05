@@ -1,7 +1,7 @@
 // 首页高分榜侧边小窗口：紧凑展示 Top 8，避免与主轮播重复强调。
 // 标题过长时自动滚动展示（仅当文本超出容器宽度时启用滚动）。
 import React, { useEffect, useState, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { getTopRatedWorks } from '../services/works.js';
 
 function MarqueeTitle({ text }) {

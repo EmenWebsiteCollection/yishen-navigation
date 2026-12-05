@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { getDiscoveryRail, getRandomWork, getTaggedWorks } from '../services/discovery.js';
 import { initialDiscoveryState, discoveryLoadReducer, discoveryView } from '../services/discovery-load-state.js';
