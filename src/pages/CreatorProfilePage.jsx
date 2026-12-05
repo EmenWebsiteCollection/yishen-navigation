@@ -95,7 +95,7 @@ export function CreatorProfilePage() {
       setProfile(p);
       const [s, { works: list }, followerCount, followingCount] = await Promise.all([
         getCreatorStats(id),
-        getWorksByUser(id, { currentUserId: user?.id, pageSize: 100 }),
+        getWorksByUser(id, { currentUserId: user?.id, visibility: 'public', pageSize: 100 }),
         getFollowerCount(id),
         getFollowingCount(id),
       ]);
@@ -182,7 +182,7 @@ export function CreatorProfilePage() {
             )}
           </div>
           {isSelf && (
-            <Link to="/profile" className="ym-btn ym-btn-primary ym-btn-sm">
+            <Link to="/profile?tab=settings" className="ym-btn ym-btn-primary ym-btn-sm">
               编辑资料
             </Link>
           )}
@@ -206,17 +206,24 @@ export function CreatorProfilePage() {
             { label: '评论', value: stats.comment_count },
             { label: '粉丝', value: stats.followerCount, link: `/user/${id}/followers` },
             { label: '关注', value: stats.followingCount, link: `/user/${id}/following` },
-          ].map((s) => (
-            <div
-              key={s.label}
-              className="ym-stat"
-              style={{ cursor: s.link ? 'pointer' : 'default' }}
-              onClick={() => { if (s.link) window.location.href = s.link; }}
-            >
-              <b>{s.value}</b>
-              <span>{s.label}</span>
-            </div>
-          ))}
+          ].map((s) =>
+            s.link ? (
+              <Link
+                key={s.label}
+                to={s.link}
+                className="ym-stat"
+                style={{ cursor: 'pointer', textDecoration: 'none', color: 'inherit' }}
+              >
+                <b>{s.value}</b>
+                <span>{s.label}</span>
+              </Link>
+            ) : (
+              <div key={s.label} className="ym-stat" style={{ cursor: 'default' }}>
+                <b>{s.value}</b>
+                <span>{s.label}</span>
+              </div>
+            )
+          )}
         </div>
 
         {/* 状态与商务信息 */}
