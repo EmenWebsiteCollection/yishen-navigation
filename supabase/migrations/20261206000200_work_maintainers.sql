@@ -1,5 +1,5 @@
 -- ============================================================================
--- 20261205000100_work_maintainers.sql
+-- 20261206000200_work_maintainers.sql
 -- #237 第 05 项（PR 1）：作品共同维护与主动交接
 --
 --   - works.user_id 仍是唯一「作者」，含义不变，已有数据零回填。
@@ -546,7 +546,7 @@ begin
     'public.get_work_maintainers(uuid)',
     'public.protect_work_owner_fields()'
   ] loop
-    execute format('revoke all on function %s from public, anon', fn);
+    execute format('revoke all on function %s from public, anon, authenticated', fn);
   end loop;
 end $$;
 
@@ -560,5 +560,21 @@ grant execute on function public.list_work_requests(uuid) to authenticated;
 grant execute on function public.list_my_maintained_works() to authenticated;
 grant execute on function public.search_profiles_for_work(text) to authenticated;
 grant execute on function public.get_work_maintainers(uuid) to anon, authenticated;
+
+-- 断言：内部辅助函数不得对客户端角色可执行（Supabase 默认给 public schema 的新函数授权）。
+do $$
+declare fn text;
+begin
+  foreach fn in array array[
+    'public.work_ownership_require_member()',
+    'public.work_ownership_expire_stale(uuid)',
+    'public.protect_work_owner_fields()'
+  ] loop
+    if has_function_privilege('anon', fn, 'execute')
+       or has_function_privilege('authenticated', fn, 'execute') then
+      raise exception '内部函数 % 仍可被客户端角色执行，请检查 revoke/grant', fn;
+    end if;
+  end loop;
+end $$;
 
 commit;

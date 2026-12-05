@@ -1,7 +1,7 @@
 -- ============================================================================
--- 20261205000200_work_claims.sql
+-- 20261206000300_work_claims.sql
 -- #237 第 05 项（PR 2）：作品认领 / 继任申请与站务审核
--- 依赖 20261205000100_work_maintainers.sql（PR 1）。
+-- 依赖 20261206000200_work_maintainers.sql（PR 1）。
 --
 -- 流程：
 --   1. 实际作者（或原维护者失联后的继任者）在详情页提交认领，附文字说明和证据链接。
@@ -269,7 +269,7 @@ begin
     'public.decide_work_claim(uuid, text, text, boolean)',
     'public.list_work_claims(boolean, uuid)'
   ] loop
-    execute format('revoke all on function %s from public, anon', fn);
+    execute format('revoke all on function %s from public, anon, authenticated', fn);
   end loop;
 end $$;
 
@@ -277,5 +277,15 @@ grant execute on function public.request_work_claim(uuid, text) to authenticated
 grant execute on function public.respond_work_claim(uuid, boolean) to authenticated;
 grant execute on function public.decide_work_claim(uuid, text, text, boolean) to authenticated;
 grant execute on function public.list_work_claims(boolean, uuid) to authenticated;
+
+-- 断言：内部转账函数不对客户端开放。Supabase 默认给 public schema 新函数授权，
+-- 漏撤 authenticated 就等于允许任意登录账号改任意作品的归属。
+do $$
+begin
+  if has_function_privilege('anon', 'public.work_ownership_apply_transfer(uuid, uuid, uuid, uuid, boolean)', 'execute')
+     or has_function_privilege('authenticated', 'public.work_ownership_apply_transfer(uuid, uuid, uuid, uuid, boolean)', 'execute') then
+    raise exception '内部函数 work_ownership_apply_transfer 仍可被客户端角色执行，请检查 revoke/grant';
+  end if;
+end $$;
 
 commit;

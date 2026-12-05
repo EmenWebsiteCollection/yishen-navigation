@@ -1221,7 +1221,7 @@ export function createMockSupabaseClient(seedOverride = null) {
       case 'get_yili_samples': {
         return { data: [], error: null };
       }
-      // #237-05：共同维护与交接，规则与 20261205000100_work_maintainers.sql 一致
+      // #237-05：共同维护与交接，规则与 20261206000200_work_maintainers.sql 一致
       case 'can_maintain_work':
       case 'get_work_maintainers':
       case 'invite_work_maintainer':
