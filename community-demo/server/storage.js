@@ -192,7 +192,7 @@ export async function linkedWorkPosts(db,actor,resource) {
   return loadPosts(db,actor,page.results.map(row=>row.id));
 }
 
-async function loadPosts(db, actor, ids) {
+export async function loadPosts(db, actor, ids) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
   const [{results:posts},{results:replies}] = await db.batch([
