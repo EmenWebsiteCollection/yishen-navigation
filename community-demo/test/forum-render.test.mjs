@@ -92,3 +92,24 @@ test("发帖窗口可以渲染，议题和答疑入口显示各自标题",()=>{
   assert.match(round,/本轮议题征集说明/);
   assert.match(render({postType:"letter",topicPublication:{answersTopic:discussion.id}}),/发布答疑/);
 });
+
+test("#305 问答帖页显示「有用」按钮和排序切换，已采纳回答在最前",()=>{
+  const reply=(id,extra)=>({id,author:"member",authorName:"同学",date:"12月5日",body:"回答 "+id,resource:null,
+    owner:null,parent:null,attachment:null,example:false,avatarUrl:null,helpfulCount:0,markedHelpful:false,...extra});
+  const question={...discussion,id:"p-render-question",type:"question",title:"渲染测试问答",accepted:"r-accepted",replies:[
+    reply("r-early"),
+    reply("r-accepted",{helpfulCount:1}),
+    reply("r-popular",{helpfulCount:3,markedHelpful:true}),
+    reply("r-mine",{owner:state.user.id,helpfulCount:2}),
+    reply("r-followup",{parent:"r-early"}),
+  ]};
+  const html=renderToStaticMarkup(React.createElement(ui.CommunityThread,threadProps({post:question,onHelpful:noop})));
+  const order=[...html.matchAll(/id="reply-(r-[a-z]+)"/g)].map(match=>match[1]);
+  assert.deepEqual(order,["r-accepted","r-popular","r-mine","r-early","r-followup"]);
+  assert.match(html,/aria-pressed="true"[^>]*>已觉得有用 · 3</);
+  assert.match(html,/2 人觉得有用/);
+  assert.match(html,/role="group" aria-label="回答排序"/);
+  // 追问不显示「有用」。
+  const followup=html.slice(html.indexOf('id="reply-r-followup"'));
+  assert.doesNotMatch(followup.slice(0,followup.indexOf("</article>")),/有用/);
+});

@@ -12,6 +12,7 @@ import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js"
 import { screenPublication } from "./publication-screen.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, ownReports, reviewItem, reviewQueue } from "./review.js";
+import { markHelpful } from "./helpful.js";
 import { circleNameKey, circleView, getPost, linkedWorkPosts, ownProfile, parseStoredJson, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
 import { communityWorkId } from "../../shared/community-work.js";
 
@@ -469,6 +470,16 @@ export async function api(request,env) {
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
     const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
+    const helpful=/^\/api\/community\/posts\/([\w-]+)\/replies\/([\w-]+)\/helpful$/.exec(path);
+    if (helpful) {
+      // #305 「有用」只给有效成员；依门匿名（游客）会话即使拿到加入资格也不能投。
+      if (session?.user?.is_anonymous) throw new Problem(403,"请登录依门账号后再标记有用。");
+      const data=await payload(request);
+      await allowance(db,actor.id);
+      await requireMember(db,actor);
+      if (!usesNavigation) await ready(db,examples);
+      return json(await markHelpful(db,actor,helpful[1],helpful[2],data));
+    }
     if (!review && !report && !match && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }

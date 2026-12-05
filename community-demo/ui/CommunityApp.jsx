@@ -518,6 +518,10 @@ function App() {
     await request('/api/community/posts/'+current.id+'/accept',{replyId});
     await sync();
   }
+  async function markHelpful(replyId,helpful) {
+    await request('/api/community/posts/'+current.id+'/replies/'+encodeURIComponent(replyId)+'/helpful',{helpful});
+    await sync();
+  }
   async function lock(locked) {
     await request('/api/community/posts/'+current.id+'/lock',{locked});
     await sync();
@@ -683,7 +687,7 @@ function App() {
       uploadAvatar={image => saveProfile('/api/community/profile/avatar',image)}/>;
 
     if (current) return <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
-      onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onLock={lock}
+      onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onHelpful={markHelpful} onLock={lock}
       topicPanel={admitted && ['discussion','letter'].includes(current.type) &&
         <TopicThread key={current.id} postId={current.id} request={request} canManage={state.canManageTopics}
           compose={compose} openPost={openPost}/>}

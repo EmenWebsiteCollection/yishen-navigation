@@ -15,6 +15,7 @@ const numbersMigration = new URL("../../supabase/migrations/20261202000100_share
 const identityMigration = new URL("../../supabase/migrations/20261203000100_community_identity.sql",import.meta.url);
 const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_short_join_codes.sql",import.meta.url);
 const topicsMigration = new URL("../../supabase/migrations/20261204000100_community_topics.sql",import.meta.url);
+const helpfulMigration = new URL("../../supabase/migrations/20261205000300_community_answer_helpful.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
@@ -22,6 +23,7 @@ const users = {
   writer:{id:"00000000-0000-4000-8000-000000000003",email:"writer@nav.local"},
   mentor:{id:"00000000-0000-4000-8000-000000000004",email:"mentor@nav.local"},
   applicant:{id:"00000000-0000-4000-8000-000000000006",email:"applicant@nav.local"},
+  visitor:{id:"00000000-0000-4000-8000-000000000007",email:"visitor@nav.local",is_anonymous:true},
 };
 
 function postgresDatabase(engine) {
@@ -112,7 +114,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     GRANT SELECT ON storage.objects TO authenticated;
     CREATE POLICY old_read ON storage.objects FOR SELECT TO authenticated USING (true);
   `);
-  for (const user of Object.values(users)) await pg.query("INSERT INTO auth.users VALUES ($1,false)",[user.id]);
+  for (const user of Object.values(users)) await pg.query("INSERT INTO auth.users VALUES ($1,$2)",[user.id,user.is_anonymous===true]);
   await pg.query("INSERT INTO auth.users VALUES ($1,true)",[anonymousUid]);
   await pg.exec(await readFile(migration,"utf8"));
   await pg.exec(`INSERT INTO yimen_community.pilot_members(owner,verifier,code_expires,verified_at)
@@ -121,6 +123,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(lockMigration,"utf8"));
   await pg.exec(await readFile(identityMigration,"utf8"));
   await pg.exec(await readFile(topicsMigration,"utf8"));
+  await pg.exec(await readFile(helpfulMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
   assert.ok(lockChecks.rows.some(({rule})=>rule.includes("locked") && rule.includes("author") && rule.includes("reviewer")));
@@ -134,6 +137,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await assert.rejects(pg.query("SELECT evidence FROM yimen_community.identity_applications"),{code:"42501"});
   await assert.rejects(pg.query("SELECT owner FROM yimen_community.topic_supports"),{code:"42501"});
   await assert.rejects(pg.query("SELECT id FROM yimen_community.topic_rounds"),{code:"42501"});
+  await assert.rejects(pg.query("SELECT owner FROM yimen_community.answer_helpful"),{code:"42501"});
   await pg.exec("RESET ROLE; SET ROLE yimen_community_runtime");
 
   const work = {id:"00000000-0000-4000-8000-000000000111",title:"联调导航作品",visibility:"public"};
@@ -354,6 +358,29 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal((await request(root+"/posts/"+post+"/save",{cookies:reader,data:{saved:true}})).status,200);
   const {id:replyId}=await answered.json();
   assert.equal((await request(root+"/posts/"+post+"/accept",{cookies:writer,data:{replyId}})).status,200);
+  // #305 PostgreSQL 上的「有用」：一人一票、可取消、不能给自己点，匿名会话即使有加入记录也不能投。
+  const helpfulPath=root+"/posts/"+post+"/replies/"+replyId+"/helpful";
+  const markHelpful=async (cookies,helpful=true)=>{
+    const response=await request(helpfulPath,{cookies,data:{helpful}});
+    return {status:response.status,data:await response.json()};
+  };
+  assert.deepEqual((await markHelpful(writer)).data,{helpful:true,helpfulCount:1});
+  assert.deepEqual((await markHelpful(writer)).data,{helpful:true,helpfulCount:1});
+  assert.deepEqual((await markHelpful(mentor)).data,{helpful:true,helpfulCount:2});
+  assert.equal((await markHelpful(reader)).status,403);
+  assert.deepEqual((await markHelpful(mentor,false)).data,{helpful:false,helpfulCount:1});
+  const visitor=await signIn("visitor");
+  const visitorId=(await readAccount(visitor)).id;
+  await pg.query(`INSERT INTO yimen_community.pilot_members(owner,verifier,code_expires,verified_at)
+    VALUES ($1,'operator',0,$2)`,[visitorId,Date.now()]);
+  assert.equal((await readAccount(visitor)).admitted,true);
+  const anonymousVote=await markHelpful(visitor);
+  assert.equal(anonymousVote.status,403);
+  assert.match(anonymousVote.data.error,/登录依门账号/);
+  await pg.query("DELETE FROM yimen_community.pilot_members WHERE owner=$1",[visitorId]);
+  const helpfulThread=(await (await request(root+"/posts/"+post,{cookies:writer})).json()).post;
+  const helpfulAnswer=helpfulThread.replies.find(reply=>reply.id===replyId);
+  assert.deepEqual([helpfulAnswer.helpfulCount,helpfulAnswer.markedHelpful],[1,true]);
   // #228 分页：PostgreSQL 上按最近活跃翻页，游标接着取下一页，单帖可以直达。
   const firstPage=await (await request(root+"/posts?limit=1",{cookies:reader})).json();
   assert.deepEqual(firstPage.posts.map(item=>item.id),[post]);

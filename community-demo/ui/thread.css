@@ -104,6 +104,23 @@
   color: var(--co-accent);
 }
 
+.ym-thread-page .ym-thread-order {
+  display: flex;
+  gap: 4px;
+  margin: -4px 0 10px;
+}
+
+.ym-thread-page .ym-thread-order button[aria-pressed="true"],
+.ym-thread-page .ym-thread-reply-actions .ym-thread-helpful[aria-pressed="true"] {
+  font-weight: 600;
+  background: var(--ym-bg-page);
+}
+
+.ym-thread-page .ym-thread-helpful-count {
+  align-self: center;
+  font-size: 13px;
+}
+
 .ym-thread-page .ym-thread-document {
   margin-top: 6px;
   padding: 10px 13px;

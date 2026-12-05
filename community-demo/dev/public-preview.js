@@ -4,6 +4,7 @@ import mentorMigration from "../../supabase/migrations/20261130000100_community_
 import lockMigration from "../../supabase/migrations/20261201000100_community_post_locked.sql";
 import identityMigration from "../../supabase/migrations/20261203000100_community_identity.sql";
 import topicsMigration from "../../supabase/migrations/20261204000100_community_topics.sql";
+import helpfulMigration from "../../supabase/migrations/20261205000300_community_answer_helpful.sql";
 import { api } from "../server/api.js";
 import { identity } from "../server/membership.js";
 import { createPostgresDatabase } from "../server/postgres-db.js";
@@ -52,6 +53,7 @@ async function start() {
   await engine.exec(lockMigration);
   await engine.exec(identityMigration);
   await engine.exec(topicsMigration);
+  await engine.exec(helpfulMigration);
   // 示例帖子和回复使用独立的浏览器数据库。
   await engine.exec(`
     ALTER TABLE yimen_community.posts ALTER COLUMN owner DROP NOT NULL;
