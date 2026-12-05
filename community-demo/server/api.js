@@ -1,6 +1,7 @@
 import { attachmentLimit, safeWebUrl } from "../shared/content.js";
 import { feedHighlights, incomingReplies, readFeed } from "./feed.js";
 import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
+import { activitiesPage, activityFields, activityPhoneVerified, changeActivityRegistration, readActivity } from "./activities.js";
 import { identityNotifications } from "./identity-notifications.js";
 import { checkTopicPublication, closeTopicRound, openTopicRound, readTopicBoard, readTopicThread, selectTopic, supportTopic } from "./topics.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
@@ -115,7 +116,8 @@ function publicationReason(verdict,actor,date) {
     values:[...history,...history,priorityReviewPrefix+"近 24 小时多次待复核；"+verdict.reason.slice(riskReviewPrefix.length),verdict.reason]};
 }
 
-async function write(db,actor,data,post,file,env) {
+// 附件存储随环境下发（env.ATTACHMENTS）；手机核验只在发布活动时需要，缺省视为未核验。
+async function write(db,actor,data,post,file,env,phoneVerified=false) {
   const store = env.ATTACHMENTS;
   const token=textField(data,"token",128);
   const previous=post
@@ -146,7 +148,7 @@ async function write(db,actor,data,post,file,env) {
   const publishedAt=verdict.decision==="allow" ? date : null;
   const material=attachment ? JSON.stringify(attachment) : null;
   const access=memberBindings(actor);
-  let insert, topic;
+  let insert, activity, topic;
   if (post) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
@@ -158,6 +160,7 @@ async function write(db,actor,data,post,file,env) {
     const type=textField(data,"type",32);
     if (!Object.hasOwn(seed.types,type)) throw new Problem(400,"请选择内容类型。");
     if (seed.types[type].role && actor.role!==seed.types[type].role) throw new Problem(403,"当前账号不能发布此类型。");
+    if (type==="activity") activity=activityFields(data,phoneVerified);
     const circle = data.circle == null || data.circle === "" ? null : textField(data,"circle",64);
     if (circle && !await db.prepare("SELECT id FROM circles WHERE id=?").bind(circle).first()) {
       throw new Problem(400,"请选择已有圈子。");
@@ -188,9 +191,10 @@ async function write(db,actor,data,post,file,env) {
   let published;
   try {
     const statements=verdict.decision==="review"
-      ? [db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),insert,previous]
-      : [insert,previous];
-    const result=(await db.batch(statements)).at(-1);
+      ? [db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),insert] : [insert];
+    if (activity) statements.push(db.prepare(`INSERT INTO activities(post,starts_at,capacity)
+      SELECT id,?,? FROM posts WHERE id=?`).bind(activity.startsAt,activity.capacity,id));
+    const result=(await db.batch([...statements,previous])).at(-1);
     published=result.results[0];
   } catch (error) {
     if (!attachment) throw error;
@@ -401,6 +405,22 @@ export async function api(request,env,previewUser) {
       }
       throw new Problem(404,"身份核验接口不存在。");
     }
+    const activity=/^\/api\/community\/activities(?:\/([\w-]+)(?:\/(registration))?)?$/.exec(path);
+    if (activity) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      const verified=activityPhoneVerified(env,actor,session?.user);
+      if (request.method==="GET" && !activity[2]) {
+        return json(activity[1] ? await readActivity(db,actor,activity[1],verified)
+          : await activitiesPage(db,actor,verified,new URL(request.url).searchParams.get("cursor")));
+      }
+      if (request.method==="POST" && activity[2]) {
+        const data=await payload(request);
+        await allowance(db,actor.id);
+        return json(await changeActivityRegistration(db,actor,activity[1],data,verified));
+      }
+      throw new Problem(404,"活动接口不存在。");
+    }
     const topicPath=root+"/topics";
     if (path===topicPath || path.startsWith(topicPath+"/")) {
       if (!actor) throw new Problem(401,"请先登录社区。");
@@ -521,7 +541,8 @@ export async function api(request,env,previewUser) {
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
     if (publishing) {
       const post=match ? await getPost(db,match[1]) : null;
-      return json(await write(db,actor,data,post,file,env),201);
+      const verified=data.type==="activity" && activityPhoneVerified(env,actor,session?.user);
+      return json(await write(db,actor,data,post,file,env,verified),201);
     }
     return await postAction(db,actor,match[1],match[2],data,env.ATTACHMENTS);
   } catch (error) {

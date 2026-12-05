@@ -27,6 +27,9 @@ if (simulate) {
     COMMUNITY_DEVELOPERS:"dev@example.test",
   });
   const admitted = await identity(env,undefined,previewUser("a"));
+  // #216 活动报名需要一个同样「手机已验证」的第二个账号，本机预览才能演示他人报名与名额变化。
+  const invited = await identity(env,undefined,previewUser("b"));
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=admitted.id+","+invited.id;
   env.DB.prepare("INSERT INTO pilot_members(owner,verifier,code_expires,verified_at) VALUES(?,?,0,?)")
     .bind(admitted.id,"local-preview",Date.now()).run();
 }

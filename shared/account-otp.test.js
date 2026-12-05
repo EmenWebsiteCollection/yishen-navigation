@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { isOtpCode, maskOtpContact, normalizeOtpContact, otpInvalid, otpSent, otpUnavailable,
+import { confirmedOtpContact, isOtpCode, maskOtpContact, normalizeOtpContact, otpInvalid, otpSent, otpUnavailable,
   otpVerificationFailure, recordOtpOutcome } from './account-otp.js';
 import { aliyunRequest, verifyAuthWebhook } from '../workers/lib/account-delivery.mjs';
 import { makeAccountOtp } from '../workers/functions/account-otp.mjs';
@@ -126,6 +126,19 @@ test('大陆号码统一为 +86，拒绝海外号码、假邮箱及超长输入�
   assert.equal(maskOtpContact('phone','13800138000'),'+8613••••8000');
   assert.equal(isOtpCode('012345'),true);
   assert.equal(isOtpCode('12x345'),false);
+});
+
+test('手机核验判据与主站账号安全页共用：号码要规范化成功且 confirmed_at 已写入', () => {
+  const verified={phone:'+8613800138000',phone_confirmed_at:'2026-11-02T00:00:00Z'};
+  assert.equal(confirmedOtpContact(verified,'phone'),'+8613800138000');
+  assert.equal(confirmedOtpContact({phone:verified.phone},'phone'),'');
+  assert.equal(confirmedOtpContact({...verified,phone_confirmed_at:''},'phone'),'');
+  assert.equal(confirmedOtpContact({...verified,phone:'+85362123456'},'phone'),'');
+  assert.equal(confirmedOtpContact(undefined,'phone'),'');
+  assert.equal(confirmedOtpContact({email:'reader@example.test',email_confirmed_at:'2026-11-02T00:00:00Z'},'email'),
+    'reader@example.test');
+  // 社区只取「已确认的手机号」这一步，主站额外的旧账号与切站判断留在 verifiedContact 里。
+  assert.equal(confirmedOtpContact({...verified,created_at:'2025-01-01T00:00:00Z'},'phone'),'+8613800138000');
 });
 
 test('登录不会创建账号；发码请求不透露上游是否找到账号', async () => {

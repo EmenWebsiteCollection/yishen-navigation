@@ -4,6 +4,7 @@ import mentorMigration from "../../supabase/migrations/20261130000100_community_
 import lockMigration from "../../supabase/migrations/20261201000100_community_post_locked.sql";
 import identityMigration from "../../supabase/migrations/20261203000100_community_identity.sql";
 import topicsMigration from "../../supabase/migrations/20261204000100_community_topics.sql";
+import activityMigration from "../../supabase/migrations/20261204000300_community_activity_registrations.sql";
 import { api } from "../server/api.js";
 import { identity } from "../server/membership.js";
 import { createPostgresDatabase } from "../server/postgres-db.js";
@@ -49,6 +50,7 @@ async function start() {
   await engine.exec(lockMigration);
   await engine.exec(identityMigration);
   await engine.exec(topicsMigration);
+  await engine.exec(activityMigration);
   // 示例帖子和回复使用独立的浏览器数据库。
   await engine.exec(`
     ALTER TABLE yimen_community.posts ALTER COLUMN owner DROP NOT NULL;
@@ -82,6 +84,9 @@ async function start() {
     COMMUNITY_REVIEWERS: "reviewer@example.test",
   };
   const member = await identity(env,undefined,previewUser("a"));
+  // #216 活动报名需要第二个同样手机已验证的账号，静态试玩才能演示他人报名。
+  const invited = await identity(env,undefined,previewUser("b"));
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=member.id+","+invited.id;
   await DB.prepare("INSERT INTO pilot_members(owner,verifier,code_expires,verified_at) VALUES(?,?,0,?)")
     .bind(member.id, "example", Date.now()).run();
   return env;

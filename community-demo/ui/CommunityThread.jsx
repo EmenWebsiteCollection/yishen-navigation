@@ -96,7 +96,7 @@ export function CommunityThread(props) {
 }
 
 function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onLock, onContent, onEdit, onProfile,
-  onDownload, anchor, originLabel, revision, readFeed }) {
+  onDownload, anchor, originLabel, revision, activityRegistration, readFeed }) {
   const { user, profiles, types, resources, circles } = state;
   const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
   const [drafts, setDrafts] = useState(() => {
@@ -357,6 +357,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       {linkNotice && <small role="status" className="ym-co-muted">{linkNotice}</small>}
       {topicPanel}
     </article>
+    {activityRegistration}
     <section id="answers" tabIndex={-1} className="ym-co-panel ym-thread-conversation" aria-labelledby="community-reply-title">
       <div className="ym-co-discuss"><h2 id="community-reply-title">{question ? "回答" : "讨论"} · {question ? groups.length : byId.size}</h2>
         {!locked && <button className="ym-co-quiet" type="button" disabled={busy} onClick={() => {

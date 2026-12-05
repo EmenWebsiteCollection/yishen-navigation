@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { isOtpCode, maskOtpContact, normalizeOtpContact, otpInvalid, otpSent, otpUnavailable, recordOtpOutcome } from '../../shared/account-otp.js';
+import { confirmedOtpContact, isOtpCode, maskOtpContact, normalizeOtpContact, otpInvalid, otpSent, otpUnavailable, recordOtpOutcome } from '../../shared/account-otp.js';
 import { deliverAccountCode, deliveryConfigured, verifyAuthWebhook } from '../lib/account-delivery.mjs';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -58,8 +58,8 @@ function legacyUser(user, settings) {
 }
 function verifiedContact(user, settings, channel) {
   if (legacyUser(user,settings)) return '';
-  const actual = normalizeOtpContact(channel,user[channel]);
-  if (!actual || !user[channel+'_confirmed_at']) return '';
+  const actual = confirmedOtpContact(user,channel);
+  if (!actual) return '';
   if (Date.parse(user.created_at) < Date.parse(settings.cutover) && marker(user)?.[channel] !== actual) return '';
   return actual;
 }
