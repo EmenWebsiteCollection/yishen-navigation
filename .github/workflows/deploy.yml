@@ -4,6 +4,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: deploy-yishennav
   cancel-in-progress: true
@@ -16,10 +19,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+          cache: npm
 
       - name: install
-        run: npm install
+        run: npm ci
+
+      - name: test
+        run: npm test
 
       - name: build
         run: npm run build
@@ -33,8 +40,9 @@ jobs:
 
       - name: write version
         run: |
-          printf '{"origin":"github","commit":"%s","ref":"%s","built":"%s"}\n' \
-            "$GITHUB_SHA" "$GITHUB_REF_NAME" "$(date -u +%FT%TZ)" > dist/version.json
+          INDEX_SHA=$(sha256sum dist/index.html | awk '{print $1}')
+          printf '{"origin":"github","commit":"%s","ref":"%s","built":"%s","indexSha256":"%s"}\n' \
+            "$GITHUB_SHA" "$GITHUB_REF_NAME" "$(date -u +%FT%TZ)" "$INDEX_SHA" > dist/version.json
           cat dist/version.json
 
       - name: setup ssh

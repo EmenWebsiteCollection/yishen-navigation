@@ -93,7 +93,7 @@ test("重复审批和续领复用一份账号绑定邀请，停用后不会恢�
   const approve = {action:"approve",revision:application.revision};
   await Promise.all([read(reviewer(path,approve)),read(second(path,approve))]);
   const audit = await env.DB.prepare("SELECT action FROM moderation_events WHERE target=?").bind(application.id).all();
-  assert.deepEqual(audit.results.map(row=>row.action),["identity_approved"]);
+  assert.deepEqual(audit.results.map(row=>row.action).sort(),["identity_approved","identity_invite_offered"]);
   const id = (await read(member(community))).user.id;
   const invitation = root+"/invitations/"+application.id;
   const status = await read(member());
@@ -111,4 +111,49 @@ test("重复审批和续领复用一份账号绑定邀请，停用后不会恢�
   await read(member(invitation+"/renew",{}),409);
   await read(member(invitation+"/accept",{}),409);
   assert.equal((await read(member(community))).user.admitted,false);
+});
+
+test("审核员重发同一份站内邀请，撤销记录可追踪且不能恢复",async ()=>{
+  const {env,member,other,reviewer,second} = setup();
+  const {application} = await read(member(root,materials()));
+  const path=root+"/applications/"+application.id;
+  const approved=await read(reviewer(path,{action:"approve",revision:application.revision}));
+  const {revision}=approved.application;
+  const retry={action:"retry-invite",revision};
+  assert.equal(approved.delivery.channel,"inbox");
+  assert.equal(approved.delivery.status,"available");
+  await read(other(path),403);
+  await read(other(path,retry),403);
+  const persisted=await read(reviewer(path,retry));
+  assert.equal(persisted.delivery.expiresAt,approved.delivery.expiresAt);
+  assert.equal(persisted.delivery.history.length,1);
+  const memberId=(await read(member(community))).user.id;
+  env.DB.prepare("UPDATE pilot_members SET code_expires=1 WHERE owner=?").bind(memberId).run();
+  assert.equal((await read(reviewer(path))).delivery.status,"expired");
+  await read(reviewer(path,{...retry,revision:application.revision}),409);
+  const [resent,repeated]=await Promise.all([read(reviewer(path,retry)),read(second(path,retry))]);
+  assert.equal(resent.application.id,application.id);
+  assert.equal(resent.delivery.expiresAt,repeated.delivery.expiresAt);
+  assert.deepEqual(resent.delivery.history.map(item=>item.action).sort(),["identity_invite_offered","identity_invite_renewed"]);
+  await read(reviewer(path,{action:"revoke",revision,note:"测试撤销"}));
+  const revoked=await read(reviewer(path));
+  assert.equal(revoked.delivery.status,"revoked");
+  assert.ok(revoked.delivery.history.some(item=>item.action==="identity_revoked"));
+  await read(reviewer(path,retry),409);
+  await read(member(root+"/invitations/"+application.id+"/accept",{}),409);
+});
+
+test("审批前生成的旧邀请仍能兑换，同一账号仅记录一次领取",async ()=>{
+  const {member,reviewer}=setup();
+  const {application}=await read(member(root,materials()));
+  const {code}=await read(reviewer(community+"/invite",{account:application.joinCode}));
+  const path=root+"/applications/"+application.id;
+  await read(reviewer(path,{action:"approve",revision:application.revision}));
+  await read(member(community+"/verify",{code}));
+  await read(member(community+"/verify",{code}),422);
+  const invitation=root+"/invitations/"+application.id+"/accept";
+  await read(member(invitation,{}));
+  const {delivery}=await read(reviewer(path));
+  assert.equal(delivery.status,"used");
+  assert.equal(delivery.history.filter(event=>event.action==="identity_invite_accepted").length,1);
 });

@@ -15,17 +15,34 @@
 // 但 el-memory 这种需要持久化的内容必须绑 KV，否则会随实例回收丢失。
 
 let CURRENT_ENV = {};
+let clockFn = () => Date.now();
 
 /** 每个请求进来时由 router 注入，使 getStore() 能拿到 KV 绑定 */
 export function setEnv(env) {
   CURRENT_ENV = env || {};
 }
 
-const memoryStores = new Map(); // storeName -> Map<key, { value, metadata }>
+/** 仅用于测试注入可控时钟 */
+export function setClock(fn) {
+  clockFn = typeof fn === 'function' ? fn : () => Date.now();
+}
+
+const memoryStores = new Map(); // storeName -> Map<key, { value, metadata, expiresAt }>
 
 function memoryStore(name) {
   if (!memoryStores.has(name)) memoryStores.set(name, new Map());
   return memoryStores.get(name);
+}
+
+function sweepExpiredMap(map, nowMs) {
+  let removed = 0;
+  for (const [k, rec] of map.entries()) {
+    if (rec.expiresAt && nowMs >= rec.expiresAt) {
+      map.delete(k);
+      removed += 1;
+    }
+  }
+  return removed;
 }
 
 const kvOf = () => CURRENT_ENV.CACHE || null;
@@ -45,6 +62,11 @@ export function getStore(name = 'default') {
         if (raw === null || raw === undefined) return null;
         try {
           const rec = JSON.parse(raw);
+          const expiresAt = Number(rec.__meta?.expiresAt);
+          if (Number.isFinite(expiresAt) && clockFn() >= expiresAt) {
+            await kv.delete(prefix + key).catch(() => {});
+            return null;
+          }
           return opts.type === 'json' ? JSON.parse(rec.__body) : rec.__body;
         } catch {
           return null;
@@ -61,6 +83,11 @@ export function getStore(name = 'default') {
         if (!raw) return null;
         try {
           const rec = JSON.parse(raw);
+          const expiresAt = Number(rec.__meta?.expiresAt);
+          if (Number.isFinite(expiresAt) && clockFn() >= expiresAt) {
+            await kv.delete(prefix + key).catch(() => {});
+            return null;
+          }
           return rec.__meta ? { metadata: rec.__meta } : null;
         } catch {
           return null;
@@ -77,7 +104,7 @@ export function getStore(name = 'default') {
     async get(key, opts = {}) {
       const rec = mem.get(key);
       if (!rec) return null;
-      if (rec.expiresAt && Date.now() > rec.expiresAt) {
+      if (rec.expiresAt && clockFn() >= rec.expiresAt) {
         mem.delete(key);
         return null;
       }
@@ -91,19 +118,39 @@ export function getStore(name = 'default') {
       return rec.value;
     },
     async set(key, value, opts = {}) {
+      const nowMs = clockFn();
+      sweepExpiredMap(mem, nowMs);
       const body = typeof value === 'string' ? value : JSON.stringify(value);
+      const explicitExpiresAt = Number(opts.metadata?.expiresAt);
+      const ttlSeconds = Number(opts.metadata?.ttlSeconds);
+      const expiresAt = Number.isFinite(explicitExpiresAt)
+        ? explicitExpiresAt
+        : Number.isFinite(ttlSeconds) && ttlSeconds > 0
+          ? nowMs + ttlSeconds * 1000
+          : null;
       mem.set(key, {
         value: body,
         metadata: opts.metadata || null,
-        expiresAt: opts.metadata?.ttlSeconds ? Date.now() + opts.metadata.ttlSeconds * 1000 : null,
+        expiresAt,
       });
     },
     async getMetadata(key) {
       const rec = mem.get(key);
-      return rec?.metadata ? { metadata: rec.metadata } : null;
+      if (!rec) return null;
+      if (rec.expiresAt && clockFn() >= rec.expiresAt) {
+        mem.delete(key);
+        return null;
+      }
+      return rec.metadata ? { metadata: rec.metadata } : null;
     },
     async delete(key) {
       mem.delete(key);
+    },
+    purgeExpired(nowMs = clockFn()) {
+      return sweepExpiredMap(mem, nowMs);
+    },
+    keys() {
+      return Array.from(mem.keys());
     },
   };
 }

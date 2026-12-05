@@ -1,9 +1,18 @@
 // src/pages/ContactPage.jsx
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { PageHero } from '../components/PageHero.jsx';
 import '../styles/global.css';
 
-const ContactCard = ({ icon, title, content, href, cta }) => {
+function getValidContactEmail() {
+  const raw = String(import.meta.env?.VITE_CONTACT_EMAIL || '').trim();
+  if (!raw) return '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) return '';
+  if (raw.toLowerCase().endsWith('.local')) return '';
+  return raw;
+}
+
+const ContactCard = ({ icon, title, content, href, to, cta }) => {
   const inner = (
     <>
       <div style={{ fontSize: '26px', marginBottom: '8px' }}>{icon}</div>
@@ -36,7 +45,11 @@ const ContactCard = ({ icon, title, content, href, cta }) => {
       border: '1px solid var(--ym-border)',
       boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
     }}>
-      {href ? (
+      {to ? (
+        <Link to={to} style={{ textDecoration: 'none', display: 'block' }}>
+          {inner}
+        </Link>
+      ) : href ? (
         <a href={href} target="_blank" rel="noreferrer" style={{ textDecoration: 'none', display: 'block' }}>
           {inner}
         </a>
@@ -48,6 +61,8 @@ const ContactCard = ({ icon, title, content, href, cta }) => {
 };
 
 export function ContactPage() {
+  const contactEmail = getValidContactEmail();
+
   return (
     <div className="ym-main-narrow" style={{ margin: '0 auto' }}>
         <PageHero
@@ -69,13 +84,23 @@ export function ContactPage() {
             />
           </div>
           <div className="ym-stagger-item" style={{ flex: '1 1 240px', animationDelay: '110ms' }}>
-            <ContactCard
-              icon="📮"
-              title="反馈邮箱"
-              content="项目反馈与建议请发送至邮箱 ✉️，我们会在 1-3 个工作日内回复 ⏳。"
-              href="mailto:feedback@nav.local"
-              cta="发送邮件 →"
-            />
+            {contactEmail ? (
+              <ContactCard
+                icon="📮"
+                title="反馈邮箱"
+                content={`项目反馈与建议请发送至 ${contactEmail}，我们会在收到后尽快跟进。`}
+                href={`mailto:${contactEmail}`}
+                cta="发送邮件 →"
+              />
+            ) : (
+              <ContactCard
+                icon="💡"
+                title="站内想法与建议"
+                content="公开邮箱暂未对外开放。欢迎直接在站内「灵感」板块发布功能建议、参与投票与讨论，站务会定期跟进。"
+                to="/ideas"
+                cta="前往灵感板块 →"
+              />
+            )}
           </div>
           <div className="ym-stagger-item" style={{ flex: '1 1 240px', animationDelay: '165ms' }}>
             <ContactCard
@@ -98,7 +123,7 @@ export function ContactPage() {
           animationDelay: '220ms',
         }}>
           <div style={{ fontWeight: '600', color: 'var(--ym-text-primary)', marginBottom: '4px' }}>🧪 测试组反馈渠道</div>
-          测试组联系方式：请通过 GitHub Issues 提交 🐛，或在项目仓库 README 中查找对应组长联系方式 📄（联系方式待补充）。
+          测试组联系方式：请通过 GitHub Issues 提交 🐛，或在项目仓库 README 中查找对应组长联系方式 📄。
         </div>
     </div>
   );

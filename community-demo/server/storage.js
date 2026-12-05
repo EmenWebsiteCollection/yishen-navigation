@@ -183,7 +183,16 @@ export async function readThread(db, actor, id) {
   return {post};
 }
 
-export async function loadPosts(db, actor, ids) {
+export async function linkedWorkPosts(db,actor,resource) {
+  const [page] = await db.batch([db.prepare(`${publicReplies}
+    SELECT p.id FROM posts p WHERE p.decision='allow' AND (p.resource=? OR EXISTS (
+      SELECT 1 FROM replies r JOIN public_replies visible ON visible.id=r.id AND visible.post=r.post
+      WHERE r.post=p.id AND r.resource=?
+    )) ORDER BY COALESCE(p.published,p.date) DESC,p.id DESC LIMIT 20`).bind(resource,resource)]);
+  return loadPosts(db,actor,page.results.map(row=>row.id));
+}
+
+async function loadPosts(db, actor, ids) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
   const [{results:posts},{results:replies}] = await db.batch([
