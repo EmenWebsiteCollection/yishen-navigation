@@ -145,6 +145,9 @@ export async function handleContent(db, actor, post, action, data, store = null)
     return outcome;
   }
   if (action === "hide") {
+    // 版务下架暂留私有桶对象与 attachment 元数据以支持复核与未来恢复，
+    // 下载接口已按 decision='allow' 拒绝访问（返回 404）；
+    // 同时自动关闭指向该帖（或其下全部回复）/ 该回复的未处理举报，避免陈旧举报残留（#237-15）。
     const reason = textField(data,"reason",180);
     return changeDecision(db,actor,table,match + " AND " + visibility,keys,"hidden",reason,{post,reply});
   }

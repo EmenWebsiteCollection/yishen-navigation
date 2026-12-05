@@ -101,7 +101,7 @@ const recentRisk = `SELECT COUNT(*) FROM (
   LIMIT 2
 ) recent`;
 
-async function write(db,actor,data,post,file,store) {
+async function write(db,actor,data,post,file,store,signal) {
   const token=textField(data,"token",128);
   const previous=post
     ? db.prepare("SELECT id,decision,reason FROM replies WHERE owner=? AND post=? AND token=?").bind(actor.id,post.id,token)

@@ -79,7 +79,7 @@ function authRequest(env,path,{method="GET",token,body,timeoutMs,signal,fetchImp
 }
 
 function cookiesFor(data) {
-  if (!data.access_token || !data.refresh_token || !data.user?.id || !Number.isFinite(data.expires_in)) {
+  if (!data || !data.access_token || !data.refresh_token || !data.user?.id || !Number.isFinite(data.expires_in)) {
     throw new Problem(503,"依门账号服务暂时无法建立会话。");
   }
   return [cookie(accessCookie,data.access_token,Math.min(data.expires_in,86400)),

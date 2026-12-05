@@ -24,6 +24,7 @@ import {
   hasWorkType,
 } from '../services/works.js';
 import { isFollowing, toggleFollow } from '../services/follows.js';
+import { getVisibleDeployUrl } from '../services/work-visibility-logic.js';
 import { getDiscoveryRail, setFeatured } from '../services/discovery.js';
 import { FEEDBACK_TYPES, feedbackLabel, FEEDBACK_STATUS, feedbackStatusLabel, validateAnchor, formatTime, checkTextQuoteMismatch } from '../services/comment-logic.js';
 import { MediaPlayer } from '../components/MediaPlayer.jsx';
@@ -1162,16 +1163,16 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
           {forumDiscussion && <a href={forumDiscussion} className="ym-btn">查看论坛讨论</a>}
           <button
             onClick={() => {
-              if (website.url || website.deploy_url) {
-                window.open(website.url || website.deploy_url, '_blank');
+              if (visitHref) {
+                window.open(visitHref, '_blank', 'noopener,noreferrer');
               } else {
                 alert('网站还没上传哟');
               }
             }}
             style={{
               padding: '8px 20px',
-              backgroundColor: (website.url || website.deploy_url) ? 'var(--ym-accent)' : 'var(--ym-bg-subtle)',
-              color: (website.url || website.deploy_url) ? 'var(--ym-accent-text-on)' : 'var(--ym-text-secondary)',
+              backgroundColor: visitHref ? 'var(--ym-accent)' : 'var(--ym-bg-subtle)',
+              color: visitHref ? 'var(--ym-accent-text-on)' : 'var(--ym-text-secondary)',
               border: '1px solid var(--ym-border)',
               borderRadius: 'var(--ym-radius-sm)',
               fontSize: '14px',
@@ -1180,9 +1181,9 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
               transition: 'all var(--ym-transition)',
               whiteSpace: 'nowrap',
             }}
-            onMouseEnter={(e) => { if (website.url || website.deploy_url) e.currentTarget.style.backgroundColor = 'var(--ym-accent-hover)'; }}
+            onMouseEnter={(e) => { if (visitHref) e.currentTarget.style.backgroundColor = 'var(--ym-accent-hover)'; }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = (website.url || website.deploy_url) ? 'var(--ym-accent)' : 'var(--ym-bg-subtle)';
+              e.currentTarget.style.backgroundColor = visitHref ? 'var(--ym-accent)' : 'var(--ym-bg-subtle)';
             }}
           >
             🔗 访问网站
@@ -1301,8 +1302,8 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
         )}
         <Chip label="创建" value={new Date(website.created_at).toLocaleString('zh-CN')} />
         <Chip label="更新" value={new Date(website.updated_at).toLocaleString('zh-CN')} />
-        {website.deploy_url && (
-          <a href={website.deploy_url} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 12px", backgroundColor: "var(--ym-accent)", color: "var(--ym-accent-text-on)", borderRadius: "20px", fontSize: "13px", fontWeight: "500", textDecoration: "none" }}>
+        {visibleDeployUrl && (
+          <a href={visibleDeployUrl} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 12px", backgroundColor: "var(--ym-accent)", color: "var(--ym-accent-text-on)", borderRadius: "20px", fontSize: "13px", fontWeight: "500", textDecoration: "none" }}>
             🔗 在线预览
           </a>
         )}
