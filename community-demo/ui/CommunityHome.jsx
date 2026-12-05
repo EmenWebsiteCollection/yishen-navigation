@@ -132,7 +132,7 @@ function CommunitySearch({ query, detail, inSection, onQuery, onSearch }) {
 
 export function CommunityShell({
   state, view, query, order, highlights, onView, onQuery, onSearch, onOrder, onCompose,
-  onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview,
+  onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview, onNotifications,
   children, status, postId, profileScreen, standalonePage, topicBoard,
 }) {
   const { role, profiles, user, circles } = state;
@@ -161,6 +161,7 @@ export function CommunityShell({
         onQuery={onQuery} onSearch={onSearch}/>}
       <div className="ym-co-account" role="group" aria-label="账号入口">
         {user ? <>
+          {onNotifications && <Button aria-haspopup="dialog" onClick={onNotifications}>通知</Button>}
           {admitted && <button type="button" className="ym-co-secondary ym-co-activity-button" onClick={onActivity}
             aria-haspopup="dialog">我的动态</button>}
           <button type="button" className="ym-co-secondary ym-co-account-button" onClick={onAccount}

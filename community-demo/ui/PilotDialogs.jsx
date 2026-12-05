@@ -331,7 +331,7 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, restore, err
       setCopyStatus("点邀请链接输入框可选中并复制。");
     }
   }
-  const [current, setCurrent] = useState("invites");
+  const [current, setCurrent] = useState(identity?.applicationId ? "identity" : "invites");
   const { refresh, refreshing, loadPage, decide } = review;
   const sections = [["invites","邀请与成员"],["pending","风险审核"],["reports","举报队列"],["processed","已处理举报"]];
   if (identity) sections.splice(1,0,["identity","身份核验"]);
