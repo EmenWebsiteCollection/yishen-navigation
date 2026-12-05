@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import worker from "../dist/server/index.js";
+// 预览入口由 `node build.mjs --preview` 单独打包；正式的 dist/server/index.js 不含它。
+import { fetchLocalPreview } from "../dist/server/preview.js";
 import { createLocalDatabase } from "./local-db.mjs";
 import { createObjectStore } from "./object-store.mjs";
 import { identity } from "../server/membership.js";
@@ -13,10 +14,8 @@ const env = { DB: createLocalDatabase(), AVATARS: createObjectStore(), ATTACHMEN
 const simulate = process.env.YIMEN_PREVIEW_ACCOUNTS === "1";
 const accounts = {a:"模拟同学 A（已受邀）",b:"模拟同学 B（待邀请）",reviewer:"模拟审核员",mentor:"模拟宗主",dev:"模拟开发组"};
 const signIn = "/trial-signin", signOut = "/trial-signout";
-function assignPreviewIdentity(headers,account) {
-  headers.set("oai-authenticated-user-id","local-preview/" + account);
-  headers.set("oai-authenticated-user-email",account + "@example.test");
-}
+// 本机预览身份必须带 preview:true 标记，服务端只认这个显式标记。
+const previewUser = account => ({id:"local-preview/"+account,email:account+"@example.test",preview:true});
 if (simulate) {
   Object.assign(env,{
     YIMEN_PREVIEW_ACCOUNTS:"1",
@@ -27,9 +26,10 @@ if (simulate) {
     COMMUNITY_PREVIEW_MENTOR_ID:"local-preview/mentor",
     COMMUNITY_DEVELOPERS:"dev@example.test",
   });
-  const headers = new Headers();
-  assignPreviewIdentity(headers,"a");
-  const admitted = await identity(new Request("http://127.0.0.1",{headers}),env);
+  const admitted = await identity(env,undefined,previewUser("a"));
+  // #216 活动报名需要一个同样「手机已验证」的第二个账号，本机预览才能演示他人报名与名额变化。
+  const invited = await identity(env,undefined,previewUser("b"));
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=admitted.id+","+invited.id;
   env.DB.prepare("INSERT INTO pilot_members(owner,verifier,code_expires,verified_at) VALUES(?,?,0,?)")
     .bind(admitted.id,"local-preview",Date.now()).run();
 }
@@ -79,19 +79,18 @@ const server = createServer(async (incoming, outgoing) => {
     }
     if (simulate && [signIn,signOut].includes(url.pathname)) return await simulatedLogin(incoming,outgoing,url);
     const headers = new Headers(incoming.headers);
-    headers.delete("oai-authenticated-user-id");
-    headers.delete("oai-authenticated-user-email");
+    let user;
     if (simulate) {
       // 仅由本机测试登录选择固定的虚构账号。线上构建不会打包此文件。
       const cookie = /(?:^|;\s*)preview_account=([a-z]+)(?:;|$)/.exec(headers.get("cookie") || "");
-      if (cookie && Object.hasOwn(accounts,cookie[1])) assignPreviewIdentity(headers,cookie[1]);
+      if (cookie && Object.hasOwn(accounts,cookie[1])) user=previewUser(cookie[1]);
     }
     const options = { method: incoming.method, headers };
     if (incoming.method !== "GET" && incoming.method !== "HEAD") {
       options.body = incoming;
       options.duplex = "half";
     }
-    const response = await worker.fetch(new Request(url, options), env);
+    const response = await fetchLocalPreview(new Request(url, options),env,user);
     const body = Buffer.from(await response.arrayBuffer());
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(body);

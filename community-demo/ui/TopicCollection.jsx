@@ -139,7 +139,9 @@ export function TopicThread({ postId, request, canManage, compose, openPost }) {
     finally {setBusy(false);}
   }
 
-  if (!context?.topic && !context?.source && !error) return null;
+  // 帖子页的议题面板是被动信息块：与征集无关、或接口不可用（例如静态试玩没有该接口）时不占位，
+  // 而不是渲染一个空 section——否则帖子页会多出一条没有内容的框。
+  if (error || (!context?.topic && !context?.source)) return null;
   const topic=context?.topic;
   return <section className="ym-topic-context" aria-label="相关征集议题">
     {context?.source && <p>原议题 · <TopicLink id={context.source.id} open={openPost}>{context.source.title}</TopicLink></p>}
