@@ -3,6 +3,7 @@ import { navigationAccountSettings, navigationPasswordRecovery } from "../shared
 import { Badge, Button, FormStatus, StatePanel } from "./CommunityUI.jsx";
 import { JoinIdentity } from "./PilotDialogs.jsx";
 import { pageUrl } from "./pageUrl.js";
+import { errorMessage } from "./error-message.js";
 
 export const profilePath = id => id ? "/u/" + encodeURIComponent(id) : "/profile";
 
@@ -61,7 +62,7 @@ function ProfileEditor({ profile, saveProfile, uploadAvatar }) {
       await change();
       setMessage(success);
     } catch (cause) {
-      setError(cause.message || "资料暂时无法保存。");
+      setError(errorMessage(cause));
     } finally {
       setPending("");
     }
@@ -131,7 +132,7 @@ export function ProfilePage({ user, id, roleLabel, read, back, openSecurity, sav
     if (mine) return;
     const request = new AbortController();
     read(id,request.signal).then(setOther).catch(cause => {
-      if (!request.signal.aborted) setError(cause.message);
+      if (!request.signal.aborted) setError(errorMessage(cause));
     });
     return () => request.abort();
   }, [id,mine,read,attempt]);

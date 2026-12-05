@@ -9,6 +9,7 @@ import { ResourceLink } from "./PilotDialogs.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
 import { pageUrl } from "./pageUrl.js";
 import { QuestionSuggestions } from "./QuestionSuggestions.jsx";
+import { errorMessage } from "./error-message.js";
 
 const sections = [
   { id: "all", label: "社区首页", icon: "⌂", description: "聊选课、升学、科研和就业中的亲身经历。" },
@@ -430,7 +431,7 @@ function PostResults({ listKey, posts, renderCard, older }) {
       await older();
       rememberLimit(limit + postsPerPage);
     } catch (err) {
-      setOlderError(err.message);
+      setOlderError(errorMessage(err));
     } finally {
       setLoadingOlder(false);
     }
@@ -459,7 +460,7 @@ export function WorkDiscussion({ id, request, onPost, onCompose }) {
     const controller = new AbortController();
     request("/api/community/works/"+encodeURIComponent(id),undefined,controller.signal)
       .then(value => { if (!controller.signal.aborted) setResult(value); })
-      .catch(cause => { if (!controller.signal.aborted) setError(cause.message); });
+      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
   },[id,attempt,request]);
   if (!result) return <main><StatePanel heading="h1" title={error ? "暂时无法查看作品讨论" : "正在加载作品讨论…"}
@@ -567,7 +568,7 @@ export function ComposeDialog({ state, view, postType, initial, work, editing = 
       await onSubmit(publication,token,file);
       try { sessionStorage.removeItem(draftKey); } catch { /* 草稿存储不可用。 */ }
     } catch (err) {
-      setError(err.message || "暂时无法发布，请重试。");
+      setError(errorMessage(err));
     } finally {
       submitting.current = false;
       setPending(false);

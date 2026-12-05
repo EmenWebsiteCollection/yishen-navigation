@@ -361,6 +361,14 @@ export async function api(request,env,previewUser) {
       if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
       return json(await identityNotifications(db,actor));
     }
+    // 可选提醒邮件开关：只读当前账号的设置（写操作在下面的 POST 分支）。
+    // 收件人既可能是普通成员，也可能是审核员，所以不强制先入会。
+    if (request.method==="GET" && path===root+"/profile/mail") {
+      if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
+      if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
+      if (!actor.reviewer) await requireMember(db,actor);
+      return json(await viewMailPreference(db,actor));
+    }
     const identityPath=root+"/identity";
     if (path===identityPath || path.startsWith(identityPath+"/")) {
       if (!groups.length) throw new Problem(404,"身份核验暂未开放。");
@@ -543,9 +551,10 @@ export async function api(request,env,previewUser) {
     if (report) return json(await dismissReport(db,actor,report[1]));
     // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
     const moderating = ["hide","restore"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
-    if (!withFile && !moderating) await requireMember(db,actor);
+    if (!withFile && !moderating && path!==root+"/profile/mail") await requireMember(db,actor);
     if (path===root+"/profile/mail") {
       if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
+      if (!actor.reviewer) await requireMember(db,actor);
       return json(await setMailPreference(db,actor,data));
     }
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
