@@ -686,7 +686,8 @@ function App() {
       onContent={contentAction} onEdit={post => setOverlay({kind:'compose',initial:post,editing:true})}
       onVerify={openVerification} onProfile={openProfile}
       onLogin={target => signIn({kind:'reply',target})}
-      onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/>;
+      onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}
+      request={request} compose={compose} canManageTopics={state.canManageTopics}/>;
     if (route.postId) {
       const found = lookup?.id === route.postId ? lookup : {status:'loading'};
       if (found.status === 'loading') return <main><StatePanel title="正在打开帖子…" heading="h1" kind="loading" message="正在加载这条帖子。"/></main>;
@@ -747,6 +748,7 @@ function App() {
     </Dialog>}
     {overlay?.kind === 'compose' && admitted &&
       <ComposeDialog state={state} view={view} postType={overlay.postType} initial={overlay.initial} work={overlay.work} editing={overlay.editing}
+        topicPublication={overlay.topicPublication}
         onClose={close} onSubmit={overlay.editing ? editPost : publish}/>
     }
     {resource && <Dialog title={resource.name} close={close}><p>{resource.body}</p>

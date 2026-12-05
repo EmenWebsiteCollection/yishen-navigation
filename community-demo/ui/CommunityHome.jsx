@@ -483,7 +483,7 @@ export function WorkDiscussion({ id, request, onPost, onCompose }) {
   </main>;
 }
 
-export function ComposeDialog({ state, view, postType, initial, work, editing = false, onClose, onSubmit }) {
+export function ComposeDialog({ state, view, postType, initial, work, editing = false, topicPublication, onClose, onSubmit }) {
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
