@@ -39,6 +39,7 @@ import {
   setFeedbackStatus,
 } from '../services/comments.js';
 import { getIdeaById } from '../services/ideas.js';
+import { getWorkMaintainers } from '../services/workMaintainers.js';
 import { supabase } from '../services/supabase.js';
 import '../styles/global.css';
 
@@ -406,6 +407,16 @@ export function WebsiteDetailPage() {
 
   // 网站详情
   const [website, setWebsite] = useState({});
+  // #237-05：共同维护者（不含作者）
+  const [maintainers, setMaintainers] = useState([]);
+  useEffect(() => {
+    if (!id) return undefined;
+    let alive = true;
+    getWorkMaintainers(id)
+      .then((list) => { if (alive) setMaintainers(list); })
+      .catch(() => { if (alive) setMaintainers([]); });
+    return () => { alive = false; };
+  }, [id, user?.id]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState(null);
@@ -1110,6 +1121,7 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
   const isOwner = user && (user.id === website.user_id || isAdminUser);
   const visibleDeployUrl = getVisibleDeployUrl(website);
   const visitHref = website.url || visibleDeployUrl;
+  const isMaintainer = !!user && maintainers.some((m) => m.user_id === user.id);
   const forumDiscussion = communityWorkLink(import.meta.env.VITE_COMMUNITY_URL,website);
 
   // ---------- 主界面 ----------
@@ -1283,6 +1295,20 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
             上传者：{website.username}
           </span>
         </Link>
+        {maintainers.length > 0 && (
+          <span
+            data-testid="work-maintainers"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 12px', backgroundColor: 'var(--ym-bg-subtle)', color: 'var(--ym-text-secondary)', borderRadius: '20px', fontSize: '13px', fontWeight: '500' }}
+          >
+            共同维护：
+            {maintainers.map((m, i) => (
+              <React.Fragment key={m.user_id}>
+                {i > 0 && '、'}
+                <Link to={`/user/${m.user_id}`} style={{ color: 'inherit', textDecoration: 'none' }}>{m.username || '未命名用户'}</Link>
+              </React.Fragment>
+            ))}
+          </span>
+        )}
         {user && user.id !== website.user_id && (
           <button
             onClick={handleFollowToggle}
@@ -1933,7 +1959,7 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
           paddingTop: '24px',
         }}
       >
-        {isOwner && (
+        {(isOwner || isMaintainer) && (
           <>
             {isAdminUser && (
               <button
@@ -1979,6 +2005,7 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
             >
               编辑
             </Link>
+            {isOwner && (
             <button
               onClick={handleDelete}
               disabled={deleting}
@@ -2009,6 +2036,7 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
             >
               {deleting ? '删除中...' : '删除'}
             </button>
+            )}
           </>
         )}
       </div>
