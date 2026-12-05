@@ -16,6 +16,7 @@
 
 import { setEnv } from './lib/blobs.mjs';
 import { handler as mcpHandler } from './lib/mcp/http.js';
+import { applyWorkerHeaders } from './lib/security-headers.mjs';
 
 import dataProxy from './functions/data-proxy.mjs';
 import screenshot from './functions/screenshot.mjs';
@@ -67,9 +68,7 @@ function corsHeaders(request, env) {
 }
 
 function withCors(response, request, env) {
-  const headers = new Headers(response.headers);
-  for (const [k, v] of Object.entries(corsHeaders(request, env))) headers.set(k, v);
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  return applyWorkerHeaders(response, corsHeaders(request, env));
 }
 
 export default {
@@ -82,7 +81,7 @@ export default {
     const name = url.pathname.replace(/^\/+/, '').replace(/^\.netlify\/functions\//, '');
 
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+      return withCors(new Response(null, { status: 204 }), request, env);
     }
 
     if (name === 'health') {

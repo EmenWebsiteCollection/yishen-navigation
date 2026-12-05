@@ -1,24 +1,27 @@
-﻿// src/components/YiliChatPanel.jsx
+// src/components/YiliChatPanel.jsx
 // 依力 AI 对话面板（v3：风格注入 + 卡片 actions + 个性化记忆）
 //
 // v3 变更：
 //   1. 登录用户把 idToken/userId 随消息传给代理函数 → 读写 user_memories（RLS 仅本人）
 //   2. 记忆开关：关闭后不再传 idToken（即不读写记忆），状态存 localStorage
 //   3. actions 渲染结构化卡片（work_card / idea_card / guide_card），复用站点视觉
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
 import { getRuleReply } from '../services/agentFallback.js';
 import { functionUrl } from '../services/functionsBase.js';
 import { subscribeMascotPos } from '../services/mascotPos.js';
 import { supabase } from '../services/supabase.js';
 import { useAuth } from '../hooks/useAuth.js';
+import {
+  readMemoryEnabled,
+  writeMemoryEnabled,
+  buildYiliChatPayload,
+} from '../services/yili-chat-logic.js';
 import { ChatActionCard } from './ChatActionCard.jsx';
 
 export const YILI_PERSONA_PROMPT = '';
 
 const CHAT_ENDPOINT = functionUrl('yili-chat');
 const AI_TIMEOUT_MS = 10000;
-const MEMORY_KEY = 'yili-memory-enabled';
 
 const GREETING = '你好，我是依力～想看点什么？可以直接问我，比如「有什么好玩的网站」。';
 
@@ -29,7 +32,7 @@ const GUEST_BTN_TEXT = '去登录';
 const OPEN_AUTH_EVENT = 'yili-open-auth';
 
 function isMemoryEnabled() {
-  return localStorage.getItem(MEMORY_KEY) !== 'off';
+  return readMemoryEnabled(typeof window !== 'undefined' ? window.localStorage : null);
 }
 
 // 登录用户会话（用于 AI 鉴权与个性化记忆；匿名/未登录返回 null）
@@ -45,18 +48,13 @@ async function getAuthContext() {
   }
 }
 
-async function fetchReply(messages, authCtx) {
+async function fetchReply(messages, authCtx, memoryEnabled) {
   const lastUser = [...messages].reverse().find((m) => m.role === 'user');
   const query = String(lastUser?.content || '');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
   try {
-    const body = { messages, persona: YILI_PERSONA_PROMPT };
-    if (authCtx) {
-      body.userId = authCtx.userId;
-      body.idToken = authCtx.idToken;
-      body.memoryEnabled = isMemoryEnabled();
-    }
+    const body = buildYiliChatPayload(messages, authCtx, memoryEnabled, YILI_PERSONA_PROMPT);
     const res = await fetch(CHAT_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -85,35 +83,17 @@ async function fetchReply(messages, authCtx) {
 }
 
 export function YiliChatPanel({ open, onClose }) {
-  const navigate = useNavigate();
+  const { user, loading: authLoading, isAnonymous } = useAuth();
   const [messages, setMessages] = useState(() => [{ role: 'yili', content: GREETING, actions: [] }]);
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
   const [memoryEnabled, setMemoryEnabled] = useState(isMemoryEnabled);
+  const [memoryNotice, setMemoryNotice] = useState('');
   const [mascotPos, setMascotPosState] = useState(null);
-  // null=检测中, true=未登录/匿名, false=已登录
-  const [guest, setGuest] = useState(null);
   const bodyRef = useRef(null);
 
-  // 登录态检测：未登录/匿名用户强制规则对话，不调用 AI 代理函数（零 token 消耗）
-  const checkAuth = useCallback(async () => {
-    const ctx = await getAuthContext();
-    setGuest(!ctx);
-  }, []);
-
-  // 挂载时检测一次，并监听登录/登出变化实时刷新
-  useEffect(() => {
-    checkAuth();
-    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'TOKEN_REFRESHED') checkAuth();
-    });
-    return () => sub?.subscription?.unsubscribe?.();
-  }, [checkAuth]);
-
-  // 每次打开面板时也刷新一次登录态（避免登录后未重开面板导致状态滞后）
-  useEffect(() => {
-    if (open) checkAuth();
-  }, [open, checkAuth]);
+  // 登录态复用全局 useAuth，避免重复监听 onAuthStateChange
+  const guest = authLoading ? null : !user || isAnonymous;
 
   useEffect(() => subscribeMascotPos(setMascotPosState), []);
 
@@ -142,9 +122,15 @@ export function YiliChatPanel({ open, onClose }) {
 
   const toggleMemory = () => {
     const next = !memoryEnabled;
+    const saved = writeMemoryEnabled(typeof window !== 'undefined' ? window.localStorage : null, next);
     setMemoryEnabled(next);
-    if (next) localStorage.removeItem(MEMORY_KEY);
-    else localStorage.setItem(MEMORY_KEY, 'off');
+    if (!saved.ok) {
+      setMemoryNotice(`${saved.error}（仅本次会话生效）`);
+    } else if (next) {
+      setMemoryNotice('已开启个人记忆：依力会参考并记录你的偏好。');
+    } else {
+      setMemoryNotice('已关闭个人记忆：本次对话不读取也不写入，已保存记忆可在个人中心清除。');
+    }
   };
 
   // 未登录时“去登录”：通知 AppShell 弹出登录框
@@ -174,7 +160,7 @@ export function YiliChatPanel({ open, onClose }) {
         }
         data = { reply: rule.text || '唔…依力现在有点状况，稍后再试试？', actions, offline: true, guest: true };
       } else {
-        data = await fetchReply(history, authCtx);
+        data = await fetchReply(history, authCtx, memoryEnabled);
       }
       setMessages((m) => [
         ...m,
@@ -210,7 +196,13 @@ export function YiliChatPanel({ open, onClose }) {
           type="button"
           className="ym-chat-memory-toggle"
           onClick={toggleMemory}
-          title={memoryEnabled ? '依力会记住你的偏好（点击关闭）' : '记忆已关闭（点击开启）'}
+          aria-pressed={memoryEnabled}
+          aria-label={memoryEnabled ? '关闭个人记忆' : '开启个人记忆'}
+          title={
+            memoryEnabled
+              ? '个人记忆已开启：依力会参考并记住你的偏好（点击关闭，不会删除已保存记忆）'
+              : '个人记忆已关闭：对话不读取也不写入个人记忆；已保存记忆可在个人中心清除（点击开启）'
+          }
         >
           {memoryEnabled ? '🧠' : '💤'}
         </button>
@@ -225,6 +217,22 @@ export function YiliChatPanel({ open, onClose }) {
           <button type="button" className="ym-chat-guest-btn" onClick={handleGoLogin}>
             {GUEST_BTN_TEXT}
           </button>
+        </div>
+      )}
+
+      {memoryNotice && (
+        <div
+          role="status"
+          style={{
+            padding: '6px 12px',
+            fontSize: '12px',
+            lineHeight: 1.5,
+            color: 'var(--ym-text-secondary)',
+            backgroundColor: 'var(--ym-bg-subtle)',
+            borderBottom: '1px solid var(--ym-border)',
+          }}
+        >
+          {memoryNotice}
         </div>
       )}
 

@@ -76,19 +76,38 @@ export function ServerFeed({ request, endpoint, revision, cache, query, render }
     kind={feed.error ? "error" : "loading"} message={feed.error}>
     {feed.error && <Button onClick={feed.recheck}>重试</Button>}
   </StatePanel>;
+  const backToTop=()=>{
+    document.getElementById("ym-co-results")?.focus();
+    window.scrollTo({top:0,behavior:"smooth"});
+  };
   return <>
     {render(posts,{matches,more:Boolean(feed.more)})}
-    {(feed.more || feed.error) && <div className="ym-co-post-more">
+    <div className="ym-co-post-more">
+      {/* 服务端分页绕过了 PostResults，这里补回它原有的两处可访问性要素：
+          role="status" 的已显示篇数播报，以及「返回列表顶部」。 */}
+      <p role="status">{feed.loading ? "正在加载更多帖子…"
+        : feed.more ? `已显示 ${posts.length} 篇帖子，还有更早的帖子` : `已显示 ${posts.length} 篇帖子`}</p>
       <FormStatus error={feed.error}/>
       {feed.error && <Button disabled={feed.loading} onClick={feed.recheck}>刷新当前页</Button>}
-      {feed.more && <Button disabled={feed.loading} onClick={feed.more}>
+      {feed.more && <Button disabled={feed.loading} aria-busy={feed.loading || undefined} onClick={feed.more}>
         {feed.loading ? "正在加载…" : posts.length ? "显示更多帖子" : "继续查找"}
       </Button>}
-    </div>}
+      <Button variant="quiet" onClick={backToTop}>返回列表顶部</Button>
+    </div>
   </>;
 }
 
 const recentDate=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",month:"long",day:"numeric"});
+
+// 服务端回的是 COALESCE(r.published,r.date)，历史数据里可能为空。
+// 直接 new Date(空值) 会得到 1970，非法字符串则得到 Invalid Date 并让 format 抛 RangeError，
+// 所以先判空、再确认能解析，最后才交给上面的格式化函数。
+function recentDateLabel(value) {
+  if (!value) return "";
+  const time=new Date(value);
+  if (Number.isNaN(time.getTime())) return "";
+  return recentDate.format(time);
+}
 
 export function ServerRepliesToMe({ request, openPost }) {
   const feed=useCursorPages(request,"/api/community/feed/replies");
@@ -98,7 +117,7 @@ export function ServerRepliesToMe({ request, openPost }) {
       <h3>{reply.title}</h3>
       <button className="ym-co-related" type="button" onClick={()=>openPost(reply.post,"reply-"+reply.id)}>
         <strong>{reply.authorName} 回复了你</strong>
-        <small>{recentDate.format(new Date(reply.date))}</small>
+        <small>{recentDateLabel(reply.date)}</small>
         <span className="ym-co-excerpt">{reply.body}</span>
       </button>
     </section>)}
