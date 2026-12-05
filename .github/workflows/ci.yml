@@ -47,3 +47,29 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+
+  db-migrations:
+    # 空库回放 sql/ 与 supabase/migrations 两条迁移链（#225 后续），见 scripts/db/check-migrations.sh
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # 带 pgvector（007_yili_ai_v3 需要 vector 扩展），主版本与 Supabase 新项目一致
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay migrations on an empty database
+        run: bash scripts/db/check-migrations.sh
