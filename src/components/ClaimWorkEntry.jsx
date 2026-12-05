@@ -1,7 +1,7 @@
 // 作品详情页「这是我的作品？申请认领」（#237 第 05 项 PR 2）
 // 非作者的正式账号可提交认领；已有申请时显示进度。
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import {
   CLAIM_OWNER_WAIT_DAYS,
   CLAIM_COOLDOWN_DAYS,

@@ -3,7 +3,7 @@
 // - 我的认领申请：进度、站务理由、撤回
 // - 站务待办（仅管理员）：查看证据并裁决
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import {
   CLAIM_DECISIONS,
   CLAIM_OWNER_WAIT_DAYS,
