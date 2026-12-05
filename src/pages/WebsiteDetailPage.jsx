@@ -40,6 +40,7 @@ import {
 } from '../services/comments.js';
 import { getIdeaById } from '../services/ideas.js';
 import { getWorkMaintainers } from '../services/workMaintainers.js';
+import { ClaimWorkEntry } from '../components/ClaimWorkEntry.jsx';
 import { supabase } from '../services/supabase.js';
 import '../styles/global.css';
 
@@ -1308,6 +1309,10 @@ onSetFeedbackStatus={handleSetFeedbackStatus}
               </React.Fragment>
             ))}
           </span>
+        )}
+        {/* #237-05 PR 2：非作者的正式账号可申请认领 */}
+        {user && !isAnonymous && user.id !== website.user_id && website.id && (
+          <ClaimWorkEntry workId={website.id} userId={user.id} />
         )}
         {user && user.id !== website.user_id && (
           <button

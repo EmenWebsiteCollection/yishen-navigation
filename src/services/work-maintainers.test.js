@@ -17,6 +17,12 @@ import {
   listMaintainedWorks,
   searchProfiles,
   requestStatusLabel,
+  requestClaim,
+  respondClaim,
+  decideClaim,
+  listClaims,
+  claimStatusText,
+  validateClaimEvidence,
 } from './work-maintainers-logic.js';
 import { createMockSupabaseClient } from './mockSupabase.js';
 
@@ -199,4 +205,89 @@ test('mockSupabase：通过 RPC 完成邀请与接受', async () => {
   assert.equal((await client.rpc('can_maintain_work', { p_work_id: 'work-1' })).data, true);
   const { data: maintainers } = await client.rpc('get_work_maintainers', { p_work_id: 'work-1' });
   assert.deepEqual(maintainers.map((m) => m.username).sort(), ['墨青', '林汐工作室'].sort());
+});
+
+// ---------- 认领（PR 2） ----------
+const EVIDENCE = '我是原作者，仓库 https://github.com/c/w 有提交记录';
+
+function claimSeed() {
+  const db = seed();
+  db.works.push({ id: 'pv', user_id: 'a', title: '私密', visibility: 'private' });
+  db.works[0].visibility = 'public';
+  return db;
+}
+
+test('认领：说明校验、重复申请、私密作品、作者本人', () => {
+  const db = claimSeed();
+  assert.match(validateClaimEvidence('太短'), /至少 10 个字/);
+  assert.equal(validateClaimEvidence(EVIDENCE), '');
+  assert.throws(() => requestClaim(db, as('c'), 'w', '太短', T0), /至少 10 个字/);
+  assert.throws(() => requestClaim(db, as('a'), 'w', EVIDENCE, T0), /已是该作品作者/);
+  assert.throws(() => requestClaim(db, as('c'), 'pv', EVIDENCE, T0), /作品不存在/);
+  assert.throws(() => requestClaim(db, as('c', { isAnonymous: true }), 'w', EVIDENCE, T0), /正式账号/);
+  const id = requestClaim(db, as('c'), 'w', EVIDENCE, T0);
+  assert.ok(id);
+  assert.throws(() => requestClaim(db, as('c'), 'w', EVIDENCE, T0), /请等待处理/);
+  // 认领不会随时间自动过期
+  assert.equal(listClaims(db, as('c'), {}, T0 + 60 * DAY)[0].status, 'pending');
+});
+
+test('认领：作者同意后申请人成为作者，原作者留作维护者', () => {
+  const db = claimSeed();
+  const id = requestClaim(db, as('c'), 'w', EVIDENCE, T0);
+  assert.throws(() => respondClaim(db, as('b'), id, true, T0), /请求不存在/);
+  // 作者不能撤掉别人的认领
+  assert.throws(() => withdrawRequest(db, as('a'), id, T0), /请求不存在/);
+  assert.equal(respondClaim(db, as('a'), id, true, T0), 'approved');
+  assert.equal(db.works[0].user_id, 'c');
+  assert.deepEqual(getMaintainers(db, 'w').map((m) => m.user_id), ['a']);
+  const [claim] = listClaims(db, as('c'), {}, T0);
+  assert.equal(claimStatusText(claim), '已通过，你已成为作者');
+});
+
+test('认领：作者拒绝或 7 天未回应后进入站务待办', () => {
+  const db = claimSeed();
+  const id = requestClaim(db, as('c'), 'w', EVIDENCE, T0);
+  assert.equal(listClaims(db, as('d'), { admin: true }, T0)[0].ready_for_review, false);
+  assert.equal(listClaims(db, as('d'), { admin: true }, T0 + 8 * DAY)[0].ready_for_review, true);
+  assert.equal(respondClaim(db, as('a'), id, false, T0), 'escalated');
+  const [forAdmin] = listClaims(db, as('d'), { admin: true }, T0);
+  assert.equal(forAdmin.ready_for_review, true);
+  assert.equal(forAdmin.evidence, EVIDENCE);
+  assert.equal(claimStatusText(forAdmin), '作者未同意，等待站务审核');
+  // 非站务看不到站务视图，只看到与自己相关的
+  assert.equal(listClaims(db, as('b'), { admin: true }, T0).length, 0);
+  assert.equal(db.works[0].user_id, 'a');
+});
+
+test('认领：站务裁决与驳回冷却', () => {
+  const db = claimSeed();
+  const id = requestClaim(db, as('c'), 'w', EVIDENCE, T0);
+  assert.throws(() => decideClaim(db, as('b'), id, 'owner', '通过', true, T0), /只有站务/);
+  assert.throws(() => decideClaim(db, as('d'), id, 'reject', ' ', true, T0), /处理理由/);
+  assert.throws(() => decideClaim(db, as('d'), id, 'other', '理由', true, T0), /未知/);
+  assert.equal(decideClaim(db, as('d'), id, 'reject', '证据不足', true, T0), 'rejected');
+  assert.equal(listClaims(db, as('c'), {}, T0)[0].decision_note, '证据不足');
+  assert.throws(() => requestClaim(db, as('c'), 'w', EVIDENCE, T0 + DAY), /14 天内/);
+
+  const id2 = requestClaim(db, as('c'), 'w', EVIDENCE, T0 + 15 * DAY);
+  assert.equal(decideClaim(db, as('d'), id2, 'maintainer', '共同作者', true, T0 + 15 * DAY), 'approved');
+  assert.equal(canMaintainWorkMem(db, as('c'), 'w'), true);
+  assert.equal(db.works[0].user_id, 'a');
+
+  const id3 = requestClaim(db, as('b'), 'w', EVIDENCE, T0 + 16 * DAY);
+  decideClaim(db, as('d'), id3, 'owner', '继任确认', false, T0 + 16 * DAY);
+  assert.equal(db.works[0].user_id, 'b');
+  // 不保留原上传者；c 仍是维护者
+  assert.deepEqual(getMaintainers(db, 'w').map((m) => m.user_id), ['c']);
+  assert.throws(() => decideClaim(db, as('d'), id3, 'owner', '再次', true, T0), /已处理/);
+});
+
+test('mockSupabase：示例认领在站务待办中', async () => {
+  const client = createMockSupabaseClient();
+  await client.auth.signInWithPassword({ email: 'admin@nav.local', password: 'password123' });
+  const { data } = await client.rpc('list_work_claims', { p_admin: true, p_work_id: null });
+  assert.ok(data.some((c) => c.id === 'req-demo-claim-1' && c.ready_for_review));
+  const res = await client.rpc('decide_work_claim', { p_request_id: 'req-demo-claim-1', p_decision: 'reject', p_note: '示例驳回', p_keep_original: true });
+  assert.equal(res.data, 'rejected');
 });

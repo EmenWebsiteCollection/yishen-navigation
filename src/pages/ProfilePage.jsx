@@ -38,7 +38,8 @@ import { setMascotStyle } from '../components/YiliMascot.jsx';
 import ActivityCalendar from '../components/ActivityCalendar.jsx';
 import { getPartitions } from '../services/partitions.js';
 import { WorkRequestsInbox } from '../components/WorkRequestsInbox.jsx';
-import { listWorkRequests, classifyRequest } from '../services/workMaintainers.js';
+import { WorkClaimsSection, countClaimsAwaitingOwner } from '../components/WorkClaimsSection.jsx';
+import { listWorkRequests, listWorkClaims, classifyRequest } from '../services/workMaintainers.js';
 import '../styles/global.css';
 
 const TABS = [
@@ -158,6 +159,7 @@ export function ProfilePage() {
   });
   // #237-05：等我回应的邀请 / 交接数（主站无通知，用 Tab 角标提醒）
   const [pendingWorkRequests, setPendingWorkRequests] = useState(0);
+  const [pendingClaims, setPendingClaims] = useState(0);
   useEffect(() => {
     if (!user?.id) return undefined;
     let alive = true;
@@ -166,8 +168,12 @@ export function ProfilePage() {
         if (alive) setPendingWorkRequests(list.filter((r) => classifyRequest(r, user.id) === 'incoming').length);
       })
       .catch(() => {});
+    listWorkClaims()
+      .then((list) => { if (alive) setPendingClaims(countClaimsAwaitingOwner(list, user.id)); })
+      .catch(() => {});
     return () => { alive = false; };
   }, [user?.id]);
+  const maintainBadge = pendingWorkRequests + pendingClaims;
   // 修复：URL 的 ?tab= 变化时同步 tab（否则从「个人中心」点「编辑主页」不刷新，需手动刷新才生效）
   useEffect(() => {
     const urlTab = searchParams.get('tab');
@@ -657,9 +663,9 @@ export function ProfilePage() {
               aria-controls={`profile-panel-${t.id}`}
             >
               {t.label}
-              {t.id === 'maintain' && pendingWorkRequests > 0 && (
-                <span aria-label={`${pendingWorkRequests} 条待回应`} style={{ marginLeft: '4px', padding: '0 6px', borderRadius: '10px', fontSize: '11px', backgroundColor: 'var(--ym-accent)', color: 'var(--ym-accent-text-on)' }}>
-                  {pendingWorkRequests}
+              {t.id === 'maintain' && maintainBadge > 0 && (
+                <span aria-label={`${maintainBadge} 条待回应`} style={{ marginLeft: '4px', padding: '0 6px', borderRadius: '10px', fontSize: '11px', backgroundColor: 'var(--ym-accent)', color: 'var(--ym-accent-text-on)' }}>
+                  {maintainBadge}
                 </span>
               )}
             </button>
@@ -852,6 +858,7 @@ export function ProfilePage() {
         {tab === 'maintain' && user?.id && (
           <div className="ym-profile-list-slot">
             <WorkRequestsInbox userId={user.id} onPendingChange={setPendingWorkRequests} />
+            <WorkClaimsSection userId={user.id} isAdmin={isAdminUser} onPendingChange={setPendingClaims} />
           </div>
         )}
 

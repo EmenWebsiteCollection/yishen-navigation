@@ -557,6 +557,23 @@ function createInitialDb() {
         expires_at: new Date(now + 13 * 24 * 60 * 60 * 1000).toISOString(),
         decided_at: null,
       },
+      {
+        id: 'req-demo-claim-1',
+        work_id: 'work-5',
+        kind: 'claim',
+        requester_id: 'user-moqing',
+        target_user_id: 'user-moqing',
+        status: 'pending',
+        evidence: '这个作品最早是我做的，原仓库提交记录见 https://example.com/moqing/repo',
+        result: null,
+        decided_by: null,
+        decision_note: null,
+        owner_response: null,
+        owner_responded_at: null,
+        created_at: daysAgo(8),
+        expires_at: '9999-12-31T00:00:00.000Z',
+        decided_at: null,
+      },
     ],
     work_ownership_events: [],
   };
@@ -1214,7 +1231,11 @@ export function createMockSupabaseClient(seedOverride = null) {
       case 'remove_work_maintainer':
       case 'list_work_requests':
       case 'list_my_maintained_works':
-      case 'search_profiles_for_work': {
+      case 'search_profiles_for_work':
+      case 'request_work_claim':
+      case 'respond_work_claim':
+      case 'decide_work_claim':
+      case 'list_work_claims': {
         const ctx = {
           uid,
           isAnonymous: !!currentSession?.user?.is_anonymous,
@@ -1233,6 +1254,10 @@ export function createMockSupabaseClient(seedOverride = null) {
             list_work_requests: () => L.listRequests(db, ctx, params.p_work_id || null),
             list_my_maintained_works: () => L.listMaintainedWorks(db, ctx),
             search_profiles_for_work: () => L.searchProfiles(db, ctx, params.p_query),
+            request_work_claim: () => L.requestClaim(db, ctx, params.p_work_id, params.p_evidence),
+            respond_work_claim: () => L.respondClaim(db, ctx, params.p_request_id, params.p_agree),
+            decide_work_claim: () => L.decideClaim(db, ctx, params.p_request_id, params.p_decision, params.p_note, params.p_keep_original),
+            list_work_claims: () => L.listClaims(db, ctx, { admin: !!params.p_admin, workId: params.p_work_id || null }),
           };
           return { data: handlers[name]() ?? null, error: null };
         } catch (e) {

@@ -13,6 +13,11 @@ export {
   canEditWork,
   canManageWork,
   classifyRequest,
+  CLAIM_DECISIONS,
+  CLAIM_OWNER_WAIT_DAYS,
+  CLAIM_COOLDOWN_DAYS,
+  claimStatusText,
+  validateClaimEvidence,
 } from './work-maintainers-logic.js';
 
 // 迁移未执行时 RPC 不存在：统一给出可读提示，读取类接口降级为空
@@ -92,3 +97,30 @@ export const searchProfilesForWork = (query) => {
   if (!q) return Promise.resolve([]);
   return read('search_profiles_for_work', { p_query: q });
 };
+
+// ---------- 认领（PR 2） ----------
+
+/** 申请认领：evidence 为文字说明和证据链接 */
+export const requestWorkClaim = (workId, evidence) =>
+  call('request_work_claim', { p_work_id: workId, p_evidence: String(evidence || '').trim() });
+
+/** 当前作者回应认领：同意返回 approved，拒绝返回 escalated（转站务审核） */
+export const respondWorkClaim = (requestId, agree) =>
+  call('respond_work_claim', { p_request_id: requestId, p_agree: !!agree });
+
+/** 站务裁决：decision 为 owner / maintainer / reject，note 必填 */
+export const decideWorkClaim = (requestId, decision, note, keepOriginal = true) =>
+  call('decide_work_claim', {
+    p_request_id: requestId,
+    p_decision: decision,
+    p_note: String(note || '').trim(),
+    p_keep_original: keepOriginal !== false,
+  });
+
+/** 与我相关的认领（我提交的、针对我名下作品的）；传 workId 只看该作品 */
+export const listWorkClaims = (workId = null) =>
+  read('list_work_claims', { p_admin: false, p_work_id: workId });
+
+/** 站务待办：全部待处理认领 */
+export const listPendingClaimsForReview = () =>
+  read('list_work_claims', { p_admin: true, p_work_id: null });
