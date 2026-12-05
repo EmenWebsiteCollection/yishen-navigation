@@ -46,13 +46,13 @@ export const publicReplies = `WITH RECURSIVE public_replies(id,post) AS (
   SELECT r.id,r.post FROM public_replies v JOIN replies r ON r.post=v.post AND r.parent=v.id
     WHERE r.decision='allow'
 )`;
-export const profileColumns = 'public_id AS id,handle,display_name AS name,avatar_key AS "avatarKey"';
+export const profileColumns = 'public_id AS id,handle,display_name AS name,avatar_key AS "avatarKey",bio';
 
 const avatarPath = key => key ? "/api/community/avatars/" + key : null;
 
 export function profileView(record) {
-  const {id,handle,name,avatarKey} = record;
-  return {id,handle,name,avatarUrl:avatarPath(avatarKey)};
+  const {id,handle,name,avatarKey,bio} = record;
+  return {id,handle,name,avatarUrl:avatarPath(avatarKey),bio:bio ?? ""};
 }
 
 export async function ownProfile(db,actor) {

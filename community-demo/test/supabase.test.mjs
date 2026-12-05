@@ -15,6 +15,7 @@ const lockMigration = new URL("../../supabase/migrations/20261201000100_communit
 const numbersMigration = new URL("../../supabase/migrations/20261202000100_shared_account_numbers.sql",import.meta.url);
 const identityMigration = new URL("../../supabase/migrations/20261203000100_community_identity.sql",import.meta.url);
 const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_short_join_codes.sql",import.meta.url);
+const bioMigration = new URL("../../supabase/migrations/20261203000300_community_profile_bio.sql",import.meta.url);
 const topicsMigration = new URL("../../supabase/migrations/20261204000100_community_topics.sql",import.meta.url);
 const activityMigration = new URL("../../supabase/migrations/20261204000300_community_activity_registrations.sql",import.meta.url);
 const mailMigration = new URL("../../supabase/migrations/20261204000200_community_identity_mail.sql",import.meta.url);
@@ -127,6 +128,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(mentorMigration,"utf8"));
   await pg.exec(await readFile(lockMigration,"utf8"));
   await pg.exec(await readFile(identityMigration,"utf8"));
+  await pg.exec(await readFile(bioMigration,"utf8"));
   await pg.exec(await readFile(topicsMigration,"utf8"));
   await pg.exec(await readFile(mailMigration,"utf8"));
   await pg.exec(await readFile(activityMigration,"utf8"));

@@ -25,6 +25,7 @@ import { getProfile, updateProfile, getCreatorStats } from '../services/users.js
 import { accountOtpEnabled } from '../services/accountOtp.js';
 import { AccountSecurity } from '../components/AccountSecurity.jsx';
 import { AccountUid } from '../components/AccountUid.jsx';
+import { buildCreatorSubpath, resolveForumBridgeState } from '../services/profile-bridge.js';
 import { LegacyRecoveryContact } from '../components/LegacyRecoveryContact.jsx';
 import { getDisplayName } from '../services/display-name.js';
 import { NICKNAME_MAX_LENGTH, validateNickname } from '../../shared/nickname.js';
@@ -573,14 +574,36 @@ export function ProfilePage() {
             )}
           </div>
           <div className="ym-space-head-info" style={{ flex: 1, minWidth: '220px', paddingBottom: '4px' }}>
-            <h1 style={{ fontFamily: 'var(--ym-font-display)', fontSize: '24px', fontWeight: '600', color: 'var(--ym-text-primary)', margin: 0 }}>
-              {me ? getDisplayName(profile, me) : '我的主页'}
-            </h1>
-            <p style={{ fontSize: '14px', color: 'var(--ym-text-secondary)', margin: '6px 0 0', lineHeight: 1.6 }}>
-              {profile?.bio || '管理你的作品、收藏与创作者资料'}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <h1 style={{ fontFamily: 'var(--ym-font-display)', fontSize: '24px', fontWeight: '600', color: 'var(--ym-text-primary)', margin: 0 }}>
+                {me ? getDisplayName(profile, me) : '我的主页'}
+              </h1>
+              {me && import.meta.env.VITE_ACCOUNT_NUMBERS_ENABLED === '1' && (
+                <AccountUid key={'head-uid-' + me.id} variant="pill" />
+              )}
+            </div>
+            <p style={{ fontSize: '14px', color: profile?.bio ? 'var(--ym-text-secondary)' : 'var(--ym-text-muted)', margin: '6px 0 0', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+              {profile?.bio || '还没有填写个人简介，点击「编辑资料」完善你的创作者名片。'}
             </p>
           </div>
-          <Link to="/create" className="ym-btn ym-btn-primary">+ 新建作品</Link>
+          <div className="ym-space-head-actions">
+            <button
+              type="button"
+              className="ym-btn ym-btn-secondary ym-btn-sm"
+              onClick={() => {
+                setTab('settings');
+                setSearchParams({ tab: 'settings' }, { replace: true });
+              }}
+            >
+              编辑资料
+            </button>
+            {userId && (
+              <Link to={buildCreatorSubpath(userId)} className="ym-btn ym-btn-secondary ym-btn-sm">
+                查看公开主页
+              </Link>
+            )}
+            <Link to="/create" className="ym-btn ym-btn-primary ym-btn-sm">+ 新建作品</Link>
+          </div>
         </div>
 
         <div className="ym-profile-overview">
@@ -621,6 +644,36 @@ export function ProfilePage() {
             </div>
           </div>
         </div>
+
+        {/* 依门论坛主页与公开动态预对接 */}
+        {(() => {
+          const forumBridge = resolveForumBridgeState({
+            forumBaseUrl: import.meta.env.VITE_COMMUNITY_URL || '',
+            forumProfileId: profile?.forum_profile_id || null,
+            isSelf: true,
+            canViewForum: Boolean(me),
+          });
+          if (!forumBridge.visible) return null;
+          return (
+            <div className="ym-forum-bridge-card">
+              <div className="ym-forum-bridge-card__body">
+                <div className="ym-forum-bridge-card__title">依门论坛主页与动态</div>
+                <p className="ym-forum-bridge-card__desc">{forumBridge.description}</p>
+              </div>
+              <div className="ym-forum-bridge-card__actions">
+                {forumBridge.external ? (
+                  <a href={forumBridge.href} target="_blank" rel="noreferrer" className="ym-btn ym-btn-secondary ym-btn-sm">
+                    {forumBridge.label}
+                  </a>
+                ) : (
+                  <Link to={forumBridge.href} className="ym-btn ym-btn-secondary ym-btn-sm">
+                    {forumBridge.label}
+                  </Link>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Tab 切换 */}
         <div className="ym-tabs" role="tablist" aria-label="个人中心内容">
@@ -778,7 +831,7 @@ export function ProfilePage() {
           </div>
         )}
 
-﻿        {/* Tab3 我的想法 */}
+        {/* Tab3 我的想法 */}
         {tab === 'ideas' && (
           <div className="ym-profile-list-slot">
             {ideasLoading ? <ProfileContentPlaceholder /> : (
@@ -1096,5 +1149,3 @@ const actionMenuItemStyle = {
   cursor: 'pointer',
   transition: 'background-color var(--ym-transition), color var(--ym-transition)',
 };
-
-

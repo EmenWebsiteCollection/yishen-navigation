@@ -125,6 +125,7 @@ export const communityProfiles = sqliteTable("community_profiles", {
   handle: text("handle").notNull().unique(),
   displayName: text("display_name").notNull(),
   avatarKey: text("avatar_key").unique(),
+  bio: text("bio").notNull().default(""),
 });
 
 export const reports = sqliteTable("reports", {
