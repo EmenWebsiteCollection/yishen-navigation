@@ -1,7 +1,11 @@
 name: Deploy to GitHub Pages
 
+# 发布门禁（#248）：不再由 push 直接触发，而是等同一提交的 CI 成功后再发布；
+# 手动入口同样经过 release-gate.yml 校验。
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -14,12 +18,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gate:
+    # CI 失败或被取消时直接跳过，不进入发布
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    uses: ./.github/workflows/release-gate.yml
+    permissions:
+      actions: read
+      contents: read
+
   build:
+    needs: gate
+    if: needs.gate.outputs.latest == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # 只检出通过门禁的那个提交
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -50,20 +68,28 @@ jobs:
           npm run build:pages
 
       - name: Record release metadata and digest
+        env:
+          SHA: ${{ needs.gate.outputs.sha }}
+          CI_RUN_ID: ${{ needs.gate.outputs.ci_run_id }}
+          CI_RUN_URL: ${{ needs.gate.outputs.ci_run_url }}
         run: |
           INDEX_SHA=$(sha256sum dist/index.html | awk '{print $1}')
-          printf '{"origin":"github-pages","commit":"%s","ref":"%s","built":"%s","indexSha256":"%s"}\n' \
-            "$GITHUB_SHA" "$GITHUB_REF_NAME" "$(date -u +%FT%TZ)" "$INDEX_SHA" > dist/version.json
+          # 整个产物（除 version.json 自身）的摘要，用来对上发布出去的就是这一份构建
+          DIST_SHA=$(cd dist && find . -type f ! -path ./version.json -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')
+          printf '{"origin":"github-pages","commit":"%s","ref":"main","built":"%s","indexSha256":"%s","distSha256":"%s","ciRunId":"%s"}\n' \
+            "$SHA" "$(date -u +%FT%TZ)" "$INDEX_SHA" "$DIST_SHA" "$CI_RUN_ID" > dist/version.json
           {
             echo "### GitHub Pages 发布校验"
-            echo "- Commit: \`$GITHUB_SHA\`"
-            echo "- Ref: \`$GITHUB_REF_NAME\`"
+            echo "- Commit: \`$SHA\`"
+            echo "- CI: $CI_RUN_URL"
             echo "- dist/index.html SHA-256: \`$INDEX_SHA\`"
+            echo "- dist 整体 SHA-256: \`$DIST_SHA\`"
+            echo "- 目标: GitHub Pages"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: dist
 
@@ -78,4 +104,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

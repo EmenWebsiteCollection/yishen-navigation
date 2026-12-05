@@ -12,7 +12,8 @@ function createMockDb({ updated = true } = {}) {
     prepare(sql) {
       return {
         bind(...params) {
-          return { sql, params };
+          // 撤回前会先读一次附件元数据，这里模拟内容带有附件。
+          return { sql, params, first: async () => ({ attachment: JSON.stringify({ name: "a.pdf", size: 1 }) }) };
         },
       };
     },
