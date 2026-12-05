@@ -7,7 +7,7 @@ import { PGlite } from '@electric-sql/pglite';
 // 先从仓库原迁移装入修补前的函数定义（只作为升级起点），再应用新迁移；
 // 所有用户操作均发生在新迁移之后，使用合成身份与固定夹具，无真实服务或数据。
 const read = path => readFile(new URL('../../' + path, import.meta.url), 'utf8');
-const migration = await read('supabase/migrations/20261205000100_non_voting_rpc_write_eligibility.sql');
+const migration = await read('supabase/migrations/20261206000100_non_voting_rpc_write_eligibility.sql');
 const sources = {
   'supabase/migrations/20260808_backend_security_fix.sql': ['rpc_delete_website', 'rpc_delete_comment', 'rpc_unlike', 'rpc_unfavorite', 'rpc_delete_group', 'rpc_delete_idea_comment', 'merge_ideas'],
   'supabase/migrations/20260817_fix_append_adopted_comment_auth.sql': ['append_adopted_comment'],
