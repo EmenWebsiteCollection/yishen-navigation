@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
+import { errorMessage } from "./error-message.js";
 
 const states = {
   available:"尚未发放邀请", inactive:"暂无有效邀请或资格", member:"已加入试点",
@@ -44,7 +45,7 @@ export function BatchInvitations({ invite }) {
       const {results} = await invite({action:"status",accounts});
       setRows(results);
       setSelected([]);
-    } catch (cause) { setError(cause.message); }
+    } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
 
@@ -65,7 +66,7 @@ export function BatchInvitations({ invite }) {
       }));
       setSelected([]);
       setConfirmation(null);
-    } catch (cause) { setError(cause.message); }
+    } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
 

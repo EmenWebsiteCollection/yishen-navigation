@@ -6,7 +6,9 @@ import { ResourceLink } from "./PilotDialogs.jsx";
 import { PolicyContext } from "./CommunityUI.jsx";
 import { TopicThread } from "./TopicCollection.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
+import { answerOrders, orderAnswers } from "./answerSort.js";
 import "./thread.css";
+import { errorMessage } from "./error-message.js";
 
 const emptyDraft = { body: "", resource: "", token: "" };
 
@@ -96,7 +98,7 @@ export function CommunityThread(props) {
   return <Thread key={JSON.stringify([post.id,state.user?.id,state.role,revision?.key])} {...props}/>;
 }
 
-function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onLock, onContent, onEdit, onProfile,
+function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onHelpful, onLock, onContent, onEdit, onProfile,
   onDownload, anchor, originLabel, revision, request, compose, canManageTopics, readFeed, activityRegistration }) {
   const { user, profiles, types, resources, circles } = state;
   const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
@@ -123,6 +125,8 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
   const savedView = returnPoint.current?.post === post.id ? returnPoint.current : null;
   const [expanded, setExpanded] = useState(() => savedView?.expanded || []);
   const { groups, byId } = groupReplies(post.replies || []);
+  const [answerOrder, setAnswerOrder] = useState("helpful");
+  const [helpfulBusy, setHelpfulBusy] = useState("");
   const target = byId.get(drafts.target);
   const targetKey = target?.id || "";
   const draft = drafts.entries[targetKey] || emptyDraft;
@@ -253,7 +257,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
     setError("");
     setMessage("");
     try { await callback(id); }
-    catch (cause) { setError(cause.message || "操作失败，请重试。"); }
+    catch (cause) { setError(errorMessage(cause)); }
   }
 
   async function copyLink() {
@@ -306,6 +310,27 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
     </>;
   }
 
+  async function toggleHelpful(reply) {
+    if (helpfulBusy) return;
+    setHelpfulBusy(reply.id);
+    try { await action(id => onHelpful(id, !reply.markedHelpful), reply.id); }
+    finally { setHelpfulBusy(""); }
+  }
+
+  // #305 问答回答的「有用」：成员可以给别人的回答点或取消，自己的回答和追问只显示计数。
+  function helpfulControl(reply, nested) {
+    if (!question || nested) return null;
+    const count = reply.helpfulCount || 0;
+    if (user?.admitted && !owns(reply)) {
+      return <button type="button" className="ym-co-quiet ym-thread-helpful" aria-pressed={Boolean(reply.markedHelpful)}
+        disabled={helpfulBusy === reply.id} onClick={() => toggleHelpful(reply)}
+        aria-label={(reply.markedHelpful ? "取消有用" : "有用") + "，" + count + " 人觉得有用"}>
+        {reply.markedHelpful ? "已觉得有用" : "有用"}{count > 0 && " · " + count}
+      </button>;
+    }
+    return count > 0 ? <span className="ym-co-muted ym-thread-helpful-count">{count} 人觉得有用</span> : null;
+  }
+
   function replyCard(reply, nested) {
     const recipient = byId.get(reply.parent);
     const accepted = question && post.accepted === reply.id;
@@ -320,6 +345,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       {resourceFor(reply, reply.id)}
       <AttachmentLink attachment={reply.attachment} postId={post.id} replyId={reply.id} onDownload={onDownload}/>
       <div className="ym-thread-reply-actions">
+        {helpfulControl(reply, nested)}
         {!locked && <button type="button" className="ym-co-quiet" disabled={busy} onClick={() => selectTarget(reply.id)}>
           {question && !nested ? "追问" : "回复"}
         </button>}
@@ -368,7 +394,11 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
           else { selectTarget(""); if (targetKey === "") textarea.current?.scrollIntoView({ block: "center" }); }
         }}>{question ? "写回答" : "参与讨论"}</button>}
       </div>
-      {groups.map(({ root, followups }) => <div key={root.id} className="ym-thread-group">
+      {question && groups.length > 1 && <div className="ym-thread-order" role="group" aria-label="回答排序">
+        {Object.entries(answerOrders).map(([key, label]) => <button key={key} type="button" className="ym-co-quiet"
+          aria-pressed={answerOrder === key} onClick={() => setAnswerOrder(key)}>{label}</button>)}
+      </div>}
+      {(question ? orderAnswers(groups, post.accepted, answerOrder) : groups).map(({ root, followups }) => <div key={root.id} className="ym-thread-group">
         {replyCard(root, false)}
         {followups.length > 0 && <div className="ym-thread-followups">{followups.map(r => replyCard(r, true))}</div>}
       </div>)}

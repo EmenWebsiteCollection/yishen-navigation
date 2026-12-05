@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { Logo } from './Logo.jsx';
 import { SearchBar } from './SearchBar.jsx';
 import { useAuth } from '../hooks/useAuth.js';

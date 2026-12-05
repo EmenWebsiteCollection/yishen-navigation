@@ -1,6 +1,6 @@
 // src/App.jsx
 import React, { Suspense } from "react";
-import { Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation } from "react-router";
 import { useAuth } from "./hooks/useAuth.js";
 // 首屏页面保持同步加载，其余页面按需懒加载（路由级 code-split）
 import { HomeEntryPage } from "./pages/HomeEntryPage.jsx";
