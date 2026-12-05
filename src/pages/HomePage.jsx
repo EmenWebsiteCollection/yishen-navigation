@@ -1,6 +1,6 @@
 ﻿// 首页：新作品轮播 + 高分榜侧边 + 可配置分区 Tab + B 站式网站卡片信息流。
 import React, { useEffect, useState, useRef } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useAuth } from "../hooks/useAuth.js";
 import { getWorks, likeWork, unlikeWork, WORK_SORT_MODES, workSortLabel } from "../services/works.js";
 import { getPartitions } from "../services/partitions.js";

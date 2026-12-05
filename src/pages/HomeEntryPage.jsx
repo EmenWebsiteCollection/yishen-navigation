@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import { HomePage } from './HomePage.jsx';
 import { HomeOverview } from './HomeOverview.jsx';
 import '../styles/home-overview.css';

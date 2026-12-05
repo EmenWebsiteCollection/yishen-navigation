@@ -1,7 +1,7 @@
 // src/pages/WebsiteDetailPage.jsx
 import React, { useEffect, useState, useCallback } from 'react';
 
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { communityWorkLink } from '../../shared/community-work.js';
 import {

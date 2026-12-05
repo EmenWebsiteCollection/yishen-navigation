@@ -1,7 +1,7 @@
 // src/pages/FollowListPage.jsx
 // Issue #161：粉丝列表 / 关注列表页面
 import React, { useEffect, useState, useCallback } from 'react';
-import { Link, useParams, useLocation } from 'react-router-dom';
+import { Link, useParams, useLocation } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { getProfile } from '../services/users.js';
 import { getFollowers, getFollowing, toggleFollow, getFollowerCount, getFollowingCount } from '../services/follows.js';

@@ -1,6 +1,6 @@
 // src/pages/ContactPage.jsx
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { PageHero } from '../components/PageHero.jsx';
 import '../styles/global.css';
 
