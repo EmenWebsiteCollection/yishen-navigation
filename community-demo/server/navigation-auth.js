@@ -1,5 +1,6 @@
 import { Problem, textField } from "./storage.js";
-import { isOtpCode, legacyLoginEmail, normalizeOtpContact, otpInvalid, otpUnavailable } from "../../shared/account-otp.js";
+import { isOtpCode, legacyLoginEmail, normalizeOtpContact, otpInvalid, otpUnavailable, otpVerificationFailure,
+  recordOtpOutcome } from "../../shared/account-otp.js";
 import {
   fetchWithDeadline,
   readJsonWithDeadline,
@@ -18,27 +19,44 @@ export function navigationOtpUrl(env) {
 }
 
 export async function verifyNavigationOtp(env,data,{ signal, fetchImpl } = {}) {
-  if (!navigationOtpUrl(env)) throw new Problem(503,otpUnavailable);
   const {channel,code}=data;
-  const contact=normalizeOtpContact(channel,data.contact);
-  if (!contact || !isOtpCode(code)) throw new Problem(400,otpInvalid);
-  const { response, deadline } = await authRequest(env,"verify",{
-    method:"POST",
-    body:{ [channel]:contact,token:code,type:channel==="phone"?"sms":"email" },
-    signal,
-    fetchImpl,
-  });
   try {
-    if (response.status===429) throw new Problem(429,"验证次数过多，请稍后再试。");
-    if (!response.ok) throw new Problem(response.status>=500?503:400,response.status>=500?otpUnavailable:otpInvalid);
-    const session=await readJsonWithDeadline(response,deadline,{
-      timeoutMessage:AUTH_TIMEOUT_MESSAGE,
-      unavailableMessage:otpUnavailable,
+    if (!navigationOtpUrl(env)) throw new Problem(503,otpUnavailable);
+    const contact=normalizeOtpContact(channel,data.contact);
+    if (!contact || !isOtpCode(code)) throw new Problem(400,otpInvalid);
+    const { response, deadline } = await authRequest(env,"verify",{
+      method:"POST",
+      body:{ [channel]:contact,token:code,type:channel==="phone"?"sms":"email" },
+      signal,
+      fetchImpl,
     });
-    if (session.user?.is_anonymous) throw new Problem(400,otpInvalid);
-    return cookiesFor(session);
-  } finally {
-    deadline.cleanup();
+    try {
+      // 失败原因要读上游正文里的 error_code，读取同样受 deadline 约束；限频与 5xx 不读正文。
+      if (!response.ok) {
+        const result=response.status===429 || response.status>=500 ? null
+          : await readJsonWithDeadline(response,deadline,{
+              timeoutMessage:AUTH_TIMEOUT_MESSAGE,
+              unavailableMessage:otpUnavailable,
+            }).catch(()=>null);
+        const failure=otpVerificationFailure(response.status,result?.error_code);
+        throw new Problem(failure.status,failure.message);
+      }
+      const session=await readJsonWithDeadline(response,deadline,{
+        timeoutMessage:AUTH_TIMEOUT_MESSAGE,
+        unavailableMessage:otpUnavailable,
+      });
+      if (session.user?.is_anonymous) throw new Problem(400,otpInvalid);
+      const cookies=cookiesFor(session);
+      recordOtpOutcome(env,"hosted-verification",channel,200);
+      return cookies;
+    } finally {
+      deadline.cleanup();
+    }
+  } catch (error) {
+    const problem=error instanceof Problem ? error : new Problem(503,otpUnavailable);
+    // 上游超时(504)、调用方取消(499)、服务不可用(503)按实际状态记录，不压平成同一种失败。
+    recordOtpOutcome(env,"hosted-verification",channel,problem.status);
+    throw problem;
   }
 }
 

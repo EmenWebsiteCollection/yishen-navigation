@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { Badge, Button, Dialog, FormStatus } from "./CommunityUI.jsx";
+import { IdentityMailButton } from "./IdentityMailStatus.jsx";
+import { errorMessage } from "./error-message.js";
 
 const root = "/api/community/identity";
 const statuses = {pending:"待审核",changes:"需要补交",approved:"身份已通过",rejected:"申请未通过",revoked:"认证已撤销"};
@@ -17,7 +19,7 @@ export function IdentityApplication({ groups, request, readEvidence, admitted })
     request(root,undefined,controller.signal).then(({application:current}) => {
       if (!controller.signal.aborted) setApplication(current);
     }).catch(problem => {
-      if (!controller.signal.aborted) setError(problem.message);
+      if (!controller.signal.aborted) setError(errorMessage(problem));
     });
     return () => controller.abort();
   },[request,reload]);
@@ -30,7 +32,7 @@ export function IdentityApplication({ groups, request, readEvidence, admitted })
       setApplication(current);
       if (joining) await admitted();
     } catch (problem) {
-      setError(problem.message);
+      setError(errorMessage(problem));
     } finally {
       setBusy(false);
     }
@@ -115,7 +117,7 @@ function Evidence({ item, readEvidence }) {
         readEvidence(root+"/applications/"+item.id+"/evidence/"+index,loadController.signal)));
       if (!loadController.signal.aborted) setSource(images);
     } catch (problem) {
-      if (!loadController.signal.aborted) setError(problem.message);
+      if (!loadController.signal.aborted) setError(errorMessage(problem));
     } finally {
       if (!loadController.signal.aborted) setLoading(false);
     }
@@ -144,7 +146,7 @@ function InvitationDelivery({ item, request, close }) {
     const controller=new AbortController();
     request(path,undefined,controller.signal)
       .then(data=>{if (!controller.signal.aborted) setResult(data);})
-      .catch(cause=>{if (!controller.signal.aborted) setError(cause.message);});
+      .catch(cause=>{if (!controller.signal.aborted) setError(errorMessage(cause));});
     return ()=>controller.abort();
   },[request,path,reload]);
 
@@ -153,7 +155,7 @@ function InvitationDelivery({ item, request, close }) {
     setBusy(true);
     try {
       setResult(await request(path,{action:"retry-invite",revision:result.application.revision}));
-    } catch (cause) {setError(cause.message);}
+    } catch (cause) {setError(errorMessage(cause));}
     finally {setBusy(false);}
   }
 
@@ -176,7 +178,7 @@ function InvitationDelivery({ item, request, close }) {
   </Dialog>;
 }
 
-export function IdentityReviewQueue({ request, readEvidence }) {
+export function IdentityReviewQueue({ request, readEvidence, applicationId }) {
   const [view,setView] = useState("pending");
   const [reload,setReload] = useState(0);
   const [queue,setQueue] = useState(null);
@@ -189,16 +191,32 @@ export function IdentityReviewQueue({ request, readEvidence }) {
   const [lookup,setLookup] = useState(null);
   const [lookupError,setLookupError] = useState("");
   const [looking,setLooking] = useState(false);
+  const [linkedError,setLinkedError] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
     request(root+"/queue?view="+view,undefined,controller.signal).then(result => {
       if (!controller.signal.aborted) setQueue({...result,view});
     }).catch(problem => {
-      if (!controller.signal.aborted) setError(problem.message);
+      if (!controller.signal.aborted) setError(errorMessage(problem));
     });
     return () => controller.abort();
   },[request,view,reload]);
+  useEffect(()=>{
+    if (!applicationId) return;
+    const controller=new AbortController();
+    request(root+"/applications/"+encodeURIComponent(applicationId),undefined,controller.signal).then(({application})=>{
+      if (controller.signal.aborted) return;
+      setLookup(application);
+      if (application.status==="pending") {
+        setAction("approve");
+        setEditing(application);
+      }
+    }).catch(problem=>{
+      if (!controller.signal.aborted) setLinkedError(problem.message);
+    });
+    return ()=>controller.abort();
+  },[applicationId,request]);
 
   function changeView(next) {
     if (view === next) return;
@@ -261,6 +279,7 @@ export function IdentityReviewQueue({ request, readEvidence }) {
       <Button type="submit" disabled={looking}>{looking ? "正在查询…" : "查询申请"}</Button>
     </form>
     <FormStatus error={lookupError}/>
+    <FormStatus error={linkedError}/>
     {lookup && <IdentityReviewItem item={lookup} open={open} openDelivery={setDeliveryItem}/>}
     <FormStatus error={error} message={!queue ? "正在读取申请…" : ""}/>
     {queue?.view===view && <>
@@ -307,5 +326,6 @@ function IdentityReviewItem({ item, open, openDelivery }) {
       <Button onClick={() => open(item)}>{item.status==="pending" ? "核验申请" : "撤销认证"}</Button>}
     {["approved","revoked"].includes(item.status) &&
       <Button onClick={()=>openDelivery(item)}>站内邀请记录</Button>}
+    <IdentityMailButton item={item}/>
   </article>;
 }
