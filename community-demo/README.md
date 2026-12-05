@@ -2,6 +2,14 @@
 
 基于 2026-11-29 公开试玩版的源码迭代。接手先读 [试点日志和完整交接](docs/依门社区试点功能说明.md)、[AGENTS.md](AGENTS.md) 和 [D9 源码导读](docs/03-learning/milestone-D9-source-guide.md)。[此前的公开试玩版](https://yimen-campus-community.vjx2b5tp5x.chatgpt.site)
 
+## ⚠️ 合并前确认：旧 D1 / 平台注入头入口已全员降级为访客
+
+本版不再读取 `oai-authenticated-user-id`、`oai-authenticated-user-email` 这类平台注入的请求头。旧的 D1 部署入口（`dist/server/index.js`）现在对所有人只返回访客视角：兑换邀请、发帖、回复、审核等受保护操作一律返回 401 或 403，身份不会再被请求头提升为成员或审核员。
+
+**若还有在用该入口的环境，必须先在合并前完成迁移**，二选一：改配 `COMMUNITY_AUTH=supabase` 走依门会话认证，或按本文「构建与托管」一节的 Supabase Worker 流程整体迁移。未迁移的环境不要合并这一版，否则原有成员和审核员会全部失去权限。
+
+预览身份只由 `dev/` 下的本机预览和公开试玩显式构造，对象必须带 `preview:true` 标记（见 [server/membership.js](server/membership.js) 的 `isMarkedPreview`）；正式入口 [server/worker.js](server/worker.js) 只导出不带预览身份的默认 `fetch`，本机预览入口单独放在 [dev/preview-worker.js](dev/preview-worker.js)。
+
 ## 本版改动
 
 - 访客看到社区介绍和试点加入入口，登录后可复制加入编号给邀请人。试点成员可以读帖、发言和创建圈子。圈子在成员之间共享，入口位于右侧圈子卡。
@@ -64,7 +72,17 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 
 ## 构建与托管
 
-`npm run build` 生成 `dist/server/index.js`（本机 SQLite 和旧 D1 环境）与 `dist/supabase/index.js`（原站 Supabase 试点 Worker）。首轮使用原依门账号和邀请资格。今后启用手机核验时，由原依门账号维护同一份核验状态。
+`npm run build` 生成 `dist/server/index.js`（本机 SQLite 和旧 D1 的访客入口）与 `dist/supabase/index.js`（依门 Supabase Auth 试点 Worker）。首轮使用原依门账号和邀请资格。今后启用手机核验时，由原依门账号维护同一份核验状态。
+
+本机预览入口不属于正式产物：`npm run preview` 用 `build.mjs --preview` 额外打包出 `dist/server/preview.js`，正式的 `dist/server/index.js` 与 `dist/supabase/index.js` 都不包含 `fetchLocalPreview`。
+
+| 环境 | 身份与角色来源 |
+| --- | --- |
+| 浏览器预览 | 浏览器中的固定示例身份与临时数据库。 |
+| 本机预览 | 只在本机端口选择的模拟身份。 |
+| 独立测试、正式社区 | 对应项目验证的依门会话。宗主、开发组和审核员使用各环境服务端配置的账号授权。 |
+
+发布负责人在独立测试项目核对构建提交、Auth 项目、域名和角色配置，并记录访客、普通成员和审核员的结果。身份缺失或验证不可用时，受保护操作拒绝或返回服务暂不可用，访客入口可继续读取。旧 D1 部署需要登录功能时，按本节的 Supabase Worker 流程迁移。托管核验记录见 [#266](https://github.com/EmenWebsiteCollection/yishen-navigation/issues/266)。
 
 使用原仓库的 Cloudflare Workers 机制，在获授权的 HTTPS 测试站启用 Node 兼容。数据库组评审迁移，配置方在 Worker 设置账号、数据库、私有存储和角色权限。两份迁移、配置清单和验收顺序见[管理员和数据库组交接](docs/依门社区试点功能说明.md#管理员和数据库组交接)。[验证源码](test/supabase.test.mjs)
 
