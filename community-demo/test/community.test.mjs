@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { createLocalDatabase as database } from "../dev/local-db.mjs";
 import { createObjectStore } from "../dev/object-store.mjs";
 import { api } from "../server/api.js";
+import { activityLock, registrationMutation } from "../server/activities.js";
+import { identity } from "../server/membership.js";
 import { moderate, moderatePublication } from "../server/moderate.js";
 import { snapshot } from "../server/storage.js";
 import { attachmentLimit } from "../shared/content.js";
@@ -11,18 +13,16 @@ import { homeHighlights, orderPosts, replyCount } from "../ui/feedSort.js";
 const root="/api/community";
 const endpoint=root+"/posts";
 const reviewerEnv=()=>({DB:database(),COMMUNITY_REVIEWERS:"operator@example.test"});
+// 预览身份必须是显式构造并带 preview:true 标记的对象，测试里的模拟账号统一从这里生成。
+const fixtureUser=name=>name ? {id:name,email:name+"@example.test",preview:true} : undefined;
 
 function client(env,name) {
   return async (path=root,body,overrides={})=>{
     const headers=new Headers({Origin:"https://community.test"});
-    if (name) {
-      headers.set("oai-authenticated-user-id",name);
-      headers.set("oai-authenticated-user-email",name+"@example.test");
-    }
     if (body !== undefined) headers.set("Content-Type","application/json");
     for (const [key,value] of Object.entries(overrides)) headers.set(key,value);
     const r=await api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,
-      body:body === undefined ? undefined : JSON.stringify(body)}),env);
+      body:body === undefined ? undefined : JSON.stringify(body)}),env,fixtureUser(name));
     return {status:r.status,data:await r.json(),headers:r.headers};
   };
 }
@@ -38,6 +38,45 @@ async function enroll(reviewer, member) {
 async function legacyPendingReply(db, id) {
   await db.prepare("UPDATE replies SET decision='review',published=NULL WHERE id=?").bind(id).run();
 }
+
+test("无身份保持访客，真实环境只映射有效会话及服务端角色",async ()=>{
+  const id="00000000-0000-4000-8000-000000000001";
+  const env={COMMUNITY_AUTH:"supabase",COMMUNITY_REVIEWERS_IDS:id,COMMUNITY_DEVELOPERS_IDS:id};
+  const preview=fixtureUser("operator");
+  assert.equal(await identity(env,undefined,preview),null);
+  assert.equal(await identity(env,{id,is_anonymous:true},preview),null);
+  assert.equal(await identity(env,{id:"invalid"},preview),null);
+  const actor=await identity(env,{id,email:"synthetic@example.test"},preview);
+  assert.equal(actor.role,"dev");
+  assert.equal(actor.reviewer,true);
+  assert.equal((await identity(reviewerEnv(),undefined,preview)).reviewer,true);
+  const guest=client(reviewerEnv());
+  assert.equal((await guest()).data.user,null);
+  assert.equal((await guest(root+"/review")).status,403);
+});
+
+test("伪造平台身份请求头仍按访客处理，受保护操作被拒绝",async ()=>{
+  // 默认入口不带 previewUser（等同正式入口的 fetch），因此不看任何平台注入头。
+  const env=reviewerEnv();
+  const forged={Origin:"https://community.test","oai-authenticated-user-id":"operator",
+    "oai-authenticated-user-email":"operator@example.test","oai-authenticated-user-is-anonymous":"false"};
+  async function call(path=root,{method="GET",body,headers={}}={}) {
+    const fields=new Headers({...forged,...headers});
+    if (body!==undefined) fields.set("Content-Type","application/json");
+    const r=await api(new Request("https://community.test"+path,{method,headers:fields,
+      body:body===undefined ? undefined : JSON.stringify(body)}),env);
+    return {status:r.status,data:await r.json().catch(()=>null)};
+  }
+  assert.equal((await call()).data.user,null);
+  assert.equal((await call(endpoint,{method:"POST",body:{type:"question",title:"伪造身份发帖",body:"这条不应写入。",token:"forged"}})).status,401);
+  assert.equal((await call(root+"/invite",{method:"POST",body:{account:"0000001"}})).status,401);
+  assert.equal((await call(root+"/review")).status,403);
+  // identity() 同样只认显式标记：请求派生对象当第三个参数传进来不会变成审核员。
+  const derived={id:"operator",email:"operator@example.test"};
+  assert.equal(await identity(env,undefined,derived),null);
+  assert.equal((await identity(env,undefined,{...derived,preview:false})),null);
+  assert.equal((await identity(env,undefined,{...derived,preview:true})).reviewer,true);
+});
 
 test("服务端按成员范围筛选、排序和分页，搜索保持原有中文与回复定位语义",async ()=>{
   const env=reviewerEnv();
@@ -141,6 +180,136 @@ test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀�
   assert.equal((await reviewer(path,{account:uid,action:"status"})).data.status,"member");
 });
 
+test("活动并发报名不超卖，取消释放名额，手机核验和开始时间各自生效",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"a"), b=client(env,"b"), c=client(env,"c");
+  for (const member of [a,b,c]) await enroll(reviewer,member);
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=(await a()).data.user.id+","+(await b()).data.user.id;
+  const list=root+"/activities";
+  const fields={type:"activity",title:"研学交流活动",body:"分享公开学习资料。",token:"activity-one",capacity:1,
+    startsAt:new Date(Date.now()+3600_000).toISOString()};
+  assert.equal((await client(env)(list)).status,401);
+  assert.equal((await reviewer(list)).status,403);
+  assert.equal((await c(endpoint,fields)).status,403);
+  assert.equal((await a(endpoint,{...fields,capacity:0})).status,400);
+  assert.equal((await a(endpoint,{...fields,circle:"ai"})).status,400);
+  const created=await a(endpoint,fields);
+  assert.equal(created.status,201,JSON.stringify(created.data));
+  assert.equal((await a(endpoint,fields)).data.id,created.data.id);
+  const id=created.data.id, route=list+"/"+id, signup=route+"/registration";
+  assert.equal((await c(signup,{registered:true})).status,403);
+  const [one,two]=await Promise.all([a(signup,{registered:true}),b(signup,{registered:true})]);
+  assert.deepEqual([one.status,two.status].sort(),[200,409]);
+  const winner=one.status===200 ? a : b, next=winner===a ? b : a;
+  assert.equal((await winner(signup,{registered:true})).data.registered,1);
+  assert.equal((await winner(route)).data.myRegistration,true);
+  assert.equal((await next(route)).data.myRegistration,false);
+  assert.equal((await winner(signup,{registered:false})).data.registered,0);
+  assert.equal((await next(signup,{registered:true})).data.registered,1);
+  await env.DB.prepare("UPDATE activities SET starts_at=? WHERE post=?").bind("2000-01-01T00:00:00.000Z",id).run();
+  assert.equal((await next(route)).data.started,true);
+  assert.match((await winner(signup,{registered:true})).data.error,/活动已开始/);
+  assert.equal((await c(list)).data.items[0].phoneVerified,false);
+  assert.equal((await a(endpoint+"/"+id+"/withdraw",{})).status,200);
+  assert.equal((await b(route)).status,404);
+});
+
+test("活动名额的计数与写入在 db.batch 里串行判定，同一批次的两条报名只成交一条",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"race_a"), b=client(env,"race_b");
+  for (const member of [a,b]) await enroll(reviewer,member);
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=(await a()).data.user.id;
+  const created=await a(endpoint,{type:"activity",title:"名额串行验证",body:"验证同一个事务里的名额判定。",token:"race-one",
+    capacity:1,startsAt:new Date(Date.now()+3600_000).toISOString()});
+  assert.equal(created.status,201,JSON.stringify(created.data));
+  const id=created.data.id, at=new Date().toISOString();
+  const first={id:(await a()).data.user.id,pilotMentor:false};
+  const second={id:(await b()).data.user.id,pilotMentor:false};
+  // 本机 sqlite 是同步的，db.batch 就是一个事务、语句按顺序执行；生产里 D1 的 batch 同样串行，
+  // Postgres 侧再由 activityLock 的 UPDATE 行锁把跨请求的两个批次排成先后。这里把两次报名放进
+  // 同一批次，验证「计数 → 写入」的条件本身足以挡住超卖，不需要另造假异步。
+  await env.DB.batch([
+    activityLock(env.DB,id),registrationMutation(env.DB,first,id,true,at),
+    activityLock(env.DB,id),registrationMutation(env.DB,second,id,true,at),
+  ]);
+  const [{results}]=await env.DB.batch([
+    env.DB.prepare("SELECT owner FROM activity_registrations WHERE activity=?").bind(id),
+  ]);
+  assert.deepEqual(results.map(row=>row.owner),[first.id]);
+});
+
+test("活动列表按开始时间游标翻页，非公开活动不进列表",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"page_a");
+  await enroll(reviewer,a);
+  const owner=(await a()).data.user.id, base=Date.now()+3600_000;
+  const startsAt=index=>new Date(base+index*60_000).toISOString();
+  const statements=[];
+  const add=(id,index,{circle=null,decision="allow"}={})=>{
+    statements.push(env.DB.prepare(`INSERT INTO posts(id,type,title,owner,author,author_name,date,body,circle,decision)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(id,"activity","分页活动"+index,owner,"同学·page","同学·page",
+      startsAt(index),"分页样本。",circle,decision));
+    statements.push(env.DB.prepare("INSERT INTO activities(post,starts_at,capacity) VALUES(?,?,2)")
+      .bind(id,startsAt(index)));
+  };
+  for (let index=0;index<21;index++) add("p-page-"+String(index).padStart(2,"0"),index);
+  add("p-page-withdrawn",5,{decision:"withdrawn"});
+  add("p-page-circle",6,{circle:"ai"});
+  await env.DB.batch(statements);
+  const expected=Array.from({length:21},(_,index)=>startsAt(20-index));
+  const first=await a(root+"/activities");
+  assert.equal(first.status,200);
+  assert.equal(first.data.items.length,20);
+  assert.deepEqual(first.data.items.map(row=>row.startsAt),expected.slice(0,20));
+  assert.ok(!first.data.items.some(row=>["p-page-withdrawn","p-page-circle"].includes(row.id)));
+  assert.ok(first.data.cursor);
+  const second=await a(root+"/activities?cursor="+encodeURIComponent(first.data.cursor));
+  assert.deepEqual(second.data.items.map(row=>row.startsAt),[expected[20]]);
+  assert.equal(second.data.cursor,null);
+  assert.equal((await a(root+"/activities?cursor="+encodeURIComponent('"bad"'))).status,400);
+});
+
+test("停用成员不再占用活动名额，失败提示按活动状态区分",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"seat_a"), b=client(env,"seat_b"), c=client(env,"seat_c");
+  for (const member of [a,b,c]) await enroll(reviewer,member);
+  const owner=(await a()).data.user.id, bId=(await b()).data.user.id, cId=(await c()).data.user.id;
+  env.COMMUNITY_PREVIEW_PHONE_OWNERS=[owner,bId,cId].join(",");
+  const list=root+"/activities", future=()=>new Date(Date.now()+3600_000).toISOString();
+  const created=await a(endpoint,{type:"activity",title:"实验室开放日",body:"参观实验室并听公开讲座。",token:"seat-one",
+    capacity:1,startsAt:future()});
+  assert.equal(created.status,201,JSON.stringify(created.data));
+  const id=created.data.id, route=list+"/"+id, signup=route+"/registration";
+  assert.equal((await b(signup,{registered:true})).status,200);
+  const full=await c(signup,{registered:true});
+  assert.equal(full.status,409);
+  assert.match(full.data.error,/名额已满/);
+  // 停用占位成员：报名行保留，但不再计入名额，其他成员可以报名。
+  assert.equal((await reviewer(root+"/invite",{action:"suspend",account:bId})).status,200);
+  assert.equal((await a(route)).data.registered,0);
+  const seated=await c(signup,{registered:true});
+  assert.equal(seated.status,200,JSON.stringify(seated.data));
+  assert.equal(seated.data.registered,1);
+  const kept=await env.DB.prepare("SELECT COUNT(*) AS total FROM activity_registrations WHERE activity=?")
+    .bind(id).first();
+  assert.equal(Number(kept.total),2);
+  // 已开始与已撤回给出各自的提示，不再一律报「名额已满」。
+  await env.DB.prepare("UPDATE activities SET starts_at=? WHERE post=?")
+    .bind("2000-01-01T00:00:00.000Z",id).run();
+  const started=await a(signup,{registered:true});
+  assert.equal(started.status,409);
+  assert.match(started.data.error,/活动已开始/);
+  const cancelStarted=await c(signup,{registered:false});
+  assert.equal(cancelStarted.status,409);
+  assert.match(cancelStarted.data.error,/活动已开始/);
+  const second=await a(endpoint,{type:"activity",title:"线上答疑",body:"交流公开文献和组会经验。",token:"seat-two",
+    capacity:2,startsAt:future()});
+  assert.equal(second.status,201,JSON.stringify(second.data));
+  assert.equal((await a(endpoint+"/"+second.data.id+"/withdraw",{})).status,200);
+  const withdrawn=await c(list+"/"+second.data.id+"/registration",{registered:true});
+  assert.equal(withdrawn.status,409);
+  assert.match(withdrawn.data.error,/已撤回/);
+});
 test("审核员可批量查询和处理邀请，失败项目不会覆盖已有邀请",async ()=>{
   const env={...reviewerEnv(),COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1"};
   const reviewer=client(env,"operator"), a=client(env,"batch_a"), b=client(env,"batch_b");
@@ -674,11 +843,7 @@ test("头像受成员权限保护，更新后旧地址失效，错误格式和�
   const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOX0AAAAASUVORK5CYII=","base64");
   function image(path,name,body,overrides={}) {
     const headers=new Headers({Origin:"https://community.test","Content-Type":"image/png",...overrides});
-    if (name) {
-      headers.set("oai-authenticated-user-id",name);
-      headers.set("oai-authenticated-user-email",name+"@example.test");
-    }
-    return api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,body}),env);
+    return api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,body}),env,fixtureUser(name));
   }
   const upload=root+"/profile/avatar";
   assert.equal((await image(upload,null,png)).status,401);
@@ -709,11 +874,7 @@ test("头像受成员权限保护，更新后旧地址失效，错误格式和�
 function attachmentClient(env) {
   function send(path, name, body, origin="https://community.test") {
     const headers=new Headers({Origin:origin});
-    if (name) {
-      headers.set("oai-authenticated-user-id",name);
-      headers.set("oai-authenticated-user-email",name+"@example.test");
-    }
-    return api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,body}),env);
+    return api(new Request("https://community.test"+path,{method:body ? "POST":"GET",headers,body}),env,fixtureUser(name));
   }
   function submit(path, name, fields, attachments, origin) {
     const body=new FormData();

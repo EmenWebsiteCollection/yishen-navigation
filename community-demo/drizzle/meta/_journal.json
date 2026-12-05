@@ -82,8 +82,15 @@
     {
       "idx": 11,
       "version": "6",
-      "when": 1796444788998,
-      "tag": "0011_answer_helpful",
+      "when": 1796366600458,
+      "tag": "0011_activity_registration",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796518000000,
+      "tag": "0013_answer_helpful",
       "breakpoints": true
     }
   ]

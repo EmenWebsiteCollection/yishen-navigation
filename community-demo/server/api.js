@@ -1,10 +1,13 @@
 import { attachmentLimit, safeWebUrl } from "../shared/content.js";
 import { feedHighlights, incomingReplies, readFeed } from "./feed.js";
 import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
+import { activitiesPage, activityFields, activityPhoneVerified, changeActivityRegistration, readActivity } from "./activities.js";
+import { identityNotifications } from "./identity-notifications.js";
 import { checkTopicPublication, closeTopicRound, openTopicRound, readTopicBoard, readTopicThread, selectTopic, supportTopic } from "./topics.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
+import { identityMailEnabled, requeueIdentityMail, retryIdentityMail, setMailPreference, viewIdentityMail, viewMailPreference } from "./identity-mail-queue.js";
 import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { addPublicWorkLinks, publicationResource, publicNavigationWorks } from "./navigation-works.js";
@@ -114,7 +117,8 @@ function publicationReason(verdict,actor,date) {
     values:[...history,...history,priorityReviewPrefix+"近 24 小时多次待复核；"+verdict.reason.slice(riskReviewPrefix.length),verdict.reason]};
 }
 
-async function write(db,actor,data,post,file,env) {
+// 附件存储随环境下发（env.ATTACHMENTS）；手机核验只在发布活动时需要，缺省视为未核验。
+async function write(db,actor,data,post,file,env,phoneVerified=false) {
   const store = env.ATTACHMENTS;
   const token=textField(data,"token",128);
   const previous=post
@@ -145,7 +149,7 @@ async function write(db,actor,data,post,file,env) {
   const publishedAt=verdict.decision==="allow" ? date : null;
   const material=attachment ? JSON.stringify(attachment) : null;
   const access=memberBindings(actor);
-  let insert, topic;
+  let insert, activity, topic;
   if (post) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
@@ -157,6 +161,7 @@ async function write(db,actor,data,post,file,env) {
     const type=textField(data,"type",32);
     if (!Object.hasOwn(seed.types,type)) throw new Problem(400,"请选择内容类型。");
     if (seed.types[type].role && actor.role!==seed.types[type].role) throw new Problem(403,"当前账号不能发布此类型。");
+    if (type==="activity") activity=activityFields(data,phoneVerified);
     const circle = data.circle == null || data.circle === "" ? null : textField(data,"circle",64);
     if (circle && !await db.prepare("SELECT id FROM circles WHERE id=?").bind(circle).first()) {
       throw new Problem(400,"请选择已有圈子。");
@@ -187,9 +192,10 @@ async function write(db,actor,data,post,file,env) {
   let published;
   try {
     const statements=verdict.decision==="review"
-      ? [db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),insert,previous]
-      : [insert,previous];
-    const result=(await db.batch(statements)).at(-1);
+      ? [db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),insert] : [insert];
+    if (activity) statements.push(db.prepare(`INSERT INTO activities(post,starts_at,capacity)
+      SELECT id,?,? FROM posts WHERE id=?`).bind(activity.startsAt,activity.capacity,id));
+    const result=(await db.batch([...statements,previous])).at(-1);
     published=result.results[0];
   } catch (error) {
     if (!attachment) throw error;
@@ -317,7 +323,7 @@ async function postAction(db, actor, id, action, data, store = null) {
   return json({accepted:answer});
 }
 
-export async function api(request,env) {
+export async function api(request,env,previewUser) {
   try {
     const path=new URL(request.url).pathname, db=env.DB;
     const usesNavigation = env.COMMUNITY_AUTH === "supabase";
@@ -331,13 +337,15 @@ export async function api(request,env) {
     }
     const readingSnapshot = request.method==="GET" && path===root;
     const session = usesNavigation ? await navigationSession(request,env,readingSnapshot) : null;
-    const actor=await identity(request,env,session?.user);
+    const actor=await identity(env,session?.user,previewUser);
     const groups=identityGroups(env);
     if (readingSnapshot) {
       const access = actor && await membership(db,actor);
       if (access && !usesNavigation) await ready(db,examples);
       const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
-      const data=await snapshot(db,actor,access,authMode,undefined,{compact:new URL(request.url).searchParams.get("compact")==="1"});
+      const compact = new URL(request.url).searchParams.get("compact") === "1";
+      const data=await snapshot(db,actor,access,authMode,undefined,{compact});
+      // 快照只带会话信息时（compact=1），帖子改由 /posts?view= 服务端查询。
       if (access) data.feedQueryAvailable=true;
       data.canManageTopics=Boolean(access && actor.pilotMentor);
       if (actor && !session?.user?.is_anonymous && groups.length) data.identityGroups=groups;
@@ -348,11 +356,30 @@ export async function api(request,env) {
       if (usesNavigation) data.navigationOtpUrl=navigationOtpUrl(env);
       return withNavigationCookies(json(await addPublicWorkLinks(env,data)),session?.cookies ?? []);
     }
+    if (request.method==="GET" && path===root+"/notifications") {
+      if (!groups.length) throw new Problem(404,"站内通知暂未开放。");
+      if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
+      return json(await identityNotifications(db,actor));
+    }
     const identityPath=root+"/identity";
     if (path===identityPath || path.startsWith(identityPath+"/")) {
       if (!groups.length) throw new Problem(404,"身份核验暂未开放。");
       if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
       const route=path.slice(identityPath.length);
+      const mail=/^\/applications\/([a-f0-9-]{36})\/mail$/.exec(route);
+      if (mail) {
+        if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"事务邮件暂未开放。");
+        if (request.method==="GET") return json(await viewIdentityMail(db,actor,mail[1]));
+        if (request.method==="POST") {
+          const fields=await payload(request);
+          await allowance(db,actor.id);
+          // 「发送结果不明」没有自动重试出口，管理员核对服务商结果后用 requeue-unknown 重新入队。
+          return json(await (fields.action==="requeue-unknown"
+            ? requeueIdentityMail(db,actor,mail[1],fields)
+            : retryIdentityMail(db,actor,mail[1],fields)));
+        }
+        throw new Problem(404,"邮件操作不存在。");
+      }
       const application=/^\/applications\/([a-f0-9-]{36})(?:\/evidence\/([01]))?$/.exec(route);
       const invitation=/^\/invitations\/([a-f0-9-]{36})\/(accept|renew)$/.exec(route);
       if (request.method==="GET") {
@@ -379,6 +406,22 @@ export async function api(request,env) {
       }
       throw new Problem(404,"身份核验接口不存在。");
     }
+    const activity=/^\/api\/community\/activities(?:\/([\w-]+)(?:\/(registration))?)?$/.exec(path);
+    if (activity) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      const verified=activityPhoneVerified(env,actor,session?.user);
+      if (request.method==="GET" && !activity[2]) {
+        return json(activity[1] ? await readActivity(db,actor,activity[1],verified)
+          : await activitiesPage(db,actor,verified,new URL(request.url).searchParams.get("cursor")));
+      }
+      if (request.method==="POST" && activity[2]) {
+        const data=await payload(request);
+        await allowance(db,actor.id);
+        return json(await changeActivityRegistration(db,actor,activity[1],data,verified));
+      }
+      throw new Problem(404,"活动接口不存在。");
+    }
     const topicPath=root+"/topics";
     if (path===topicPath || path.startsWith(topicPath+"/")) {
       if (!actor) throw new Problem(401,"请先登录社区。");
@@ -402,7 +445,8 @@ export async function api(request,env) {
     }
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);
-      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env)});
+      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env),
+        identityMailEnabled:usesNavigation && identityMailEnabled(env)});
     }
     // #228 分页：GET /posts 按最近活跃取更早的一页，GET /posts/<编号> 取单帖。
     if (request.method==="GET" && [root+"/feed/highlights",root+"/feed/replies"].includes(path)) {
@@ -480,7 +524,7 @@ export async function api(request,env) {
       if (!usesNavigation) await ready(db,examples);
       return json(await markHelpful(db,actor,helpful[1],helpful[2],data));
     }
-    if (!review && !report && !match && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
+    if (!review && !report && !match && !helpful && !["posts","verify","invite","circles","profile","profile/mail"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
     const publishing=path===root+"/posts" || match?.[2]==="replies";
@@ -500,11 +544,16 @@ export async function api(request,env) {
     // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
     const moderating = ["hide","restore"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
     if (!withFile && !moderating) await requireMember(db,actor);
+    if (path===root+"/profile/mail") {
+      if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
+      return json(await setMailPreference(db,actor,data));
+    }
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
     if (publishing) {
       const post=match ? await getPost(db,match[1]) : null;
-      return json(await write(db,actor,data,post,file,env),201);
+      const verified=data.type==="activity" && activityPhoneVerified(env,actor,session?.user);
+      return json(await write(db,actor,data,post,file,env,verified),201);
     }
     return await postAction(db,actor,match[1],match[2],data,env.ATTACHMENTS);
   } catch (error) {

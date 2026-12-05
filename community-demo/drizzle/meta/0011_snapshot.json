@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f3aeab0e-df38-4bf2-b5a6-efad3a7b23b8",
+  "id": "528a183b-3f72-45bb-af8a-da748bd70965",
   "prevId": "093c387e-a7e2-4522-9ae2-6901b067f3f7",
   "tables": {
     "account_numbers": {
@@ -50,11 +50,65 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "answer_helpful": {
-      "name": "answer_helpful",
+    "activities": {
+      "name": "activities",
       "columns": {
-        "reply": {
-          "name": "reply",
+        "post": {
+          "name": "post",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "starts_at": {
+          "name": "starts_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "capacity": {
+          "name": "capacity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "activity_schedule": {
+          "name": "activity_schedule",
+          "columns": [
+            "starts_at",
+            "post"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "activities_post_posts_id_fk": {
+          "name": "activities_post_posts_id_fk",
+          "tableFrom": "activities",
+          "tableTo": "posts",
+          "columnsFrom": [
+            "post"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "activity_registrations": {
+      "name": "activity_registrations",
+      "columns": {
+        "activity": {
+          "name": "activity",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -66,38 +120,31 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
         }
       },
       "indexes": {},
       "foreignKeys": {
-        "answer_helpful_reply_replies_id_fk": {
-          "name": "answer_helpful_reply_replies_id_fk",
-          "tableFrom": "answer_helpful",
-          "tableTo": "replies",
+        "activity_registrations_activity_activities_post_fk": {
+          "name": "activity_registrations_activity_activities_post_fk",
+          "tableFrom": "activity_registrations",
+          "tableTo": "activities",
           "columnsFrom": [
-            "reply"
+            "activity"
           ],
           "columnsTo": [
-            "id"
+            "post"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
-        "answer_helpful_reply_owner_pk": {
+        "activity_registrations_activity_owner_pk": {
           "columns": [
-            "reply",
+            "activity",
             "owner"
           ],
-          "name": "answer_helpful_reply_owner_pk"
+          "name": "activity_registrations_activity_owner_pk"
         }
       },
       "uniqueConstraints": {},
