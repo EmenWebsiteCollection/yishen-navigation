@@ -28,6 +28,7 @@
 | Auth 数据库回调 | Before User Created 选 public.account_otp_before_create；Custom Access Token 选 public.account_otp_access_token。 |
 | 主站构建 | VITE_ACCOUNT_OTP_ENABLED=1、VITE_FUNCTIONS_BASE（Worker 基础地址）、VITE_ACCOUNT_SUPPORT_URL（经批准的 HTTPS 私下联系入口）。 |
 | 社区服务端 | COMMUNITY_ACCOUNT_OTP_URL（同一 Worker 的公开 /account-otp 地址，HTTPS）。不配时保留社区原登录界面。 |
+| 主站 Worker 和社区服务端 | 可选 ACCOUNT_OTP_OUTCOME_LOG=1：按固定版本输出操作、渠道和结果分类日志，默认关闭。分类与内容见下方「可选的结果日志」。 |
 
 可选 ACCOUNT_OTP_AUTH_PROXY_KEY 使用 Supabase 服务端 secret key。仅在项目已启用并确认受信任 IP 转发功能时配置。未配时由 Worker 和 Supabase 自身分别限流。Worker 客户端发送入口对已注册和未注册使用同一响应、后台异步发送；Supabase 原生公开接口仍由 Supabase 的项目限流和防滥用设置防护，不把 Worker 的结果一致性当作原生接口的保证。
 
@@ -49,7 +50,18 @@ SQL 命令（确认当前是测试项目）：
 
 负责人在团队内部记录每项的环境标识、部署提交、设置来源、核对人、时间和结果。登录与注册的核验值在 Supabase 项目实际生效的配置中核对。测试用桩可验证应用收到过期、限频、渠道停用和取消响应后的反馈，实际平台配置由负责人在独立测试项目验收。[Supabase Auth 限流](https://supabase.com/docs/guides/auth/rate-limits) · [Supabase Auth 上线检查](https://supabase.com/docs/guides/security/production-checklist)
 
-按需在测试主站 Worker 和社区服务端设置 `ACCOUNT_OTP_OUTCOME_LOG=1`。结果日志记录固定版本、操作、渠道和结果分类。发送入口的「已接收」只表示应用接受了请求，可结合上游发送与投递回调结果判断渠道状态。公开交接只给出分类和结论。保留原有身份验证，渠道不可用时按文末的回退流程处理。
+## 可选的结果日志
+
+`ACCOUNT_OTP_OUTCOME_LOG=1` 默认关闭，只在测试环境按需开启。开启后，发码请求、发码投递、登录和注册核验、换绑核验各输出一行 JSON（event、version、operation、channel、result），不记录验证码、联系方式、会话或请求正文；写日志失败不影响验证结果。发送入口的「已接收」只表示应用接受了请求，可结合上游发送与投递回调结果判断渠道状态。公开交接只给出分类和结论，保留原有身份验证，渠道不可用时按文末的回退流程处理。
+
+| result | 含义 |
+| --- | --- |
+| accepted | 200–299，应用已接受请求 |
+| limited | 429，触发限频 |
+| cancelled | 499，调用方取消 |
+| unavailable | 500–599，含上游截止时间超时 |
+| rejected | 其余 4xx |
+| unknown | 缺少或非法的状态码（含 0），不当作成功 |
 
 ## 真实账号验收
 

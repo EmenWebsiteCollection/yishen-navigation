@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { api } from "../server/api.js";
+import { verifyNavigationOtp } from "../server/navigation-auth.js";
 import { createPostgresDatabase } from "../server/postgres-db.js";
 import { createSupabaseObjectStore } from "../server/supabase-store.js";
 
@@ -212,8 +213,10 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await assert.rejects(pg.query("SELECT user_id FROM yimen_account.account_numbers"),{code:"42501"});
   assert.equal((await submitOtp("email","verified@example.test","999999")).status,400);
   assert.equal((await submitOtp("phone","+85362123456","012345")).status,400);
+  // 取消语义跟随 #256 的上游契约：没有调用方 signal 的 AbortError 是上游超时(504)，
+  // 499 只留给真实调用方取消；这里不再压平成「服务暂时不可用」。
   for (const [account,status,pattern] of [["limited",429,/验证次数/],["disabled",503,/暂时不可用/],
-    ["expired",400,/过期/],["cancelled",503,/暂时不可用/]]) {
+    ["expired",400,/过期/],["cancelled",504,/超时/]]) {
     const denied=await submitOtp("email",account+"@example.test","012345");
     assert.equal(denied.status,status);
     assert.equal(denied.headers.getSetCookie().length,0);
@@ -509,4 +512,18 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.deepEqual(Buffer.from(await (await request(filePath,{cookies:writer})).arrayBuffer()),bytes);
   const logout=await request(root+"/logout",{cookies:writer,data:{}});
   assert.ok(logout.headers.getSetCookie().every(value=>value.endsWith("Max-Age=0")));
+});
+
+test("社区核验按上游契约区分调用方取消(499)与上游超时(504)",async ()=>{
+  const env={COMMUNITY_ACCOUNT_OTP_URL:"https://account.test/account-otp",
+    SUPABASE_URL:"https://supabase.test",SUPABASE_ANON_KEY:"fixture-public-key"};
+  const data={channel:"email",contact:"reader@example.test",code:"012345"};
+  const cancelled=new AbortController();
+  cancelled.abort();
+  await assert.rejects(verifyNavigationOtp(env,data,{signal:cancelled.signal,
+    fetchImpl:async()=>{ throw new DOMException("caller cancelled","AbortError"); }}),
+  error=>error.status===499);
+  await assert.rejects(verifyNavigationOtp(env,data,{
+    fetchImpl:async()=>{ throw new DOMException("upstream timeout","AbortError"); }}),
+  error=>error.status===504);
 });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { isOtpCode, maskOtpContact, normalizeOtpContact, otpInvalid, otpSent, otpUnavailable,
-  otpVerificationFailure } from './account-otp.js';
+  otpVerificationFailure, recordOtpOutcome } from './account-otp.js';
 import { aliyunRequest, verifyAuthWebhook } from '../workers/lib/account-delivery.mjs';
 import { makeAccountOtp } from '../workers/functions/account-otp.mjs';
 
@@ -60,6 +60,28 @@ function fixture(user = old, cfg = {}) {
   });
   return {...handlers,requests,messages,outcomes,admin:()=>adminBody};
 }
+
+test('结果日志只把 2xx 记为已接收，取消与缺失状态分开归类',()=>{
+  const capture=status=>{
+    const lines=[];
+    recordOtpOutcome({ACCOUNT_OTP_OUTCOME_LOG:'1'},'hosted-verification','email',status,
+      line=>lines.push(JSON.parse(line)));
+    assert.equal(lines.length,1);
+    return lines[0].result;
+  };
+  assert.equal(capture(200),'accepted');
+  assert.equal(capture(299),'accepted');
+  assert.equal(capture(0),'unknown');
+  assert.equal(capture(undefined),'unknown');
+  assert.equal(capture(499),'cancelled');
+  assert.equal(capture(504),'unavailable');
+  assert.equal(capture(503),'unavailable');
+  assert.equal(capture(429),'limited');
+  assert.equal(capture(400),'rejected');
+  const off=[];
+  recordOtpOutcome({},'send-request','email',200,line=>off.push(line));
+  assert.deepEqual(off,[]);
+});
 
 test('两站共用核验反馈，过期、限频和渠道不可用各有状态',()=>{
   assert.deepEqual(otpVerificationFailure(400,'otp_expired'),{status:400,message:otpInvalid});

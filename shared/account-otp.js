@@ -14,8 +14,12 @@ export function otpVerificationFailure(status, code) {
 
 export function recordOtpOutcome(env, operation, channel, status, write = console.info) {
   if (env.ACCOUNT_OTP_OUTCOME_LOG !== '1') return;
-  const result = status < 300 ? 'accepted' : status === 429 ? 'limited'
-    : status >= 500 ? 'unavailable' : 'rejected';
+  // 只有 2xx 才算「已接收」；缺状态或 0 单独记 unknown，调用方取消(499)不并入上游不可用。
+  const result = !Number.isInteger(status) || status <= 0 ? 'unknown'
+    : status >= 200 && status < 300 ? 'accepted'
+    : status === 429 ? 'limited'
+    : status === 499 ? 'cancelled'
+    : status >= 500 && status < 600 ? 'unavailable' : 'rejected';
   try {
     write(JSON.stringify({event:'account_otp',version:1,operation,
       channel:channel === 'email' || channel === 'phone' ? channel : undefined,result}));
