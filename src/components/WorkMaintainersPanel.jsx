@@ -2,7 +2,7 @@
 // 作者 / 管理员：查看维护者、邀请、移除、发起交接、撤回待处理请求。
 // 维护者：查看维护者、退出维护。
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import {
   MAX_MAINTAINERS,
   canManageWork,
