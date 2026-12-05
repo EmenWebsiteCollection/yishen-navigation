@@ -124,7 +124,19 @@ export const circles = sqliteTable("circles", {
   nameKey: text("name_key").notNull().unique(),
   description: text("description").notNull().default(""),
   owner: text("owner"),
+  visibility: text("visibility").notNull().default("public"),
 });
+
+// #226 圈子成员：role 为 owner / moderator / member。私密圈只对成员可见，版主只能处置本圈内容。
+export const circleMembers = sqliteTable("circle_members", {
+  circle: text("circle").notNull().references(() => circles.id),
+  owner: text("owner").notNull(),
+  role: text("role").notNull().default("member"),
+  joinedAt: text("joined_at").notNull(),
+}, table => [
+  primaryKey({columns: [table.circle,table.owner]}),
+  index("circle_member_owner").on(table.owner),
+]);
 
 export const communityProfiles = sqliteTable("community_profiles", {
   owner: text("owner").primaryKey().notNull(),
