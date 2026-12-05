@@ -51,6 +51,9 @@ begin
   end if;
 end $$;
 
+-- 非链接类作品（小说/插画/摄影等）允许 url 为 NULL（#237-02）
+alter table public.works alter column url drop not null;
+
 -- URL 唯一性：原 websites_url_key 已随表重命名保留（唯一约束允许多个 NULL，
 -- 非网站类作品 url 为 NULL，互不冲突），无需额外处理。
 

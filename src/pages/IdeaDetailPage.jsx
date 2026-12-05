@@ -20,7 +20,7 @@ import {
   exportIdeaToGithub,
   updateIdea,
 } from '../services/ideas.js';
-import { IDEA_STATUSES, IDEA_CATEGORIES } from '../services/idea-logic.js';
+import { IDEA_STATUSES, IDEA_CATEGORIES, ideaCategoryLabel } from '../services/idea-logic.js';
 import { getProfile } from '../services/users.js';
 import '../styles/global.css';
 
@@ -528,7 +528,7 @@ export function IdeaDetailPage() {
             <IdeaStatusBadge status={idea.status} />
             {idea.pinned && <span style={{ fontSize: '13px', color: 'var(--ym-accent)', fontWeight: '500' }}>📌 置顶</span>}
             <span style={{ fontSize: '13px', padding: '2px 10px', borderRadius: '10px', backgroundColor: 'var(--ym-bg-subtle)', color: 'var(--ym-text-secondary)' }}>
-              {idea.category === 'other' ? '其他' : idea.category}
+              {ideaCategoryLabel(idea.category)}
             </span>
           </div>
 
