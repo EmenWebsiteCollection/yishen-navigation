@@ -79,18 +79,18 @@ export async function reviewQueue(db, actor, { kind = null, rawCursor = null } =
 }
 
 async function changeDecision(db, actor, table, predicate, keys, decision, reason,
-  { clearAttachment = false, post = null, reply = "" } = {}) {
+  { clearAttachment = false, post = null, reply = "", restore = false } = {}) {
   const date = new Date().toISOString();
-  // 流水编号先生成，下架时按它关闭同一事务里的相关举报。
+  // 流水编号先生成，下架时按它关闭同一事务里的相关举报（#237-15）。
   const event = crypto.randomUUID();
   const attachmentClause = clearAttachment ? ",attachment=NULL" : "";
   // 处置与流水使用同一个条件和事务。重试或他人已处理时不会写入重复流水。
   const [, result] = await db.batch([
     db.prepare(`${publicReplies} INSERT INTO moderation_events(id,target,actor,action,reason,date)
       SELECT ?,id,?,?,?,? FROM ${table} WHERE ${predicate}`)
-      .bind(event,actor.id,decision,reason,date,...keys),
+      .bind(event,actor.id,restore ? "restore" : decision,reason,date,...keys),
     db.prepare(`${publicReplies} UPDATE ${table} SET decision=?,reason=?,reviewed=1${attachmentClause},
-      published=CASE WHEN ?='allow' THEN ? ELSE published END
+      published=CASE WHEN ?='allow' THEN COALESCE(published,?) ELSE published END
       WHERE ${predicate} RETURNING id`).bind(decision,reason,decision,date,...keys),
     ...(post ? closeHiddenReports(db, actor, post, reply, event, reason, date) : []),
   ]);
@@ -136,7 +136,7 @@ export async function reviewItem(db, actor, id, data) {
 // scope.circle：圈主或版主下架本圈内容时由 api.js 传入。写入条件里再核对一次角色，
 // 处置与角色变动并发时，被撤销的版主不会写入成功。
 export async function handleContent(db, actor, post, action, data, store = null, scope = {}) {
-  if (action === "hide" && !scope.circle) requireReviewer(actor);
+  if ((action === "hide" && !scope.circle) || action === "restore") requireReviewer(actor);
   if (action === "report") await requireMember(db,actor);
   const reply = data.replyId == null || data.replyId === "" ? "" : textField(data,"replyId",128);
   const table = reply ? "replies" : "posts";
@@ -144,9 +144,14 @@ export async function handleContent(db, actor, post, action, data, store = null,
   const keys = reply ? [reply,post] : [post];
   const visibility = reply ? "id IN (SELECT id FROM public_replies)" : "decision='allow'";
   if (action === "withdraw") {
-    const outcome = await changeDecision(db,actor,table,match + " AND owner=? AND decision IN ('allow','review','revise')",
-      [...keys,actor.id],"withdrawn","作者已撤回。",{ clearAttachment: true });
-    if (store) await discardAttachment(store, reply || post);
+    const predicate = match + " AND owner=? AND decision IN ('allow','review','revise')";
+    const withdrawKeys = [...keys,actor.id];
+    // 先读出附件元数据：没有附件的内容撤回时不去动私有桶（#227）。
+    const existing = store
+      ? await db.prepare(`SELECT attachment FROM ${table} WHERE ${predicate}`).bind(...withdrawKeys).first()
+      : null;
+    const outcome = await changeDecision(db,actor,table,predicate,withdrawKeys,"withdrawn","作者已撤回。",{ clearAttachment: true });
+    if (store && existing?.attachment) await discardAttachment(store, reply || post);
     return outcome;
   }
   if (action === "hide") {

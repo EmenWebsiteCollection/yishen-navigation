@@ -12,15 +12,20 @@ const DIRECTORY = "attachments";
  */
 export function findOrphanAttachmentKeys(storageNames, activeIds) {
   const active = activeIds instanceof Set ? activeIds : new Set(activeIds);
-  return storageNames.filter((name) => {
-    if (typeof name !== "string" || !name || name.endsWith("/")) return false;
+  const prefix = `${DIRECTORY}/`;
+  return storageNames.flatMap((raw) => {
+    if (typeof raw !== "string" || !raw || raw.endsWith("/")) return [];
+    // 存储列表接口按目录前缀返回的是裸文件名；也兼容带 attachments/ 前缀的完整键，
+    // 其他目录（如 avatars/）的对象不属于附件，直接忽略。
+    const name = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+    if (!name || name.includes("/")) return [];
     let decoded = name;
     try {
       decoded = decodeURIComponent(name);
     } catch {
       decoded = name;
     }
-    return !active.has(name) && !active.has(decoded);
+    return !active.has(name) && !active.has(decoded) ? [name] : [];
   });
 }
 

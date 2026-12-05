@@ -23,16 +23,19 @@ test("#237-15 版务下架帖子或回复时在事务内同步关闭对应未处
     },
     async batch(statements) {
       executedBatches.push(statements);
-      const closeStmt = statements[2];
-      if (closeStmt && /UPDATE reports SET closed=1/.test(closeStmt.sql)) {
-        const [postId, replyFilter] = closeStmt.args;
+      // 同一事务内：[2] 为被关闭的举报逐条写入 report_hidden 流水，[3] 按流水关闭举报。
+      const eventStmt = statements[2];
+      const closeStmt = statements[3];
+      if (eventStmt && /report_hidden/.test(eventStmt.sql) && closeStmt && /UPDATE reports SET closed=1/.test(closeStmt.sql)) {
+        const scoped = /hidden_threads/.test(eventStmt.sql);
+        const [postId, replyFilter] = scoped ? eventStmt.args : [closeStmt.args[0], ""];
         for (const r of reports) {
           if (r.closed === 0 && r.post === postId && (replyFilter === "" || r.reply === replyFilter)) {
             r.closed = 1;
           }
         }
       }
-      return [{ results: [] }, { results: [{ id: "p-10" }] }, { results: [] }];
+      return [{ results: [] }, { results: [{ id: "p-10" }] }, { results: [] }, { results: [] }];
     },
   };
 
@@ -45,7 +48,7 @@ test("#237-15 版务下架帖子或回复时在事务内同步关闭对应未处
     { reason: "包含违规外链" }
   );
   assert.equal(postOutcome.decision, "hidden");
-  assert.equal(executedBatches[0].length, 3);
+  assert.equal(executedBatches[0].length, 4);
   assert.equal(reports[0].closed, 1);
   assert.equal(reports[1].closed, 1);
   assert.equal(reports[2].closed, 0);
