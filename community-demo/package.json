@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "preview": "npm run build && node dev/preview.mjs",
+    "build:preview": "node build.mjs --preview",
+    "preview": "npm run build:preview && node dev/preview.mjs",
     "test": "node --test test/*.test.mjs",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "mail:run": "node scripts/send-identity-mail.mjs"
   },
   "dependencies": {
     "postgres": "4.1.1",

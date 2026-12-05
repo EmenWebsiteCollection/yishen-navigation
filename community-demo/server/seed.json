@@ -48,6 +48,10 @@
     "discussion": {
       "label": "话题征集",
       "tone": "teal"
+    },
+    "activity": {
+      "label": "活动招募",
+      "tone": "blue"
     }
   },
   "circles": [

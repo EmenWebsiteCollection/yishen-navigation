@@ -20,6 +20,8 @@ export function createPostgresDatabase(sql) {
       bind: (...bindings) => prepare(query,bindings),
       execute,
       first: () => within(async transaction => (await execute(transaction))[0] ?? null),
+      // 与 dev/local-db.mjs 的适配器保持同样形状：identityQueue 用 .all() 取 {results}。
+      all: () => within(async transaction => ({results:await execute(transaction)})),
       run: () => within(async transaction => ({meta:{changes:(await execute(transaction)).count}})),
     };
   }

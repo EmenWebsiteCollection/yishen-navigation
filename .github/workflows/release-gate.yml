@@ -1,0 +1,95 @@
+name: Release gate
+
+# 发布门禁（#248）：被 deploy.yml / deploy-pages.yml 调用，不单独触发。
+# 只放行「main 上 push 触发、同一提交的 CI 已成功」的提交，并输出该提交 SHA，
+# 发布流程之后只检出这个 SHA，不再用 github.sha（workflow_run 下它是 main 当前 HEAD）。
+on:
+  workflow_call:
+    outputs:
+      sha:
+        description: 通过门禁的提交 SHA
+        value: ${{ jobs.gate.outputs.sha }}
+      ci_run_id:
+        description: 该提交对应的 CI 运行 ID
+        value: ${{ jobs.gate.outputs.ci_run_id }}
+      ci_run_url:
+        description: 该提交对应的 CI 运行链接
+        value: ${{ jobs.gate.outputs.ci_run_url }}
+      latest:
+        description: 该提交是否仍是 main 最新提交（否则跳过发布，避免旧提交覆盖新版本）
+        value: ${{ jobs.gate.outputs.latest }}
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+      ci_run_id: ${{ steps.check.outputs.ci_run_id }}
+      ci_run_url: ${{ steps.check.outputs.ci_run_url }}
+      latest: ${{ steps.check.outputs.latest }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DISPATCH_SHA: ${{ github.sha }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          case "$EVENT" in
+            workflow_run)
+              run_id="$WORKFLOW_RUN_ID"
+              ;;
+            workflow_dispatch)
+              # 手动入口同样受门禁约束：只能从 main 触发，且该提交必须已有成功的 CI
+              [ "$REF" = "refs/heads/main" ] || fail "手动发布只允许在 main 上触发（当前 $REF）"
+              run_id=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$DISPATCH_SHA&event=push&branch=main&per_page=1" \
+                --jq '.workflow_runs[0].id // empty')
+              [ -n "$run_id" ] || fail "提交 $DISPATCH_SHA 没有 main push 触发的 CI 运行"
+              ;;
+            *)
+              fail "不支持的触发方式：$EVENT"
+              ;;
+          esac
+
+          # 不信任事件载荷，统一按运行 ID 重新读取 CI 结果
+          IFS=$'\t' read -r sha event branch head_repo path status conclusion url < <(
+            gh api "repos/$REPO/actions/runs/$run_id" \
+              --jq '[.head_sha, .event, .head_branch, .head_repository.full_name, .path, .status, .conclusion, .html_url] | @tsv'
+          )
+
+          [ "$path" = ".github/workflows/ci.yml" ] || fail "运行 $run_id 不是 CI 工作流（$path）"
+          [ "$event" = "push" ] || fail "CI 运行由 $event 触发，只接受 main 的 push"
+          [ "$branch" = "main" ] || fail "CI 运行分支是 $branch，只接受 main"
+          [ "$head_repo" = "$REPO" ] || fail "CI 运行来自 $head_repo，不是本仓库"
+          [ "$status" = "completed" ] || fail "CI 尚未完成（$status）"
+          [ "$conclusion" = "success" ] || fail "CI 结论为 $conclusion，禁止发布：$url"
+
+          main_sha=$(gh api "repos/$REPO/commits/main" --jq '.sha')
+          latest=true
+          if [ "$sha" != "$main_sha" ]; then
+            latest=false
+            echo "::notice::提交 $sha 已不是 main 最新提交（$main_sha），跳过发布，由最新提交的 CI 触发发布"
+          fi
+
+          {
+            echo "sha=$sha"
+            echo "ci_run_id=$run_id"
+            echo "ci_run_url=$url"
+            echo "latest=$latest"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### 发布门禁"
+            echo "- 触发方式: \`$EVENT\`"
+            echo "- Commit: \`$sha\`"
+            echo "- CI: [$run_id]($url) → \`$conclusion\`"
+            echo "- 是否 main 最新: \`$latest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
