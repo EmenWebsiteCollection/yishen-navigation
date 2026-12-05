@@ -1,4 +1,5 @@
 import { reportReasons } from "../shared/content.js";
+import { discardAttachment } from "./attachments.js";
 import { requireMember, requireReviewer } from "./membership.js";
 import { priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
 import { parseStoredJson, Problem, publicReplies, readCursor, textField } from "./storage.js";
@@ -58,14 +59,15 @@ export async function reviewQueue(db, actor, { kind = null, rawCursor = null } =
   return result;
 }
 
-async function changeDecision(db, actor, table, predicate, keys, decision, reason) {
+async function changeDecision(db, actor, table, predicate, keys, decision, reason, { clearAttachment = false } = {}) {
   const date = new Date().toISOString();
+  const attachmentClause = clearAttachment ? ",attachment=NULL" : "";
   // 处置与流水使用同一个条件和事务。重试或他人已处理时不会写入重复流水。
   const [, result] = await db.batch([
     db.prepare(`${publicReplies} INSERT INTO moderation_events(id,target,actor,action,reason,date)
       SELECT ?,id,?,?,?,? FROM ${table} WHERE ${predicate}`)
       .bind(crypto.randomUUID(),actor.id,decision,reason,date,...keys),
-    db.prepare(`${publicReplies} UPDATE ${table} SET decision=?,reason=?,reviewed=1,
+    db.prepare(`${publicReplies} UPDATE ${table} SET decision=?,reason=?,reviewed=1${attachmentClause},
       published=CASE WHEN ?='allow' THEN ? ELSE published END
       WHERE ${predicate} RETURNING id`).bind(decision,reason,decision,date,...keys),
   ]);
@@ -83,7 +85,7 @@ export async function reviewItem(db, actor, id, data) {
     "id=? AND decision='review' AND owner IS DISTINCT FROM ?" + guard,[id,actor.id],data.verdict,reason);
 }
 
-export async function handleContent(db, actor, post, action, data) {
+export async function handleContent(db, actor, post, action, data, store = null) {
   if (action === "hide") requireReviewer(actor);
   if (action === "report") await requireMember(db,actor);
   const reply = data.replyId == null || data.replyId === "" ? "" : textField(data,"replyId",128);
@@ -92,8 +94,10 @@ export async function handleContent(db, actor, post, action, data) {
   const keys = reply ? [reply,post] : [post];
   const visibility = reply ? "id IN (SELECT id FROM public_replies)" : "decision='allow'";
   if (action === "withdraw") {
-    return changeDecision(db,actor,table,match + " AND owner=? AND decision IN ('allow','review','revise')",
-      [...keys,actor.id],"withdrawn","作者已撤回。");
+    const outcome = await changeDecision(db,actor,table,match + " AND owner=? AND decision IN ('allow','review','revise')",
+      [...keys,actor.id],"withdrawn","作者已撤回。",{ clearAttachment: true });
+    if (store) await discardAttachment(store, reply || post);
+    return outcome;
   }
   if (action === "hide") {
     const reason = textField(data,"reason",180);
