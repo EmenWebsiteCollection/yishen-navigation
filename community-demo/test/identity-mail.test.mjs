@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { createPostgresDatabase } from "../server/postgres-db.js";
 import { identityMailSender } from "../server/identity-mail-delivery.mjs";
-import { runIdentityMail, requeueIdentityMail, retryIdentityMail, viewIdentityMail } from "../server/identity-mail-queue.js";
+import { runIdentityMail, requeueIdentityMail, retryIdentityMail, setMailPreference, viewIdentityMail, viewMailPreference } from "../server/identity-mail-queue.js";
 import { memberKey } from "../server/membership.js";
 
 const applicant="00000000-0000-4000-8000-000000000001";
@@ -21,11 +21,12 @@ test("事务邮件使用经验证的当前地址，审批和重试复用同一�
     CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,email_confirmed_at timestamptz,is_anonymous boolean);
     CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit integer);
     CREATE TABLE storage.objects(name text,bucket_id text);`);
-  for (const migration of ["20261129000100_community_pilot.sql","20261203000100_community_identity.sql","20261204000200_community_identity_mail.sql"]) {
+  for (const migration of ["20261129000100_community_pilot.sql","20261203000100_community_identity.sql","20261204000200_community_identity_mail.sql","20261205000100_community_mail_preferences.sql"]) {
     await pg.exec(await readFile(new URL("../../supabase/migrations/"+migration,import.meta.url),"utf8"));
   }
   // 迁移幂等：重跑事务邮件迁移不应报错（建表/索引/函数/触发器/策略都带 IF NOT EXISTS 或 IF EXISTS）。
   await pg.exec(await readFile(new URL("../../supabase/migrations/20261204000200_community_identity_mail.sql",import.meta.url),"utf8"));
+  await pg.exec(await readFile(new URL("../../supabase/migrations/20261205000100_community_mail_preferences.sql",import.meta.url),"utf8"));
   await pg.query("INSERT INTO auth.users VALUES ($1,'applicant@test.invalid',NULL,false),($2,'reviewer@test.invalid',now(),false)",[applicant,reviewer]);
   await pg.exec("SET ROLE authenticated");
   await assert.rejects(pg.query("SELECT * FROM yimen_community.identity_mail_deliveries"),{code:"42501"});
@@ -107,4 +108,22 @@ test("事务邮件使用经验证的当前地址，审批和重试复用同一�
   await runIdentityMail(db,env,send);
   const recovered=(await viewIdentityMail(db,actor,id)).items.find(item=>item.id===uncertain.id);
   assert.deepEqual([recovered.state,recovered.attempts],["submitted",1]);
+  // 可选提醒开关：关闭后不再给审核员发「有申请待审核」提醒；补交/批准属于事务性邮件，照常发送。
+  assert.deepEqual(await viewMailPreference(db,actor),{reminders:true});
+  await assert.rejects(setMailPreference(db,actor,{reminders:"off"}),{status:400});
+  assert.deepEqual(await setMailPreference(db,actor,{reminders:false}),{reminders:false});
+  assert.deepEqual(await viewMailPreference(db,actor),{reminders:false});
+  const before=outbound.length;
+  await update("pending","pref-off");
+  await runIdentityMail(db,env,send);
+  assert.equal(outbound.length,before);
+  await update("changes","pref-off-changes");
+  await runIdentityMail(db,env,send);
+  assert.equal(outbound.length,before+1);
+  assert.equal(outbound.at(-1).get("ToAddress"),"updated@test.invalid");
+  assert.equal((await setMailPreference(db,actor,{reminders:true})).reminders,true);
+  await update("pending","pref-on");
+  await runIdentityMail(db,env,send);
+  assert.equal(outbound.length,before+2);
+  assert.equal(outbound.at(-1).get("ToAddress"),"reviewer@test.invalid");
 });

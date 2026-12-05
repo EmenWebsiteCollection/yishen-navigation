@@ -83,6 +83,14 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 
 `npm run mail:run` 在一批内有发信服务明确拒绝（failed）或发送结果不明（unknown）时返回非零退出码，并打印未确认送达的条数，定时任务据此告警。没有待发事件时脚本只打印 0 条并正常退出。
 
+#### 可选提醒开关
+
+审核员可在「事务邮件」面板里关闭「有身份申请待审核」的提醒邮件。开关按收件人记在 `identity_mail_preferences`（迁移 [20261205000100_community_mail_preferences](../supabase/migrations/20261205000100_community_mail_preferences.sql)），没有记录时按开启处理，接口是 `GET /api/community/profile/mail` 与 `POST /api/community/profile/mail`。
+
+- 只影响**可选提醒**（审核待办邮件）；「要求补交」「批准通知」属于事务性结果通知，不受开关影响，仍在触发时发送。
+- 关闭期间产生的事件照常展开，但不会给该收件人生成待办邮件；重新开启后从下一封新事件开始恢复，历史待办不补发。
+- 每个收件人只能改自己的开关，审核员之间互不影响。
+
 #### 2 天窗口与补发
 
 待发事件只在创建后的 **2 天窗口**内展开为投递记录，取收件地址的 `identity_mail_address()` 也只接受 2 天内的事件。定时任务停摆超过 2 天时，超期事件会被静默跳过：不报错，也不补发。排障顺序是：

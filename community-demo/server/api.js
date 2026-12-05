@@ -5,7 +5,7 @@ import { checkTopicPublication, closeTopicRound, openTopicRound, readTopicBoard,
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
-import { identityMailEnabled, requeueIdentityMail, retryIdentityMail, viewIdentityMail } from "./identity-mail-queue.js";
+import { identityMailEnabled, requeueIdentityMail, retryIdentityMail, setMailPreference, viewIdentityMail, viewMailPreference } from "./identity-mail-queue.js";
 import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { addPublicWorkLinks, publicationResource, publicNavigationWorks } from "./navigation-works.js";
@@ -350,6 +350,13 @@ export async function api(request,env) {
       if (usesNavigation) data.navigationOtpUrl=navigationOtpUrl(env);
       return withNavigationCookies(json(await addPublicWorkLinks(env,data)),session?.cookies ?? []);
     }
+    // 可选提醒邮件开关：只影响审核待办提醒，身份审核结果类邮件照常发送。
+    if (request.method==="GET" && path===root+"/profile/mail") {
+      if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
+      if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
+      await requireMember(db,actor);
+      return json(await viewMailPreference(db,actor));
+    }
     const identityPath=root+"/identity";
     if (path===identityPath || path.startsWith(identityPath+"/")) {
       if (!groups.length) throw new Problem(404,"身份核验暂未开放。");
@@ -487,7 +494,7 @@ export async function api(request,env) {
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
     const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
-    if (!review && !report && !match && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
+    if (!review && !report && !match && !["posts","verify","invite","circles","profile","profile/mail"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
     const publishing=path===root+"/posts" || match?.[2]==="replies";
@@ -507,6 +514,10 @@ export async function api(request,env) {
     // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
     const moderating = ["hide","restore"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
     if (!withFile && !moderating) await requireMember(db,actor);
+    if (path===root+"/profile/mail") {
+      if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
+      return json(await setMailPreference(db,actor,data));
+    }
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
     if (publishing) {

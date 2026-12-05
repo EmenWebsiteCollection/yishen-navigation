@@ -20,7 +20,9 @@ export function IdentityMailButton({ item }) {
 
 function IdentityMailStatus({ item, request, close }) {
   const path="/api/community/identity/applications/"+encodeURIComponent(item.id)+"/mail";
+  const mailPath="/api/community/profile/mail";
   const [data,setData]=useState(null);
+  const [preference,setPreference]=useState(null);
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const [refresh,reload]=useState(0);
@@ -31,6 +33,20 @@ function IdentityMailStatus({ item, request, close }) {
     }).catch(cause=>{if (!controller.signal.aborted) setError(cause.message);});
     return ()=>controller.abort();
   },[path,request,refresh]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    request(mailPath,undefined,controller.signal).then(result=>{
+      if (!controller.signal.aborted) setPreference(result);
+    }).catch(()=>{ /* 设置读不到不影响查看邮件记录。 */ });
+    return ()=>controller.abort();
+  },[mailPath,request]);
+
+  async function toggleReminders() {
+    setBusy(true);setError("");
+    try {setPreference(await request(mailPath,{reminders:!preference.reminders}));}
+    catch (cause) {setError(cause.message);}
+    finally {setBusy(false);}
+  }
 
   async function retry(deliveryId) {
     setBusy(true);setError("");
@@ -48,6 +64,11 @@ function IdentityMailStatus({ item, request, close }) {
 
   return <Dialog title="事务邮件记录" close={close} busy={busy}>
     <p>{item.groupName} · {item.groupNickname}</p>
+    {preference && <article className="ym-co-queue-item">
+      <strong>审核待办邮件提醒 · {preference.reminders ? "已开启" : "已关闭"}</strong>
+      <p className="ym-co-muted">关闭后不再接收「有身份申请待审核」的提醒邮件；补交要求与批准通知属于事务性邮件，仍会照常发送。</p>
+      <Button disabled={busy} onClick={toggleReminders}>{preference.reminders ? "关闭提醒邮件" : "开启提醒邮件"}</Button>
+    </article>}
     {!data && !error && <p role="status">正在读取邮件记录…</p>}
     {data?.events.some(event=>event.waiting) && <p role="status">本次通知等待发信任务处理。</p>}
     {data?.items.map(delivery=><article className="ym-co-queue-item" key={delivery.id}>

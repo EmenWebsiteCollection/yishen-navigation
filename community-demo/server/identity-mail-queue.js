@@ -12,6 +12,14 @@ async function reviewerKeys(env) {
 
 const currentApplication = "a.id=e.application_id AND a.revision=e.revision AND a.status=e.kind";
 
+// 「可选提醒」与「事务性通知」分开：审核待办提醒由收件人自己开关，补交/批准结果不受开关影响。
+async function reminderRecipients(db, reviewers) {
+  const [{results}]=await db.batch([db.prepare(
+    "SELECT recipient FROM yimen_community.identity_mail_preferences WHERE reminders=false").bind()]);
+  const off=new Set(results.map(row=>row.recipient));
+  return new Set([...reviewers].filter(key=>!off.has(key)));
+}
+
 async function expandEvents(db, reviewers) {
   const [{results}]=await db.batch([db.prepare(`SELECT e.revision,e.kind,a.owner
     FROM identity_mail_events e LEFT JOIN identity_applications a ON ${currentApplication}
@@ -40,15 +48,17 @@ async function claimDelivery(db) {
 export async function runIdentityMail(db, env, send) {
   if (!identityMailEnabled(env)) return {enabled:false,processed:0,failed:0,unknown:0};
   const reviewers=await reviewerKeys(env);
+  // 关掉提醒的审核员不再生成待办邮件；结果类邮件仍按事件发送。
+  const reminded=await reminderRecipients(db,reviewers);
   await db.prepare(`UPDATE identity_mail_deliveries SET state='unknown',updated_at=now()
     WHERE state='sending' AND updated_at<now()-interval '2 minutes'`).run();
-  await expandEvents(db,reviewers);
+  await expandEvents(db,reminded);
   const groups=new Map();
   let processed=0, failed=0, unknown=0;
   for (;processed<8;processed++) {
     const delivery=await claimDelivery(db);
     if (!delivery) break;
-    const allowed=delivery.kind!=="pending" || reviewers.has(delivery.recipient);
+    const allowed=delivery.kind!=="pending" || (reviewers.has(delivery.recipient) && reminded.has(delivery.recipient));
     const address=allowed ? await db.prepare("SELECT yimen_community.identity_mail_address(?) AS email").bind(delivery.id).first() : null;
     if (!address?.email) {
       await updateDeliveries(db,[delivery],"skipped");
@@ -118,4 +128,21 @@ export async function requeueIdentityMail(db, actor, applicationId, data) {
     ) RETURNING id`).bind(delivery,applicationId).first();
   if (!requeued) throw new Problem(409,"只有「待核对发信结果」且仍在 2 天窗口内的记录可以核对后重排。");
   return viewIdentityMail(db,actor,applicationId);
+}
+
+// 收件人自己的开关：只影响「可选提醒」（审核待办邮件），身份审核结果类邮件不受影响。
+// 没有记录时按开启处理，与迁移前的行为一致。
+export async function viewMailPreference(db, actor) {
+  const row=await db.prepare("SELECT reminders FROM yimen_community.identity_mail_preferences WHERE recipient=?")
+    .bind(actor.id).first();
+  return {reminders:row ? row.reminders !== false : true};
+}
+
+export async function setMailPreference(db, actor, data) {
+  const reminders=data?.reminders;
+  if (typeof reminders!=="boolean") throw new Problem(400,"请说明是否接收提醒邮件。");
+  await db.prepare(`INSERT INTO yimen_community.identity_mail_preferences(recipient,reminders,updated_at)
+    VALUES(?,?,now()) ON CONFLICT(recipient) DO UPDATE SET reminders=excluded.reminders,updated_at=now()`)
+    .bind(actor.id,reminders).run();
+  return {reminders};
 }
