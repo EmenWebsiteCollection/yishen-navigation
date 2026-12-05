@@ -64,3 +64,4 @@ macOS 和 Linux 用 `YIMEN_PREVIEW_ACCOUNTS=1 npm run preview` 启动。
 启用跨站 7 位 UID 和加入代码时，按[账号编号发布与回退](../docs/account-numbers.md)执行增量迁移并设置两站功能开关。
 
 作品讨论入口需要两端配置。导航构建设置 `VITE_COMMUNITY_URL` 为论坛 HTTPS 首页，论坛服务端设置 `COMMUNITY_NAVIGATION_URL` 为对应导航 HTTPS 首页。联调时两个服务使用同一套独立测试项目。论坛仅读取当前仍公开的导航作品，成员可以从 `/?work=<作品编号>` 发帖并返回原作。
+测试站的数据库、私有附件与应用版本恢复见[依门社区备份、恢复与回滚](docs/恢复与回滚演练.md)。
