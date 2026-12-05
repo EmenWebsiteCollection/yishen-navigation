@@ -336,7 +336,8 @@ export async function api(request,env) {
       const access = actor && await membership(db,actor);
       if (access && !usesNavigation) await ready(db,examples);
       const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
-      const data=await snapshot(db,actor,access,authMode);
+      const data=await snapshot(db,actor,access,authMode,undefined,{compact:new URL(request.url).searchParams.get("compact")==="1"});
+      if (access) data.feedQueryAvailable=true;
       data.canManageTopics=Boolean(access && actor.pilotMentor);
       if (actor && !session?.user?.is_anonymous && groups.length) data.identityGroups=groups;
       if (actor && accountNumbersEnabled(env) && !session?.user?.is_anonymous) {
