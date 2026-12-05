@@ -18,6 +18,7 @@
 -- ---------- avatars 桶 ----------
 drop policy if exists "avatars_public_read" on storage.objects;
 drop policy if exists "avatars_list_own" on storage.objects;
+drop policy if exists "avatars_select_own" on storage.objects;
 create policy "avatars_select_own" on storage.objects
   for select using (
     bucket_id = 'avatars'
@@ -31,6 +32,7 @@ create policy "avatars_select_own" on storage.objects
 -- ---------- covers 桶 ----------
 drop policy if exists "covers_public_read" on storage.objects;
 drop policy if exists "covers_list_own" on storage.objects;
+drop policy if exists "covers_select_own" on storage.objects;
 create policy "covers_select_own" on storage.objects
   for select using (
     bucket_id = 'covers'
@@ -45,6 +47,7 @@ create policy "covers_select_own" on storage.objects
 drop policy if exists "screenshots_list_own" on storage.objects;
 -- 保留现有 storage_images_public_read（公开读 screenshots 是设计）
 drop policy if exists "screenshots_select_own" on storage.objects;
+drop policy if exists "screenshots_select_own" on storage.objects;
 create policy "screenshots_select_own" on storage.objects
   for select using (
     bucket_id = 'screenshots'
@@ -57,6 +60,7 @@ create policy "screenshots_select_own" on storage.objects
 
 -- ---------- work_media 桶（同 screenshots） ----------
 drop policy if exists "work_media_list_own" on storage.objects;
+drop policy if exists "work_media_select_own" on storage.objects;
 drop policy if exists "work_media_select_own" on storage.objects;
 create policy "work_media_select_own" on storage.objects
   for select using (

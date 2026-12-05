@@ -1,7 +1,7 @@
 // src/pages/IdeaDetailPage.jsx
 // Issue #12 想法详情：投票 / 关注 / 评论树 / 进展时间线 / 状态管理 / 孵化闭环 / 管理员合并
 import React, { useEffect, useState, useCallback } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { isAdmin as isAdminRpc } from '../services/works.js';
 import { IdeaStatusBadge } from '../components/IdeaStatusBadge.jsx';

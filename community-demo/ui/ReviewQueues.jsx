@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { reportReasons } from "../shared/content.js";
 import { Badge, Button, Dialog, FormStatus, PolicyContext, StatePanel } from "./CommunityUI.jsx";
+import { errorMessage } from "./error-message.js";
 
 function QueueFilter({ query, change, count, cursor }) {
   return <>
@@ -24,7 +25,7 @@ function QueueMore({ cursor, load, refreshing }) {
     setBusy(true);
     setError(null);
     try { await load(cursor); }
-    catch (cause) { setError({cursor,message:cause.message}); }
+    catch (cause) { setError({cursor,message:errorMessage(cause)}); }
     finally { setBusy(false); }
   }
   return <div className="ym-co-form">
@@ -75,7 +76,7 @@ function ReviewDecision({ item, review }) {
     setBusy(true);
     setError("");
     try { await review(item.id, { verdict, reason }); }
-    catch (cause) { setError(cause.message); }
+    catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
   return <div className="ym-co-review-decision">
@@ -112,7 +113,7 @@ export function ReportsQueue({ items, dismiss, hide, cursor, load, refreshing })
       setMessage(failed.length ? "" : summary);
       setError(failed.length ? summary + failed.length + " 条未处理：" + failed[0].message : "");
       setConfirmation([]);
-    } catch (cause) { setError(cause.message); }
+    } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
   return <section className="ym-review-workspace" aria-labelledby="ym-review-reports-title">
@@ -168,7 +169,7 @@ export function ProcessedReports({ items, restore, dismiss, cursor, load, refres
     try {
       const {failed} = await dismiss([id]);
       if (failed.length) setError(failed[0].message);
-    } catch (cause) { setError(cause.message); }
+    } catch (cause) { setError(errorMessage(cause)); }
     finally {setBusy(false);}
   }
   return <section className="ym-review-workspace" aria-labelledby="ym-review-processed-title">

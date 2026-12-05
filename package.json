@@ -9,6 +9,7 @@
     "build:pages": "VITE_BASE=/yishen-navigation/ vite build && node scripts/copy-chunk-manifest.mjs && node scripts/postbuild-pages.mjs",
     "preview": "vite preview",
     "test": "node --test src/services/*.test.js shared/*.test.js",
+    "check:undefined": "node scripts/check-undefined.mjs",
     "mcp:smoke": "node scripts/mcp-smoke.mjs",
     "worker:dev": "npx wrangler dev",
     "worker:deploy": "npx wrangler deploy",
@@ -20,7 +21,7 @@
     "jszip": "^3.10.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.26.1",
+    "react-router": "^7.18.7",
     "zod": "^4.6.6"
   },
   "devDependencies": {

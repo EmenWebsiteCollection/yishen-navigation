@@ -9,6 +9,7 @@ import { ResourceLink } from "./PilotDialogs.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
 import { pageUrl } from "./pageUrl.js";
 import { QuestionSuggestions } from "./QuestionSuggestions.jsx";
+import { errorMessage } from "./error-message.js";
 
 const sections = [
   { id: "all", label: "社区首页", icon: "⌂", description: "聊选课、升学、科研和就业中的亲身经历。" },
@@ -430,7 +431,7 @@ function PostResults({ listKey, posts, renderCard, older }) {
       await older();
       rememberLimit(limit + postsPerPage);
     } catch (err) {
-      setOlderError(err.message);
+      setOlderError(errorMessage(err));
     } finally {
       setLoadingOlder(false);
     }
@@ -459,7 +460,7 @@ export function WorkDiscussion({ id, request, onPost, onCompose }) {
     const controller = new AbortController();
     request("/api/community/works/"+encodeURIComponent(id),undefined,controller.signal)
       .then(value => { if (!controller.signal.aborted) setResult(value); })
-      .catch(cause => { if (!controller.signal.aborted) setError(cause.message); });
+      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
   },[id,attempt,request]);
   if (!result) return <main><StatePanel heading="h1" title={error ? "暂时无法查看作品讨论" : "正在加载作品讨论…"}
@@ -498,7 +499,8 @@ export function ComposeDialog({ state, view, postType, initial, work, editing = 
   const defaultType = fixedType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
     ?? (view === "knowledge" ? "experience" : "question");
   const draftKey = editing ? ["ym-co-edit",state.user.id,initial.id].join(":") :
-    ["ym-co-draft", state.user.id, state.role, view, initial?.id || work?.id || postType || ""].join(":");
+    ["ym-co-draft", state.user.id, state.role, view,
+      topicPublication?.topicRound || topicPublication?.answersTopic || initial?.id || work?.id || postType || ""].join(":");
   const editBase = editing ? JSON.stringify([initial.title,initial.body,initial.policy]) : null;
   const policyBlank = { school:"", department:"", cohort:"", source:"" };
   const [fields, setFields] = useState(() => {
@@ -566,16 +568,17 @@ export function ComposeDialog({ state, view, postType, initial, work, editing = 
       await onSubmit(publication,token,file);
       try { sessionStorage.removeItem(draftKey); } catch { /* 草稿存储不可用。 */ }
     } catch (err) {
-      setError(err.message || "暂时无法发布，请重试。");
+      setError(errorMessage(err));
     } finally {
       submitting.current = false;
       setPending(false);
     }
   }
 
-  const heading = editing ? "编辑帖子" : initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
+  const heading = editing ? "编辑帖子" : topicPublication?.answersTopic ? "发布答疑" : topicPublication?.topicRound ? "提交议题"
+    : initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
   return <Dialog title={heading} close={onClose} busy={pending}>
-    <p className="ym-co-muted">{editing ? "保存后继续使用原帖链接，现有回复和附件会保留。" : "发布后试点成员可见。"}</p>
+    <p className="ym-co-muted">{editing ? "保存后继续使用原帖链接，现有回复和附件会保留。" : topicPublication?.caption || "发布后试点成员可见。"}</p>
     {work && <p className="ym-co-muted">关联导航作品 {work.name}</p>}
     <form className="ym-co-form" onSubmit={publish} aria-busy={pending}>
       {!fixedType && <label>内容类型<select name="type" value={fields.type} onChange={change} disabled={pending}>
