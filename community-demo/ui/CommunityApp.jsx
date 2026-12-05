@@ -12,6 +12,7 @@ import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { pageTitle } from './document-title.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
+import { Notifications } from './Notifications.jsx';
 import { TopicBoard, TopicThread } from './TopicCollection.jsx';
 import { ActivityBoard, ActivityRegistration } from './Activities.jsx';
 import { RelatedResourcePosts, ServerFeed } from './ServerFeed.jsx';
