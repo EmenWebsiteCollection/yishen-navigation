@@ -6,6 +6,7 @@ import { formatJoinCode, formatUid, invitationTarget } from "../../shared/accoun
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { PendingQueue, ProcessedReports, ReportsQueue } from "./ReviewQueues.jsx";
 import { IdentityReviewQueue } from "./IdentityApplications.jsx";
+import { IdentityMailRequest } from "./IdentityMailStatus.jsx";
 import { ServerRepliesToMe } from "./ServerFeed.jsx";
 import { BatchInvitations } from "./BatchInvitations.jsx";
 import { errorMessage } from "./error-message.js";

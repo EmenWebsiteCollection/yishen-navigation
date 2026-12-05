@@ -21,6 +21,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Check undefined identifiers
+        run: node scripts/check-undefined.mjs
       - name: Build
         run: npm run build:pages
       - name: Test

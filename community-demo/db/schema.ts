@@ -57,6 +57,13 @@ export const replies = sqliteTable("replies", {
   index("reply_visibility").on(table.post, table.parent, table.decision),
 ]);
 
+// #305 回答「有用」：一人对一条回答最多一票，取消即删除。计数只统计仍公开的回答。
+export const answerHelpful = sqliteTable("answer_helpful", {
+  reply: text("reply").notNull().references(() => replies.id),
+  owner: text("owner").notNull(),
+  createdAt: text("created_at").notNull(),
+}, table => [primaryKey({columns: [table.reply, table.owner]})]);
+
 export const saves = sqliteTable("saves", {
   owner: text("owner").notNull(),
   post: text("post").notNull().references(() => posts.id),

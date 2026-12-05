@@ -12,7 +12,8 @@ import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { pageTitle } from './document-title.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
-import { TopicBoard } from './TopicCollection.jsx';
+import { Notifications } from './Notifications.jsx';
+import { TopicBoard, TopicThread } from './TopicCollection.jsx';
 import { ActivityBoard, ActivityRegistration } from './Activities.jsx';
 import { RelatedResourcePosts, ServerFeed } from './ServerFeed.jsx';
 import { communityWorkId } from '../../shared/community-work.js';
@@ -550,6 +551,10 @@ function App() {
     await sync();
     invalidateFeed();
   }
+  async function markHelpful(replyId,helpful) {
+    await request('/api/community/posts/'+current.id+'/replies/'+encodeURIComponent(replyId)+'/helpful',{helpful});
+    await sync();
+  }
   async function lock(locked) {
     await request('/api/community/posts/'+current.id+'/lock',{locked});
     await sync();
@@ -722,7 +727,10 @@ function App() {
       uploadAvatar={image => saveProfile('/api/community/profile/avatar',image)}/>;
 
     if (current) return <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
-      onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onLock={lock}
+      onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onHelpful={markHelpful} onLock={lock}
+      topicPanel={admitted && ['discussion','letter'].includes(current.type) &&
+        <TopicThread key={current.id} postId={current.id} request={request} canManage={state.canManageTopics}
+          compose={compose} openPost={openPost}/>}
       onContent={contentAction} onEdit={post => setOverlay({kind:'compose',initial:post,editing:true})}
       onVerify={openVerification} onProfile={openProfile}
       onLogin={target => signIn({kind:'reply',target})}

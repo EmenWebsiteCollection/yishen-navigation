@@ -195,14 +195,20 @@ export async function linkedWorkPosts(db,actor,resource) {
 export async function loadPosts(db, actor, ids) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
-  const [{results:posts},{results:replies}] = await db.batch([
+  const [{results:posts},{results:replies},{results:helpful}] = await db.batch([
     db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.locked,p.pinned,p.attachment
       FROM posts p LEFT JOIN community_profiles a ON a.owner=p.owner
       WHERE p.decision='allow' AND p.id IN (${marks})`).bind(...ids),
     db.prepare(`${publicReplies} SELECT ${visibleFields("r")},r.post,r.parent,r.attachment
       FROM replies r LEFT JOIN community_profiles a ON a.owner=r.owner
       WHERE r.id IN (SELECT id FROM public_replies) AND r.post IN (${marks}) ORDER BY r.date,r.id`).bind(...ids),
+    // #305 首层回答的「有用」数和本人是否已点。撤回或下架的回答不计入。
+    db.prepare(`SELECT h.reply,COUNT(*) AS count,MAX(CASE WHEN h.owner=? THEN 1 ELSE 0 END) AS mine
+      FROM answer_helpful h JOIN replies r ON r.id=h.reply JOIN posts p ON p.id=r.post
+      WHERE r.post IN (${marks}) AND r.parent IS NULL AND r.decision='allow' AND p.decision='allow'
+      GROUP BY h.reply`).bind(actor?.id ?? "",...ids),
   ]);
+  const votes = new Map(helpful.map(row=>[row.reply,row]));
   const byId = new Map(), answerIds = new Set();
   const now = Date.now(), cutoff = now - 7 * 86400000;
   const participants = new Map();
@@ -220,7 +226,12 @@ export async function loadPosts(db, actor, ids) {
       if (!participants.has(post.id)) participants.set(post.id,new Set());
       participants.get(post.id).add(reply.owner ?? "seed:"+reply.author);
     }
-    if (!reply.parent) answerIds.add(reply.id);
+    if (!reply.parent) {
+      answerIds.add(reply.id);
+      const vote = votes.get(reply.id);
+      reply.helpfulCount = Number(vote?.count ?? 0);
+      reply.markedHelpful = Number(vote?.mine ?? 0) === 1;
+    }
     delete reply.post;
     reply.attachment=parseStoredJson(reply.attachment);
     post.replies.push(publicItem(reply,actor));
