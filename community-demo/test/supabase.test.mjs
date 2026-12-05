@@ -18,6 +18,7 @@ const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_sh
 const topicsMigration = new URL("../../supabase/migrations/20261204000100_community_topics.sql",import.meta.url);
 const activityMigration = new URL("../../supabase/migrations/20261204000300_community_activity_registrations.sql",import.meta.url);
 const mailMigration = new URL("../../supabase/migrations/20261204000200_community_identity_mail.sql",import.meta.url);
+const mailPreferenceMigration = new URL("../../supabase/migrations/20261205000100_community_mail_preferences.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
@@ -129,6 +130,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(identityMigration,"utf8"));
   await pg.exec(await readFile(topicsMigration,"utf8"));
   await pg.exec(await readFile(mailMigration,"utf8"));
+  await pg.exec(await readFile(mailPreferenceMigration,"utf8"));
   await pg.exec(await readFile(activityMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
@@ -320,6 +322,17 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   env.COMMUNITY_IDENTITY_MAIL_ENABLED="1";
   assert.equal((await request(mail,{cookies:writer})).status,403);
   assert.equal((await (await request(mail,{cookies:operator})).json()).events[0].kind,"pending");
+  // 邮件偏好开关：本人可读写；非布尔值 400；未登录 401。
+  // 前面的用例已用掉不少写操作配额，先清掉限频窗口，避免这里被 429 干扰。
+  await pg.exec("RESET ROLE; DELETE FROM yimen_community.limits; SET ROLE yimen_community_runtime");
+  const mailPreference = root+"/profile/mail";
+  assert.equal((await request(mailPreference,{})).status,401);
+  assert.equal((await (await request(mailPreference,{cookies:operator})).json()).reminders,true);
+  const disabledMail = await request(mailPreference,{cookies:operator,data:{reminders:false}});
+  assert.equal(disabledMail.status,200);
+  assert.equal((await disabledMail.json()).reminders,false);
+  assert.equal((await (await request(mailPreference,{cookies:operator})).json()).reminders,false);
+  assert.equal((await request(mailPreference,{cookies:operator,data:{reminders:"off"}})).status,400);
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:writer})).status,404);
   // 审核台队列走 .all()：确认 Postgres 适配器与本地适配器形状一致（此前只有 first/run/batch，正式后端会 TypeError）。
   assert.equal((await request(identity+"/queue",{cookies:writer})).status,403);
