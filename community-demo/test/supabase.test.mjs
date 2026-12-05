@@ -295,6 +295,10 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const submitted = await request(identity,{cookies:applicant,body:proof});
   assert.equal(submitted.status,200,JSON.stringify(await submitted.clone().json()));
   const {application} = await submitted.json();
+  const inbox=root+"/notifications";
+  const reviewNotice=(await (await request(inbox,{cookies:operator})).json()).pending;
+  assert.equal(reviewNotice[0].path,"/review?identity="+application.id);
+  assert.deepEqual((await (await request(inbox,{cookies:writer})).json()).pending,[]);
   const reviewIdentity = identity+"/applications/"+application.id;
   const mail = reviewIdentity+"/mail";
   assert.equal((await request(mail,{cookies:operator})).status,404);
@@ -311,6 +315,8 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   const redispatch=await request(reviewIdentity,{cookies:operator,data:{action:"retry-invite",revision:approvalData.application.revision}});
   assert.equal(redispatch.status,200,JSON.stringify(await redispatch.clone().json()));
   assert.equal((await redispatch.json()).delivery.history.filter(event=>event.action==="identity_invite_renewed").length,1);
+  assert.deepEqual((await (await request(inbox,{cookies:operator})).json()).pending,[]);
+  assert.deepEqual((await (await request(inbox,{cookies:applicant})).json()).notices.map(item=>item.path),["/join"]);
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:operator})).status,404);
   const queuedMail=(await (await request(mail,{cookies:operator})).json()).events;
   assert.deepEqual(queuedMail,[{kind:"approved",waiting:true}]);

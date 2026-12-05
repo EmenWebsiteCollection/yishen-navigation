@@ -1,6 +1,7 @@
 import { attachmentLimit, safeWebUrl } from "../shared/content.js";
 import { feedHighlights, incomingReplies, readFeed } from "./feed.js";
 import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
+import { identityNotifications } from "./identity-notifications.js";
 import { checkTopicPublication, closeTopicRound, openTopicRound, readTopicBoard, readTopicThread, selectTopic, supportTopic } from "./topics.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
@@ -350,12 +351,10 @@ export async function api(request,env) {
       if (usesNavigation) data.navigationOtpUrl=navigationOtpUrl(env);
       return withNavigationCookies(json(await addPublicWorkLinks(env,data)),session?.cookies ?? []);
     }
-    // 可选提醒邮件开关：只影响审核待办提醒，身份审核结果类邮件照常发送。
-    if (request.method==="GET" && path===root+"/profile/mail") {
-      if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
+    if (request.method==="GET" && path===root+"/notifications") {
+      if (!groups.length) throw new Problem(404,"站内通知暂未开放。");
       if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
-      await requireMember(db,actor);
-      return json(await viewMailPreference(db,actor));
+      return json(await identityNotifications(db,actor));
     }
     const identityPath=root+"/identity";
     if (path===identityPath || path.startsWith(identityPath+"/")) {
