@@ -15,7 +15,7 @@
 
 | 环节 | 工具 | 结果在哪 |
 | --- | --- | --- |
-| PR | `ci.yml` 的 `dependency-review` job | PR 检查结果。新增依赖带 high 及以上漏洞时失败 |
+| PR | `ci.yml` 的 `dependency-review` job | PR 检查结果。新增依赖带 high 及以上漏洞时失败。需要仓库开启 Dependency graph（Settings → Code security），未开启时该 job 只写警告并跳过 |
 | 每周 | `.github/dependabot.yml` | Dependabot PR。主站、社区、Actions 分开；生产和开发依赖分组；大版本不自动提 |
 | 每周 | `dependency-audit.yml` | 运行摘要。主站和社区各列生产依赖、全部依赖两份 `npm audit` |
 

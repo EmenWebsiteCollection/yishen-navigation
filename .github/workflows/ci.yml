@@ -61,7 +61,28 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+      # 仓库未开启 Dependency graph 时依赖评估接口返回 403/404，action 会直接失败。
+      # 这里先探测一次：未开启就写警告并跳过，等维护者在 Settings → Code security
+      # 打开 Dependency graph 后自动生效；其他错误照常失败。
+      - name: Check dependency graph availability
+        id: depgraph
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPARE: repos/${{ github.repository }}/dependency-graph/compare/${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
+        run: |
+          status=$(curl -sS -o /tmp/depgraph.json -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/$COMPARE")
+          if [ "$status" = 200 ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = 403 ] || [ "$status" = 404 ]; then
+            echo "::warning title=Dependency review skipped::Dependency graph 未开启（HTTP $status），本次跳过依赖评估。请维护者在 Settings → Code security 打开 Dependency graph。"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::依赖评估接口返回 HTTP $status"; cat /tmp/depgraph.json; exit 1
+          fi
+      - if: steps.depgraph.outputs.enabled == 'true'
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
         with:
           fail-on-severity: high
           comment-summary-in-pr: never
