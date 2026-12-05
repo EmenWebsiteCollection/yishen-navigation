@@ -76,9 +76,11 @@ const threadProps=extra=>({state,post:discussion,onBack:noop,onPost:noop,onSave:
 test("帖子页可以渲染，并显示话题征集面板",()=>{
   const plain=renderToStaticMarkup(React.createElement(ui.CommunityThread,threadProps()));
   assert.match(plain,/渲染测试讨论/);
-  const panel=React.createElement("aside",{id:"topic-panel-marker"},"话题征集面板");
-  const html=renderToStaticMarkup(React.createElement(ui.CommunityThread,threadProps({topicPanel:panel})));
-  assert.match(html,/topic-panel-marker/);
+  // #316 之后话题征集面板由 TopicThread 自己按 request 拉取，SSR 不执行 effect 时不占位。
+  // 这里保证「传不传 request」都不会抛（此前 topicPanel 丢失导致整页白屏）。
+  const withRequest=renderToStaticMarkup(React.createElement(ui.CommunityThread,
+    threadProps({request:noop,compose:noop,canManageTopics:false})));
+  assert.match(withRequest,/渲染测试讨论/);
 });
 
 test("发帖窗口可以渲染，议题和答疑入口显示各自标题",()=>{
