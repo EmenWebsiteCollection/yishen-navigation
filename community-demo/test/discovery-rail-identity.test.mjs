@@ -7,7 +7,7 @@ import { PGlite } from '@electric-sql/pglite';
 // 合成身份与固定夹具，无真实服务或数据；先装入 20260817 版本作为升级起点，再应用新迁移。
 const read = path => readFile(new URL('../../' + path, import.meta.url), 'utf8');
 const previous = await read('supabase/migrations/20260817_fix_discovery_rail_idor.sql');
-const migration = await read('supabase/migrations/20261205000200_discovery_rail_null_identity.sql');
+const migration = await read('supabase/migrations/20261206000700_discovery_rail_null_identity.sql');
 
 const owner = '10000000-0000-4000-8000-000000000001';
 const author = '10000000-0000-4000-8000-000000000002';
