@@ -1,4 +1,4 @@
-﻿// workers/functions/yili-chat.mjs
+// workers/functions/yili-chat.mjs
 // 依力 AI 代理函数 v3 —— 语料风格注入 + 全站工具 + 个性化记忆（不微调）
 //
 // 相对 v2 的变更：
@@ -23,8 +23,9 @@ import {
 } from '../../src/services/yili-retrieval-logic.mjs';
 import { getStyleBlock } from '../../src/services/yiliRetrieval.js';
 import { buildStyleDnaBlock } from '../../src/services/yili-style-dna.js';
+import { shouldUsePersonalMemory } from '../../src/services/yili-chat-logic.js';
 
-export { tokenizeKeyword }; // 向后兼容导出（如外部测试引用）
+export { tokenizeKeyword, shouldUsePersonalMemory }; // 向后兼容与测试导出
 
 // 惰性读取环境变量：Workers 的绑定在模块求值时可能还不可见，
 // 用 getter 保证每次访问都取到请求期的值（Netlify 上是等价的）。
@@ -521,21 +522,34 @@ async function saveUserMemory(userClient, userId, memoryText, preferences) {
 }
 
 // ---------- 主流程：工具循环 ----------
-async function runAgent(messages, { persona = '', userId = null, idToken = null } = {}) {
+export async function runAgent(
+  messages,
+  { persona = '', userId = null, idToken = null, memoryEnabled = true, deps = {} } = {}
+) {
   // #134 修复：忽略客户端 persona（前端固定传空串，无自定义 persona 需求），
   // 只允许服务端配置的 PERSONA 或默认提示词——防角色逃逸/免费 LLM 代理。
   const system = ENV.PERSONA || PERSONA_DEFAULT;
-  const userClient = makeUserClient(idToken);
+  // #254 修复：仅当明确允许个人记忆且具备登录态时，才读取和写入 user_memories
+  const allowPersonalMemory = shouldUsePersonalMemory({ memoryEnabled, userId, idToken });
+  const createUserClient = deps.makeUserClient || makeUserClient;
+  const readUserMemory = deps.loadUserMemory || loadUserMemory;
+  const writeUserMemory = deps.saveUserMemory || saveUserMemory;
+  const readSiteMemory = deps.loadMemory || loadMemory;
+  const fetchStyleBlock = deps.getStyleBlock || getStyleBlock;
+  const invokeLLM = deps.callLLM || callLLM;
+  const runTool = deps.executeTool || executeTool;
+
+  const userClient = allowPersonalMemory ? createUserClient(idToken) : null;
   const lastUser = [...messages].reverse().find((m) => m.role === 'user' || m.role === 'yili');
   const query = String(lastUser?.content || '');
 
   // 1) 风格样本注入（依力原话，混合检索）
   let styleBlock = '';
   if (query) {
-    const supabase = makeAnonClient();
+    const supabase = deps.anonClient !== undefined ? deps.anonClient : makeAnonClient();
     if (supabase) {
       try {
-        const { block } = await getStyleBlock(query, {
+        const { block } = await fetchStyleBlock(query, {
           supabase,
           limit: 6,
           apiKey: ENV.DASHSCOPE_API_KEY,
@@ -547,12 +561,14 @@ async function runAgent(messages, { persona = '', userId = null, idToken = null 
     }
   }
 
-  // 2) 个性化记忆读取
+  // 2) 个性化记忆读取（关闭记忆开关时不读）
   let userMemory = null;
-  if (userClient && userId) userMemory = await loadUserMemory(userClient, userId);
+  if (allowPersonalMemory && userClient && userId) {
+    userMemory = await readUserMemory(userClient, userId);
+  }
 
   // 3) 站内记忆库（Blobs）
-  const memory = await loadMemory();
+  const memory = await readSiteMemory();
 
   const parts = [system];
   if (styleBlock) parts.push(`【依力说话风格】\n${styleBlock}`);
@@ -571,13 +587,13 @@ async function runAgent(messages, { persona = '', userId = null, idToken = null 
   const executedTools = [];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    const msg = await callLLM(history);
+    const msg = await invokeLLM(history);
     if (!msg) return { reply: '依力开小差了，稍后再试～', actions: [], degraded: true, reason: 'llm_empty' };
 
     if (msg.tool_calls && msg.tool_calls.length > 0) {
       history.push(msg);
       for (const tc of msg.tool_calls) {
-        const result = await executeTool(tc.function?.name, tc.function?.arguments);
+        const result = await runTool(tc.function?.name, tc.function?.arguments);
         executedTools.push({ name: tc.function?.name, data: result });
         history.push({
           role: 'tool',
@@ -589,14 +605,14 @@ async function runAgent(messages, { persona = '', userId = null, idToken = null 
     }
 
     const reply = (msg.content || '').trim() || '……';
-    // 4) 偏好信号 → 写入记忆（对话结束时机）
-    if (userClient && userId && query) {
+    // 4) 偏好信号 → 写入记忆（对话结束时机；关闭记忆开关时不写）
+    if (allowPersonalMemory && userClient && userId && query) {
       const signals = detectPreferenceSignals(query);
       if (signals.length > 0) {
         const merged = mergeMemory(userMemory?.memory_text || '', signals);
         const changed = merged.memory_text !== (userMemory?.memory_text || '');
         if (changed) {
-          await saveUserMemory(userClient, userId, merged.memory_text, merged.preferences);
+          await writeUserMemory(userClient, userId, merged.memory_text, merged.preferences);
           userMemory = { memory_text: merged.memory_text, preferences: merged.preferences };
         }
       }
@@ -699,7 +715,7 @@ export default async (req) => {
   } catch {
     return json({ reply: '你说得太快了，我没听清～' }, 400);
   }
-  const { messages = [], persona = '', userId = null, idToken = null } = body;
+  const { messages = [], persona = '', userId = null, idToken = null, memoryEnabled = true } = body;
   if (!Array.isArray(messages)) {
     return json({ reply: '消息格式不对哦～' }, 400);
   }
@@ -718,7 +734,7 @@ export default async (req) => {
   }
 
   try {
-    const { reply, actions } = await runAgent(messages, { persona, userId, idToken });
+    const { reply, actions } = await runAgent(messages, { persona, userId, idToken, memoryEnabled });
     return json({ reply, actions });
   } catch (err) {
     // #145：分类降级原因——完整错误进 Function log，粗粒度错误码随响应返回

@@ -29,14 +29,15 @@ export async function discardAttachment(store,id) {
   try { await store.delete(id); } catch { console.warn("Unable to discard an unused attachment."); }
 }
 
-export async function downloadAttachment(db,store,postId,replyId) {
+export async function downloadAttachment(db,store,postId,replyId,{signal} = {}) {
   const lookup = replyId
     ? db.prepare(`${publicReplies} SELECT r.attachment FROM replies r JOIN public_replies v ON v.id=r.id
         WHERE r.post=? AND r.id=?`).bind(postId,replyId)
     : db.prepare("SELECT attachment FROM posts WHERE id=? AND decision='allow'").bind(postId);
   const row = await lookup.first();
   const attachment = parseStoredJson(row?.attachment);
-  const file = attachment && await store?.get(replyId ?? postId);
+  const key = replyId ?? postId;
+  const file = attachment && (signal ? await store?.get(key,{signal}) : await store?.get(key));
   if (!file) throw new Problem(404,"附件暂时不可下载。");
   const filename = encodeURIComponent(attachment.name).replace(/['()*]/g,char =>
     "%" + char.charCodeAt(0).toString(16).toUpperCase());
