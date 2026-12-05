@@ -321,6 +321,11 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal((await request(mail,{cookies:writer})).status,403);
   assert.equal((await (await request(mail,{cookies:operator})).json()).events[0].kind,"pending");
   assert.equal((await request(reviewIdentity+"/evidence/0",{cookies:writer})).status,404);
+  // 审核台队列走 .all()：确认 Postgres 适配器与本地适配器形状一致（此前只有 first/run/batch，正式后端会 TypeError）。
+  assert.equal((await request(identity+"/queue",{cookies:writer})).status,403);
+  const queue = await request(identity+"/queue",{cookies:operator});
+  assert.equal(queue.status,200,JSON.stringify(await queue.clone().json()));
+  assert.ok((await queue.json()).items.some(item=>item.id===application.id));
   const approval = await request(reviewIdentity,{cookies:operator,data:{action:"approve",revision:application.revision}});
   assert.equal(approval.status,200,JSON.stringify(await approval.clone().json()));
   const approvalData=await approval.json();

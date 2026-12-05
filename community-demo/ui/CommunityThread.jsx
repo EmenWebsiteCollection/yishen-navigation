@@ -4,6 +4,7 @@ import { RelatedResourcePosts } from "./ServerFeed.jsx";
 import { AttachmentField } from "./AttachmentField.jsx";
 import { ResourceLink } from "./PilotDialogs.jsx";
 import { PolicyContext } from "./CommunityUI.jsx";
+import { TopicThread } from "./TopicCollection.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
 import "./thread.css";
 
@@ -96,7 +97,7 @@ export function CommunityThread(props) {
 }
 
 function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onLock, onContent, onEdit, onProfile,
-  onDownload, anchor, originLabel, revision, activityRegistration, readFeed }) {
+  onDownload, anchor, originLabel, revision, request, compose, canManageTopics, readFeed, activityRegistration }) {
   const { user, profiles, types, resources, circles } = state;
   const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
   const [drafts, setDrafts] = useState(() => {
@@ -355,7 +356,8 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       {locked && canReopen && <button type="button" className="ym-co-quiet" onClick={() => action(onLock, false)}>重新开放</button>}
       {contentActions(post)}
       {linkNotice && <small role="status" className="ym-co-muted">{linkNotice}</small>}
-      {topicPanel}
+      {/* 征集议题面板：帖子若某轮议题的来源或答疑帖，显示支持数与选题操作（此前这里引用了未定义的 topicPanel）。 */}
+      {request && <TopicThread postId={post.id} request={request} canManage={canManageTopics} compose={compose} openPost={onPost}/>}
     </article>
     {activityRegistration}
     <section id="answers" tabIndex={-1} className="ym-co-panel ym-thread-conversation" aria-labelledby="community-reply-title">
