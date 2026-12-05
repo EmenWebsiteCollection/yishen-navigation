@@ -7,6 +7,10 @@ import { normalizeTagList } from './discovery-logic.js';
 import { createRevisionSnapshot, isRevisionsSupported } from './revisions.js';
 import { getPartitionLabel } from './partitions.js';
 import { summarizeFavoriteWorks } from './favorite-works.js';
+import {
+  shouldRevokeDeployOnVisibilityChange,
+  mapWorkSaveError,
+} from './work-visibility-logic.js';
 
 // ========== 常量 ==========
 export const WORK_TYPES = [
@@ -359,9 +363,7 @@ export const createWork = async (payload, userId) => {
     .select()
     .single();
   if (error) {
-    // #123：并发下 URL 唯一约束冲突（23505）→ 友好提示，不再抛原始 PG 错误
-    if (error.code === '23505') throw new Error('该网址已存在，无法重复创建。');
-    throw error;
+    throw mapWorkSaveError(error);
   }
   const created = mapWork(data);
 
@@ -780,13 +782,24 @@ export const updateWork = async (id, data) => {
   if (featured !== undefined) patch.featured = !!featured;
   if (await isMetaSupported()) Object.assign(patch, normalizeWorkMeta(data));
 
+  const revokingDeploy = shouldRevokeDeployOnVisibilityChange(current, patch.visibility);
+  if (revokingDeploy) {
+    try {
+      await removeWorkDeployFiles(id);
+    } catch (e) {
+      console.warn(`作品切为私密时清理部署文件失败（将继续清除公开预览地址）：${e.message}`);
+    }
+    patch.deploy_url = null;
+    patch.deploy_updated_at = null;
+  }
+
   const { data: updated, error } = await supabase
     .from('works')
     .update(patch)
     .eq('id', id)
     .select()
     .single();
-  if (error) throw error;
+  if (error) throw mapWorkSaveError(error);
 
   // Issue #39 P3：作品更新后自动生成版本快照（成长档案）
   try {
@@ -866,11 +879,34 @@ export const setWorkMeta = async (id, meta) => {
 };
 
 export const setWorkVisibility = async (id, visibility) => {
+  const nextVisibility = visibility === 'private' ? 'private' : 'public';
+  const patch = { visibility: nextVisibility };
+  let revokedDeploy = false;
+
+  if (nextVisibility === 'private') {
+    const { data: current } = await supabase
+      .from('works')
+      .select('id, deploy_url')
+      .eq('id', id)
+      .maybeSingle();
+    if (shouldRevokeDeployOnVisibilityChange(current, nextVisibility)) {
+      try {
+        await removeWorkDeployFiles(id);
+      } catch (e) {
+        console.warn(`切换私密时清理部署文件失败（将继续清除公开预览地址）：${e.message}`);
+      }
+      patch.deploy_url = null;
+      patch.deploy_updated_at = null;
+      revokedDeploy = true;
+    }
+  }
+
   const { error } = await supabase
     .from('works')
-    .update({ visibility: visibility === 'private' ? 'private' : 'public' })
+    .update(patch)
     .eq('id', id);
   if (error) throw error;
+  return { visibility: nextVisibility, revokedDeploy };
 };
 
 // ========== 点赞 ==========

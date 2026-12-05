@@ -13,6 +13,21 @@ export function normalizeQuery(q) {
 }
 
 /**
+ * Issue #232：决定搜索框按 Enter 时的行为，防止修改关键词后在防抖/请求未完成时误跳上一词的结果。
+ * @returns {{ action: 'navigate' | 'search' | 'noop', target: object | null }}
+ */
+export function resolveSearchEnterTarget({ query, resultsQuery, loading, results = [], activeIndex = -1 }) {
+  const q = normalizeQuery(query);
+  if (!q) return { action: 'noop', target: null };
+  if (loading || normalizeQuery(resultsQuery) !== q) {
+    return { action: 'search', target: null };
+  }
+  const target = results[activeIndex] || results[0] || null;
+  if (!target) return { action: 'noop', target: null };
+  return { action: 'navigate', target };
+}
+
+/**
  * 客户端排序：按 标题 > URL > 描述 > 作者 > 标签 匹配打分，前缀命中加分，同分按点赞数。
  * @param {Array} websites 数据库返回的网站数组
  * @param {string} query 搜索词

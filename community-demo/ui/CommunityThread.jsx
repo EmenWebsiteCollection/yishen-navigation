@@ -92,8 +92,8 @@ export function CommunityThread(props) {
   return <Thread key={JSON.stringify([post.id,state.user?.id,state.role,revision?.key])} {...props}/>;
 }
 
-function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onLock, onContent, onProfile,
-  onDownload, anchor, originLabel, revision, topicPanel }) {
+function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onLock, onContent, onEdit, onProfile,
+  onDownload, anchor, originLabel, revision }) {
   const { user, profiles, types, resources, circles } = state;
   const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
   const [drafts, setDrafts] = useState(() => {
@@ -206,7 +206,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
   }
 
   function resourceFor(item, location) {
-    return <Resource item={resources.find(r => r.id === item.resource)} posts={state.posts} postId={post.id}
+    return <Resource item={item.navigationWork ?? resources.find(r => r.id === item.resource)} posts={state.posts} postId={post.id}
       open={expanded.includes(location)} onToggle={() => setExpanded(current =>
         current.includes(location) ? current.filter(key => key !== location) : [...current, location])}
       onRelated={goRelated}/>;
@@ -347,6 +347,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       <button className="ym-co-quiet ym-thread-save" aria-pressed={saved} type="button"
         onClick={() => action(onSave, post.id)}>{saved ? "已收藏" : "收藏"}</button>
       <button type="button" className="ym-co-quiet" onClick={copyLink}>复制链接</button>
+      {owns(post) && <button type="button" className="ym-co-quiet" onClick={() => onEdit(post)}>编辑帖子</button>}
       {!locked && canLock && <button type="button" className="ym-co-quiet" onClick={() => action(onLock, true)}>关闭回复</button>}
       {locked && canReopen && <button type="button" className="ym-co-quiet" onClick={() => action(onLock, false)}>重新开放</button>}
       {contentActions(post)}

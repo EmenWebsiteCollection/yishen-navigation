@@ -282,14 +282,14 @@ function LegacyRegisterPage({ onSuccess, onBackToLogin }) {
               marginBottom: '4px',
               fontWeight: '500',
             }}>
-              手机号（可选，用于找回密码）
+              手机号（可选，暂不支持短信找回）
             </label>
             <input
               id="register-phone"
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="用于接收验证码找回密码"
+              placeholder="选填，留作备用联系方式"
               style={{
                 width: '100%',
                 padding: '10px 12px',
@@ -309,6 +309,9 @@ function LegacyRegisterPage({ onSuccess, onBackToLogin }) {
                 e.currentTarget.style.boxShadow = 'none';
               }}
             />
+            <div style={{ marginTop: '4px', fontSize: '12px', color: 'var(--ym-text-muted)' }}>
+              当前找回密码仅支持邮箱验证码，如需找回密码建议填写上方邮箱。
+            </div>
           </div>
           {error && (
             <div style={{
