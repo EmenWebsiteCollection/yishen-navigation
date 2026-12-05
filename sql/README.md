@@ -1,9 +1,10 @@
-﻿# SQL 迁移说明（依门第一阶段）
+# SQL 迁移说明（依门第一阶段）
 
 在 Supabase Dashboard → SQL Editor 中执行，顺序如下：
 
 | 文件 | 说明 |
 |------|------|
+| `000_bootstrap.sql` | 全新空库必执行。初始化基线表（profiles / works / comments / website_likes / ideas），幂等安全 |
 | `000_diagnose.sql` | 可选。迁移前/后运行，输出结构供核对 |
 | `001_works_generalization.sql` | 必执行。works 泛化 + 创作者档案 + 收藏/分组 + 存储桶 |
 | `002_discovery.sql` | 发现系统：follows / work_relations / works_discovery 视图 + 发现 rail/随机/精选 RPC |

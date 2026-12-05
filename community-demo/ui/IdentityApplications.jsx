@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from "react";
 import { Badge, Button, Dialog, FormStatus } from "./CommunityUI.jsx";
+import { IdentityMailButton } from "./IdentityMailStatus.jsx";
 
 const root = "/api/community/identity";
 const statuses = {pending:"待审核",changes:"需要补交",approved:"身份已通过",rejected:"申请未通过",revoked:"认证已撤销"};
@@ -129,18 +130,67 @@ function Evidence({ item, readEvidence }) {
   </div>;
 }
 
-export function IdentityReviewQueue({ request, readEvidence }) {
+const deliveryLabels = {
+  available:"已发放，等待接受",expired:"邀请已过期",used:"申请人已接受",
+  revoked:"暂无有效站内邀请","already-member":"申请人已加入试点",
+};
+
+function InvitationDelivery({ item, request, close }) {
+  const path=root+"/applications/"+item.id;
+  const [result,setResult]=useState(null);
+  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [reload,setReload]=useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    request(path,undefined,controller.signal)
+      .then(data=>{if (!controller.signal.aborted) setResult(data);})
+      .catch(cause=>{if (!controller.signal.aborted) setError(cause.message);});
+    return ()=>controller.abort();
+  },[request,path,reload]);
+
+  async function resend() {
+    setError("");
+    setBusy(true);
+    try {
+      setResult(await request(path,{action:"retry-invite",revision:result.application.revision}));
+    } catch (cause) {setError(cause.message);}
+    finally {setBusy(false);}
+  }
+
+  const delivery=result?.delivery;
+  return <Dialog title="站内邀请记录" close={close} busy={busy}>
+    <p>{item.groupName} · {item.groupNickname}</p>
+    {!result && !error && <p role="status">正在读取邀请记录…</p>}
+    {result && <p role="status">{delivery ? deliveryLabels[delivery.status] : "当前申请尚未发放邀请"}</p>}
+    {delivery && <>
+      {["available","expired"].includes(delivery.status) && <p>有效期至 {time.format(new Date(delivery.expiresAt))}（北京时间）</p>}
+      {delivery.history.length ? <ul>{delivery.history.map(event=>
+        <li key={event.action+event.date}>{event.reason} · <time dateTime={event.date}>{time.format(new Date(event.date))}</time></li>)}</ul>
+        : <p>暂无发放或领取流水。</p>}
+      {delivery.status==="expired" && <Button variant="primary" disabled={busy} onClick={resend}>
+        {busy ? "正在重发…" : "重新发放站内邀请"}
+      </Button>}
+    </>}
+    <FormStatus error={error}/>
+    {error && <Button disabled={busy} onClick={()=>{setError("");setReload(value=>value+1);}}>刷新邀请记录</Button>}
+  </Dialog>;
+}
+
+export function IdentityReviewQueue({ request, readEvidence, applicationId }) {
   const [view,setView] = useState("pending");
   const [reload,setReload] = useState(0);
   const [queue,setQueue] = useState(null);
   const [error,setError] = useState("");
   const [editing,setEditing] = useState(null);
+  const [deliveryItem,setDeliveryItem] = useState(null);
   const [action,setAction] = useState("approve");
   const [busy,setBusy] = useState(false);
   const [actionError,setActionError] = useState("");
   const [lookup,setLookup] = useState(null);
   const [lookupError,setLookupError] = useState("");
   const [looking,setLooking] = useState(false);
+  const [linkedError,setLinkedError] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -151,6 +201,21 @@ export function IdentityReviewQueue({ request, readEvidence }) {
     });
     return () => controller.abort();
   },[request,view,reload]);
+  useEffect(()=>{
+    if (!applicationId) return;
+    const controller=new AbortController();
+    request(root+"/applications/"+encodeURIComponent(applicationId),undefined,controller.signal).then(({application})=>{
+      if (controller.signal.aborted) return;
+      setLookup(application);
+      if (application.status==="pending") {
+        setAction("approve");
+        setEditing(application);
+      }
+    }).catch(problem=>{
+      if (!controller.signal.aborted) setLinkedError(problem.message);
+    });
+    return ()=>controller.abort();
+  },[applicationId,request]);
 
   function changeView(next) {
     if (view === next) return;
@@ -213,13 +278,16 @@ export function IdentityReviewQueue({ request, readEvidence }) {
       <Button type="submit" disabled={looking}>{looking ? "正在查询…" : "查询申请"}</Button>
     </form>
     <FormStatus error={lookupError}/>
-    {lookup && <IdentityReviewItem item={lookup} open={open}/>}
+    <FormStatus error={linkedError}/>
+    {lookup && <IdentityReviewItem item={lookup} open={open} openDelivery={setDeliveryItem}/>}
     <FormStatus error={error} message={!queue ? "正在读取申请…" : ""}/>
     {queue?.view===view && <>
       {!queue.items.length && <p>暂时没有{view==="pending" ? "待处理的" : "处理过的"}身份申请。</p>}
-      {queue.items.filter(item=>item.id!==lookup?.id).map(item => <IdentityReviewItem key={item.id} item={item} open={open}/>)}
+      {queue.items.filter(item=>item.id!==lookup?.id).map(item =>
+        <IdentityReviewItem key={item.id} item={item} open={open} openDelivery={setDeliveryItem}/>)}
       {queue.hasMore && <p>{view==="pending" ? "还有待审申请。处理当前记录后可继续查看。" : "这里显示最近 30 条处理记录。"}</p>}
     </>}
+    {deliveryItem && <InvitationDelivery item={deliveryItem} request={request} close={()=>setDeliveryItem(null)}/>}
     {editing && <Dialog title={editing.status==="approved" ? "撤销依门身份认证" : "核验依门身份申请"}
       close={() => setEditing(null)} busy={busy}>
       <p>{editing.groupName} · {editing.groupNickname}</p>
@@ -246,7 +314,7 @@ export function IdentityReviewQueue({ request, readEvidence }) {
   </div>;
 }
 
-function IdentityReviewItem({ item, open }) {
+function IdentityReviewItem({ item, open, openDelivery }) {
   return <article className="ym-co-queue-item">
     <h3>{item.groupNickname}</h3>
     <p>{item.groupName} · {statuses[item.status]}</p>
@@ -255,5 +323,8 @@ function IdentityReviewItem({ item, open }) {
     {item.note && <p className="ym-co-queue-text">{item.note}</p>}
     {["pending","approved"].includes(item.status) &&
       <Button onClick={() => open(item)}>{item.status==="pending" ? "核验申请" : "撤销认证"}</Button>}
+    {["approved","revoked"].includes(item.status) &&
+      <Button onClick={()=>openDelivery(item)}>站内邀请记录</Button>}
+    <IdentityMailButton item={item}/>
   </article>;
 }

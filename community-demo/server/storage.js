@@ -72,7 +72,7 @@ function visibleFields(alias) {
     ${alias}.owner,COALESCE(${alias}.published,${alias}.date) AS date,${alias}.body,${alias}.resource,
     a.public_id AS "profileId",a.avatar_key AS "avatarKey"`;
 }
-function eventMillis(value) {
+export function eventMillis(value) {
   const legacy = /^(\d+)月(\d+)日$/.exec(value);
   if (!legacy) return Date.parse(value);
   return Date.UTC(seed.seedYear, Number(legacy[1]) - 1, Number(legacy[2])) - 8 * 3600000;
@@ -89,7 +89,7 @@ function publicItem(item, actor) {
   return item;
 }
 
-export async function snapshot(db, actor, access, authMode, limit = postPage.first) {
+export async function snapshot(db, actor, access, authMode, limit = postPage.first, {compact = false} = {}) {
   const session = {
     profiles: seed.profiles,
     types: seed.types,
@@ -102,12 +102,14 @@ export async function snapshot(db, actor, access, authMode, limit = postPage.fir
   const profile = profileView(await ownProfile(db,actor));
   session.user = {...session.user,name:profile.name,profile};
 
-  const reads = [
+  const feedReads = compact ? [] : [
     activityPage(db,limit),
     // 置顶帖和最新一封宗主通讯总在第一页里，首页重点和置顶不受窗口大小影响。
     db.prepare(`SELECT id FROM posts WHERE decision='allow' AND (pinned=1 OR id IN (
       SELECT id FROM posts WHERE type='letter' AND author='mentor' AND decision='allow'
       ORDER BY owner IS NULL,COALESCE(published,date) DESC LIMIT 1))`),
+  ];
+  const reads = [
     db.prepare("SELECT id,name,description FROM circles ORDER BY owner IS NOT NULL,id"),
     db.prepare("SELECT s.post FROM saves s JOIN posts p ON p.id=s.post WHERE s.owner=? AND p.decision='allow'").bind(actor.id),
     db.prepare(`${publicReplies}
@@ -121,9 +123,10 @@ export async function snapshot(db, actor, access, authMode, limit = postPage.fir
           ELSE r.decision END,r.reason,r.date
       FROM replies r JOIN posts p ON r.post=p.id
       WHERE r.owner=?
-      ORDER BY date DESC LIMIT 100`).bind(actor.id,actor.id)
+      ORDER BY date DESC LIMIT 100`).bind(actor.id,actor.id),
+    ...feedReads,
   ];
-  const [page,always,storedCircles,saved,notices] = (await db.batch(reads)).map(query => query.results);
+  const [storedCircles,saved,notices,page=[],always=[]] = (await db.batch(reads)).map(query => query.results);
   const {ids,cursor} = pageResult(page,limit);
   const posts = await loadPosts(db,actor,[...new Set([...ids,...always.map(item=>item.id)])]);
   const circles = storedCircles.map(circle => circleView(circle, authMode === "preview"));
@@ -180,7 +183,16 @@ export async function readThread(db, actor, id) {
   return {post};
 }
 
-async function loadPosts(db, actor, ids) {
+export async function linkedWorkPosts(db,actor,resource) {
+  const [page] = await db.batch([db.prepare(`${publicReplies}
+    SELECT p.id FROM posts p WHERE p.decision='allow' AND (p.resource=? OR EXISTS (
+      SELECT 1 FROM replies r JOIN public_replies visible ON visible.id=r.id AND visible.post=r.post
+      WHERE r.post=p.id AND r.resource=?
+    )) ORDER BY COALESCE(p.published,p.date) DESC,p.id DESC LIMIT 20`).bind(resource,resource)]);
+  return loadPosts(db,actor,page.results.map(row=>row.id));
+}
+
+export async function loadPosts(db, actor, ids) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
   const [{results:posts},{results:replies}] = await db.batch([

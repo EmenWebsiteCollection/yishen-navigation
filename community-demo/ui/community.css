@@ -650,6 +650,9 @@ body { margin: 0; }
   justify-self: end;
 }
 .ym-co-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.ym-co-question-suggestions { padding: 10px 12px; border: 1px solid var(--ym-border); border-radius: 10px; }
+.ym-co-question-suggestions ul { margin-block: 4px 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+.ym-co-question-suggestions span { color: var(--ym-text-secondary); font-size: 13px; }
 .ym-co-form-row {
   display: grid;
   gap: 9px;
@@ -958,6 +961,16 @@ body { margin: 0; }
 .ym-review-report-table th { color: var(--ym-text-secondary); font-size: 13px; }
 .ym-review-report-table td:first-child { width: 48px; text-align: center; }
 .ym-review-confirm-list { max-height: 30vh; overflow: auto; overflow-wrap: anywhere; }
+
+.ym-topic-board { display: grid; gap: 12px; padding: 16px; margin-bottom: 12px; min-width: 0; }
+.ym-topic-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.ym-topic-heading h2 { margin: 0; }
+.ym-topic-heading label { min-width: 0; }
+.ym-topic-list { margin: 0; padding-inline-start: 1.75rem; }
+.ym-topic-list li { padding: 10px 0; border-top: 1px solid var(--ym-border); overflow-wrap: anywhere; }
+.ym-topic-list small { display: block; color: var(--ym-text-secondary); }
+.ym-topic-list .ym-co-badge { margin-inline-start: 6px; }
+.ym-topic-context { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--ym-border); overflow-wrap: anywhere; }
 
 @media (max-width:600px) {
   .ym-co-left { gap: 5px; overflow: visible; }

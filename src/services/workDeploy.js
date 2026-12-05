@@ -1,4 +1,4 @@
-﻿// src/services/workDeploy.js
+// src/services/workDeploy.js
 // Issue #13：拖拽文件一键部署（Supabase Storage 静态托管 MVP）
 // 上传 zip → JSZip 解压 → 逐文件上传到 work_deploys 桶（路径 work_id/...）→
 // 自动识别入口（根目录 index.html 优先）→ 写回 works.deploy_url 预览地址。
@@ -7,6 +7,7 @@
 // SPA 子路由刷新会 404（建议作品内用 hash 路由）；zip ≤50MB。
 import JSZip from 'jszip';
 import { supabase } from './supabase.js';
+import { assertCanDeployWork } from './work-visibility-logic.js';
 
 const BUCKET = 'work_deploys';
 const MAX_ZIP_MB = 50;
@@ -96,15 +97,16 @@ export async function uploadWorkDeploy(workId, file, userId) {
   if (!workId) throw new Error('缺少作品 ID');
   validateDeployFile(file);
 
-  // 权限：仅作品作者（或管理员）可上传部署
+  // 权限：仅作品作者（或管理员）可上传部署；私密作品禁止上传公开静态预览（#237-01）
   const { data: work, error: workErr } = await supabase
     .from('works')
-    .select('id, user_id, deploy_url')
+    .select('id, user_id, deploy_url, visibility')
     .eq('id', workId)
     .maybeSingle();
   if (workErr) throw workErr;
   if (!work) throw new Error('作品不存在');
   if (work.user_id !== userId) throw new Error('只有作品作者可以上传部署文件');
+  assertCanDeployWork(work);
 
   // 解压 + 收集
   const zip = await JSZip.loadAsync(file);

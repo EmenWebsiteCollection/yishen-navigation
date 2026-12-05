@@ -1,4 +1,4 @@
-﻿// src/pages/EditWebsitePage.jsx
+// src/pages/EditWebsitePage.jsx
 // 编辑作品：类型/URL/标题/描述/图片/状态/公开·私密/分组/更新日志
 import React, { useEffect, useRef, useState } from 'react';
 
@@ -8,6 +8,7 @@ import { getWorkById, updateWork, listGroups, WORK_TYPES, WORK_STATUS, isAdmin, 
 import { getPartitions } from '../services/partitions.js';
 import { uploadWebsiteImage, validateImageFile } from '../services/screenshot.js';
 import { uploadWorkDeploy, deleteWorkDeploy, validateDeployFile, deployPreviewUrl } from '../services/workDeploy.js';
+import { PRIVATE_DEPLOY_BLOCK_MESSAGE } from '../services/work-visibility-logic.js';
 import { uploadWorkMedia, validateMediaFile } from '../services/media.js';
 import { ThemeSelect } from '../components/ThemeSelect.jsx';
 import '../styles/global.css';
@@ -72,7 +73,8 @@ const [videoUrl, setVideoUrl] = useState('');
   const [partitions, setPartitions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [submitError, setSubmitError] = useState('');
   const [message, setMessage] = useState('');
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [mediaUrl, setMediaUrl] = useState('');
@@ -82,25 +84,26 @@ const [videoUrl, setVideoUrl] = useState('');
   useEffect(() => {
     if (authLoading) return;
     if (!user) {
-      setError('请先登录');
+      setLoadError('请先登录');
       setLoading(false);
       return;
     }
     const loadWork = async () => {
       try {
         setLoading(true);
-        setError('');
+        setLoadError('');
+        setSubmitError('');
         const [data, adminFlag] = await Promise.all([
           getWorkById(id, user.id),
           isAdmin(user.id).catch(() => false),
         ]);
         setIsAdminUser(!!adminFlag);
         if (!data) {
-          setError('作品不存在');
+          setLoadError('作品不存在');
           return;
         }
         if (user.id !== data.user_id && !adminFlag) {
-          setError('您没有权限编辑此作品');
+          setLoadError('您没有权限编辑此作品');
           return;
         }
         setUrl(data.url || '');
@@ -131,7 +134,7 @@ const [videoUrl, setVideoUrl] = useState('');
         setGroups(await listGroups(user.id));
         setPartitions(await getPartitions());
       } catch (err) {
-        setError('加载作品信息失败，请稍后重试');
+        setLoadError('加载作品信息失败，请稍后重试');
         console.error(err);
       } finally {
         setLoading(false);
@@ -144,20 +147,20 @@ const [videoUrl, setVideoUrl] = useState('');
     const file = e.target.files[0];
     const err = validateImageFile(file);
     if (err) {
-      setError(err);
+      setSubmitError(err);
       setImageFile(null);
       return;
     }
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
-    setError('');
+    setSubmitError('');
   };
 
   // 媒体文件（视频/音频直链，Issue #39 P2）
   const handleMediaFileChange = (e) => {
     const file = e.target.files?.[0];
     setMessage('');
-    setError('');
+    setSubmitError('');
     if (!file) {
       setMediaFile(null);
       return;
@@ -166,14 +169,14 @@ const [videoUrl, setVideoUrl] = useState('');
       validateMediaFile(file);
       setMediaFile(file);
     } catch (err) {
-      setError(err.message);
+      setSubmitError(err.message);
       e.target.value = '';
     }
   };
   const handleUploadMedia = async () => {
     if (!mediaFile) return;
     setMediaUploading(true);
-    setError('');
+    setSubmitError('');
     setMessage('');
     try {
       const { url } = await uploadWorkMedia(mediaFile, id, user.id);
@@ -181,7 +184,7 @@ const [videoUrl, setVideoUrl] = useState('');
       setMediaFile(null);
       setMessage('✅ 媒体上传成功，保存后生效');
     } catch (err) {
-      setError(err.message || '媒体上传失败');
+      setSubmitError(err.message || '媒体上传失败');
     } finally {
       setMediaUploading(false);
     }
@@ -194,76 +197,76 @@ const [videoUrl, setVideoUrl] = useState('');
     setImageUrl('');
   };
 
-'',
-'  // Issue #13：在线部署（上传/删除）',
-'  const handlePickDeploy = (file) => {',
-'    try {',
-'      validateDeployFile(file);',
-'      setDeployFile(file);',
-"      setDeployMsg('');",
-'    } catch (err) {',
-"      setDeployMsg('❌ ' + err.message);",
-'      setDeployFile(null);',
-'    }',
-'  };',
-'',
-'  const handleUploadDeploy = async () => {',
-'    if (!deployFile || deployBusy) return;',
-'    setDeployBusy(true);',
-"    setDeployMsg('');",
-'    try {',
-'      const dep = await uploadWorkDeploy(id, deployFile, user.id);',
-'      setDeployUrl(dep.deploy_url);',
-"      setDeployMsg('✅ 部署成功：' + dep.deploy_url);",
-'      setDeployFile(null);',
-'    } catch (err) {',
-"      setDeployMsg('❌ 部署失败：' + err.message);",
-'    } finally {',
-'      setDeployBusy(false);',
-'    }',
-'  };',
-'',
-'  const handleDeleteDeploy = async () => {',
-"    if (deployBusy || !window.confirm('确定删除在线部署吗？')) return;",
-'    setDeployBusy(true);',
-'    try {',
-'      await deleteWorkDeploy(id, user.id);',
-"      setDeployUrl('');",
-"      setDeployMsg('已删除部署');",
-'    } catch (err) {',
-"      setDeployMsg('❌ 删除失败：' + err.message);",
-'    } finally {',
-'      setDeployBusy(false);',
-'    }',
-'  };'
+  // Issue #13：在线部署（上传/删除）
+  const handlePickDeploy = (file) => {
+    try {
+      validateDeployFile(file);
+      setDeployFile(file);
+      setDeployMsg('');
+    } catch (err) {
+      setDeployMsg('❌ ' + err.message);
+      setDeployFile(null);
+    }
+  };
+
+  const handleUploadDeploy = async () => {
+    if (!deployFile || deployBusy) return;
+    setDeployBusy(true);
+    setDeployMsg('');
+    try {
+      const dep = await uploadWorkDeploy(id, deployFile, user.id);
+      setDeployUrl(dep.deploy_url);
+      setDeployMsg('✅ 部署成功：' + dep.deploy_url);
+      setDeployFile(null);
+    } catch (err) {
+      setDeployMsg('❌ 部署失败：' + err.message);
+    } finally {
+      setDeployBusy(false);
+    }
+  };
+
+  const handleDeleteDeploy = async () => {
+    if (deployBusy || !window.confirm('确定删除在线部署吗？')) return;
+    setDeployBusy(true);
+    try {
+      await deleteWorkDeploy(id, user.id);
+      setDeployUrl('');
+      setDeployMsg('已删除部署');
+    } catch (err) {
+      setDeployMsg('❌ 删除失败：' + err.message);
+    } finally {
+      setDeployBusy(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
+    setSubmitError('');
     setMessage('');
     if (!title.trim()) {
-      setError('标题不能为空');
+      setSubmitError('标题不能为空');
       return;
     }
     if (workTypes.length === 0) {
-      setError('请至少选择一个作品类型');
+      setSubmitError('请至少选择一个作品类型');
       return;
     }
     if (hasLinkType(workTypes.join(','))) {
       if (!url.trim()) {
-        setError('链接类作品（网站/游戏/音乐/视频）必须填写 URL');
+        setSubmitError('链接类作品（网站/游戏/音乐/视频）必须填写 URL');
         return;
       }
       if (!sanitizeHttpUrl(url)) {
-        setError('请输入有效的 URL（需以 http:// 或 https:// 开头）。');
+        setSubmitError('请输入有效的 URL（需以 http:// 或 https:// 开头）。');
         return;
       }
     }
     if (videoUrl.trim() && !sanitizeHttpUrl(videoUrl)) {
-      setError('演示视频链接无效（需以 http:// 或 https:// 开头）。');
+      setSubmitError('演示视频链接无效（需以 http:// 或 https:// 开头）。');
       return;
     }
     if (downloadUrl.trim() && !sanitizeHttpUrl(downloadUrl)) {
-      setError('软件下载链接无效（需以 http:// 或 https:// 开头）。');
+      setSubmitError('软件下载链接无效（需以 http:// 或 https:// 开头）。');
       return;
     }
 
@@ -307,13 +310,13 @@ const [videoUrl, setVideoUrl] = useState('');
       setMessage('✅ 保存成功！');
       setTimeout(() => navigate(`/website/${id}`), 1500);
     } catch (err) {
-      setError(err.message || '保存失败，请重试');
+      setSubmitError(err.message || '保存失败，请重试');
     } finally {
       setSaving(false);
     }
   };
 
-  if (error && !message) {
+  if (loadError) {
     return (
       <div style={{
         maxWidth: '560px',
@@ -324,7 +327,7 @@ const [videoUrl, setVideoUrl] = useState('');
         border: '1px solid var(--ym-border)',
         textAlign: 'center',
       }}>
-        <p style={{ color: 'var(--ym-danger)' }}>{error}</p>
+        <p style={{ color: 'var(--ym-danger)' }}>{loadError}</p>
         <Link to="/" style={{ color: 'var(--ym-accent)', fontSize: '14px', marginTop: '12px', display: 'inline-block', textDecoration: 'none' }}>
           返回首页
         </Link>
@@ -685,8 +688,8 @@ const [videoUrl, setVideoUrl] = useState('');
             {message}
           </div>
         )}
-        {error && !message && (
-          <div style={{
+        {submitError && !message && (
+          <div role="alert" style={{
             padding: '12px 16px',
             marginBottom: '16px',
             backgroundColor: 'var(--ym-danger-bg)',
@@ -696,19 +699,28 @@ const [videoUrl, setVideoUrl] = useState('');
             fontSize: '14px',
             animation: 'ym-slide-down var(--ym-transition) forwards',
           }}>
-            {error}
+            {submitError}
           </div>
         )}
-        {/* Issue #13：在线部署（可选） */}
+        {/* Issue #13 & #237-01：在线部署（仅公开作品可选） */}
         <div style={{ marginBottom: '18px', padding: '18px', border: '2px dashed var(--ym-border)', borderRadius: 'var(--ym-radius-md)', backgroundColor: 'var(--ym-bg-subtle)' }}>
           <div style={{ fontSize: '15px', color: 'var(--ym-text-primary)', marginBottom: '6px' }}>📦 在线部署（可选）</div>
           <div style={{ fontSize: '12px', color: 'var(--ym-text-muted)', marginBottom: '10px', lineHeight: 1.6 }}>
-            上传 zip 自动部署为可访问的静态站点（≤50MB，仅支持纯静态 HTML/CSS/JS，不支持后端；SPA 子路由刷新会 404）。
+            上传 zip 自动部署为可访问的公开静态站点（≤50MB，仅支持纯静态 HTML/CSS/JS，不支持后端；SPA 子路由刷新会 404）。
           </div>
+          {visibility === 'private' && deployUrl && (
+            <div style={{ marginBottom: '10px', padding: '8px 12px', borderRadius: 'var(--ym-radius-sm)', backgroundColor: 'var(--ym-danger-bg)', color: 'var(--ym-danger)', fontSize: '12px', lineHeight: 1.6 }}>
+              ⚠️ 当前已选择「私密」可见性：保存后将自动下线并清理下方公开静态预览部署。
+            </div>
+          )}
           {deployUrl ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
               <a href={deployUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--ym-accent)', fontSize: '13px', wordBreak: 'break-all' }}>🔗 在线预览：{deployUrl}</a>
               <button type="button" onClick={handleDeleteDeploy} disabled={deployBusy} style={{ padding: '4px 12px', border: '1px solid var(--ym-danger)', color: 'var(--ym-danger)', background: 'transparent', borderRadius: '8px', cursor: deployBusy ? 'not-allowed' : 'pointer', fontSize: '12px' }}>删除部署</button>
+            </div>
+          ) : visibility === 'private' ? (
+            <div style={{ padding: '12px', border: '1px dashed var(--ym-border)', borderRadius: 'var(--ym-radius-sm)', textAlign: 'center', fontSize: '13px', color: 'var(--ym-text-muted)' }}>
+              {PRIVATE_DEPLOY_BLOCK_MESSAGE}
             </div>
           ) : (
             <div
@@ -722,8 +734,8 @@ const [videoUrl, setVideoUrl] = useState('');
               {deployFile && (
                 <div style={{ marginTop: '8px', display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
                   <span style={{ fontSize: '12px', color: 'var(--ym-text-primary)' }}>已选择：{deployFile.name}</span>
-                  <button type="button" onClick={handleUploadDeploy} disabled={deployBusy} style={{ padding: '4px 14px', backgroundColor: 'var(--ym-accent)', color: 'var(--ym-accent-text-on)', border: 'none', borderRadius: '8px', cursor: deployBusy ? 'not-allowed' : 'pointer', fontSize: '12px' }}>{deployBusy ? '部署中...' : '开始部署'}</button>
-                  <button type="button" onClick={() => setDeployFile(null)} style={{ padding: '4px 12px', border: '1px solid var(--ym-border)', color: 'var(--ym-text-secondary)', background: 'transparent', borderRadius: '8px', cursor: 'pointer', fontSize: '12px' }}>移除</button>
+                  <button type="button" onClick={(e) => { e.stopPropagation(); handleUploadDeploy(); }} disabled={deployBusy} style={{ padding: '4px 14px', backgroundColor: 'var(--ym-accent)', color: 'var(--ym-accent-text-on)', border: 'none', borderRadius: '8px', cursor: deployBusy ? 'not-allowed' : 'pointer', fontSize: '12px' }}>{deployBusy ? '部署中...' : '开始部署'}</button>
+                  <button type="button" onClick={(e) => { e.stopPropagation(); setDeployFile(null); }} style={{ padding: '4px 12px', border: '1px solid var(--ym-border)', color: 'var(--ym-text-secondary)', background: 'transparent', borderRadius: '8px', cursor: 'pointer', fontSize: '12px' }}>移除</button>
                 </div>
               )}
             </div>

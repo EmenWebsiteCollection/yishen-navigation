@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { matchFeedPost, searchKeywords, searchText } from "../shared/feed-search.js";
 import { postsForResource, safeWebUrl } from "../shared/content.js";
 import { navigationSite } from "../shared/routes.js";
 import { AttachmentField } from "./AttachmentField.jsx";
@@ -7,25 +8,19 @@ import { feedOrders, orderPosts, replyCount } from "./feedSort.js";
 import { ResourceLink } from "./PilotDialogs.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
 import { pageUrl } from "./pageUrl.js";
+import { QuestionSuggestions } from "./QuestionSuggestions.jsx";
 
 const sections = [
   { id: "all", label: "社区首页", icon: "⌂", description: "聊选课、升学、科研和就业中的亲身经历。" },
   { id: "official", label: "官方发布", icon: "◎" },
   { id: "question", label: "跨校问答", icon: "?", postType: "question", action: "提个问题", description: "遇到具体问题，问问其他学校的同学。" },
   { id: "discussion", label: "话题征集", icon: "…", postType: "discussion", action: "发起话题", description: "提一个希望老师讲的话题，也可以补充你遇到的困惑。" },
+  { id: "activities", label: "活动招募", icon: "◇" },
   { id: "knowledge", label: "经验与资源", icon: "▤", description: "看同学的亲身经验，找到可直接打开的资料。" },
 ];
 export const navigation = [...sections, { id: "saved", label: "我的收藏", icon: "☆" }];
 export const materialsView = "knowledge-materials";
 const officialTypes = ["letter", "release"];
-
-function normalizeSearch(text) {
-  return text.normalize("NFKC").toLowerCase().replace(/保研|推荐免试/gu, "推免");
-}
-
-function searchText(fields) {
-  return fields.map(value => normalizeSearch(value ?? "").replace(/\s+/gu, "")).join("\n");
-}
 
 function currentSection(view) {
   if (view === materialsView) return navigation.find(item => item.id === "knowledge");
@@ -132,8 +127,8 @@ function CommunitySearch({ query, detail, inSection, onQuery, onSearch }) {
 
 export function CommunityShell({
   state, view, query, order, highlights, onView, onQuery, onSearch, onOrder, onCompose,
-  onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview,
-  children, status, postId, profileScreen, standalonePage,
+  onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview, onNotifications,
+  children, status, postId, profileScreen, standalonePage, topicBoard,
 }) {
   const { role, profiles, user, circles } = state;
   const admitted = Boolean(user?.admitted);
@@ -161,6 +156,7 @@ export function CommunityShell({
         onQuery={onQuery} onSearch={onSearch}/>}
       <div className="ym-co-account" role="group" aria-label="账号入口">
         {user ? <>
+          {onNotifications && <Button aria-haspopup="dialog" onClick={onNotifications}>通知</Button>}
           {admitted && <button type="button" className="ym-co-secondary ym-co-activity-button" onClick={onActivity}
             aria-haspopup="dialog">我的动态</button>}
           <button type="button" className="ym-co-secondary ym-co-account-button" onClick={onAccount}
@@ -229,6 +225,7 @@ export function CommunityShell({
             </button>}
           </header>}
           {home && <HomeHighlights posts={highlights} onPost={onPost}/>}
+          {topicBoard}
           <div id="ym-co-results" tabIndex={-1} className="ym-co-tools" role="group" aria-label="帖子列表选项">
             {section?.id === "knowledge" && <div className="ym-co-knowledge-views" role="group" aria-label="经验与资源视图">
               <button type="button" className="ym-co-secondary" aria-pressed={view === "knowledge"}
@@ -300,11 +297,11 @@ function PostCard({ post, matchedReply, state, onPost, onSave, onResource, onPro
   </article>;
 }
 
-function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource, onSearchAll, replyMatches }) {
+function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource, onSearchAll, replyMatches, serverPage }) {
   const official = state.resources.filter(item => safeWebUrl(item.url) &&
     keywords.every(keyword => searchText([item.name,item.body]).includes(keyword)));
   const circleIds = new Set(state.posts.filter(post => post.type === "resource").map(post => post.circle || "community"));
-  const circles = state.circles.filter(circle => circle.id === topic || circleIds.has(circle.id));
+  const circles = state.circles.filter(circle => serverPage || circle.id === topic || circleIds.has(circle.id));
 
   return <>
     {official.length > 0 && <section className="ym-co-panel ym-co-aside" aria-labelledby="ym-co-resources-title">
@@ -312,7 +309,7 @@ function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource,
       {official.map(item => <div className="ym-co-source" key={item.id}>
         <div className="ym-co-hero-actions">
           <strong><ResourceLink resource={item} label={`${item.name} ↗`}/></strong>
-          {postsForResource(state.posts, item.id).length > 0 &&
+          {(serverPage || postsForResource(state.posts, item.id).length > 0) &&
             <button type="button" className="ym-co-quiet" onClick={() => onResource(item.id)}>相关讨论</button>}
         </div>
         <p>{item.body}</p>
@@ -321,10 +318,10 @@ function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource,
     <section className="ym-co-panel ym-co-aside ym-co-materials" aria-labelledby="ym-co-materials-title">
       <div className="ym-co-materials-heading">
         <h2 id="ym-co-materials-title">成员资料</h2>
-        {(circles.length > 0 || circleIds.has("community") || topic === "community") &&
+        {(serverPage || circles.length > 0 || circleIds.has("community") || topic === "community") &&
           <select aria-label="资料主题" value={topic} onChange={event => onTopic(event.target.value)}>
             <option value="">全部主题</option>
-            {(circleIds.has("community") || topic === "community") && <option value="community">全社区</option>}
+            {(serverPage || circleIds.has("community") || topic === "community") && <option value="community">全社区</option>}
             {circles.map(circle => <option key={circle.id} value={circle.id}>{circle.name}</option>)}
           </select>}
       </div>
@@ -342,24 +339,34 @@ function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource,
           <p className="ym-co-excerpt">{reply ? "回复 · " + reply.body : post.body}</p>
         </article>;
       })}
-      {!posts.length && <p className="ym-co-muted">{keywords.length || topic ? "没有找到相关成员资料。" : "还没有成员分享资料。"}</p>}
-      {!posts.length && !official.length && keywords.length > 0 &&
+      {!posts.length && <p className="ym-co-muted">{serverPage?.more ? "当前页没有匹配的成员资料。"
+        : keywords.length || topic ? "没有找到相关成员资料。" : "还没有成员分享资料。"}</p>}
+      {!serverPage?.more && !posts.length && !official.length && keywords.length > 0 &&
         <button type="button" className="ym-co-quiet" onClick={onSearchAll}>搜索全社区</button>}
     </section>
   </>;
 }
 
-export function CommunityFeed({ state, view, query, topic, order, highlights, older, onTopic, onPost, onSave, onResource, onProfile, onSearchAll }) {
+export function CommunityFeed({ state, view, query, topic, order, highlights, older, serverPage, onTopic, onPost, onSave, onResource, onProfile, onSearchAll }) {
   const unanswered = view === "question-unanswered";
   const postType = currentSection(view)?.postType;
   const materials = view === materialsView;
   const selectedTopic = materials && (topic === "community" || state.circles.some(circle => circle.id === topic)) ? topic : "";
-  const keywords = [...new Set(normalizeSearch(query).split(/[\s,、]+/u).filter(Boolean))];
+  const keywords = searchKeywords(query);
   const replyMatches = new Map();
   const resourceNames = new Map(state.resources.map(item => [item.id,item.name]));
+  // 匹配规则（全角半角、推免同义词、回复定位）只在 shared/feed-search.js 实现一份。
+  const matchContext = {types: state.types, profiles: state.profiles, resources: resourceNames,
+    circles: new Map(state.circles.map(item => [item.id,item.name]))};
   const highlightedIds = new Set(highlights.map(post => post.id));
   const posts = state.posts.filter(post => {
     if (highlightedIds.has(post.id)) return false;
+    if (serverPage) {
+      if (view==="saved" && !state.saved.includes(post.id)) return false;
+      const found=post.replies.find(reply=>reply.id===serverPage.matches[post.id]);
+      if (found) replyMatches.set(post.id,found);
+      return true;
+    }
     if (view === "official" && !officialTypes.includes(post.type)) return false;
     if (view === "knowledge" && !["experience", "resource"].includes(post.type)) return false;
     if (materials && (post.type !== "resource" || (selectedTopic && (post.circle || "community") !== selectedTopic))) return false;
@@ -368,23 +375,14 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
     if (view === "saved" && !state.saved.includes(post.id)) return false;
     if (view.startsWith("circle-") && view !== "circle-" + post.circle) return false;
     if (!keywords.length) return true;
-    const author = post.authorName || state.profiles[post.author]?.name;
-    const circle = state.circles.find(item => item.id === post.circle);
-    const text = searchText([post.title, post.body, author, state.types[post.type]?.label, circle?.name,
-      resourceNames.get(post.resource), post.attachment?.name, post.policy?.school, post.policy?.department, post.policy?.cohort]);
-    const missing = keywords.filter(keyword => !text.includes(keyword));
-    if (!missing.length) return true;
-    const reply = post.replies?.find(item => {
-      const replyText = searchText([item.body,item.authorName || state.profiles[item.author]?.name,
-        resourceNames.get(item.resource),item.attachment?.name]);
-      return missing.every(keyword => replyText.includes(keyword));
-    });
-    if (reply) replyMatches.set(post.id, reply);
-    return Boolean(reply);
+    const match = matchFeedPost(post, keywords, matchContext);
+    if (!match) return false;
+    if (match.replyId) replyMatches.set(post.id, post.replies.find(reply => reply.id === match.replyId));
+    return true;
   });
-  const ordered = orderPosts(posts, order);
+  const ordered = serverPage ? posts : orderPosts(posts, order);
   if (materials) return <Materials state={state} posts={ordered} keywords={keywords} topic={selectedTopic} replyMatches={replyMatches}
-    onTopic={onTopic} onPost={onPost} onResource={onResource} onSearchAll={onSearchAll}/>;
+    onTopic={onTopic} onPost={onPost} onResource={onResource} onSearchAll={onSearchAll} serverPage={serverPage}/>;
   const renderCard = (post, showType = true) => <PostCard key={post.id} post={post}
     matchedReply={replyMatches.get(post.id)} state={state} showType={showType}
     onPost={onPost} onSave={onSave} onResource={onResource} onProfile={onProfile}/>;
@@ -403,6 +401,8 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
   });
 
   const listKey = JSON.stringify([view, query, order]);
+  if (serverPage && ordered.length) return ordered.map(post=>renderCard(post));
+  if (serverPage?.more) return <StatePanel title="当前页没有匹配的帖子"/>;
   if (ordered.length) return <PostResults key={listKey} listKey={listKey} posts={ordered} renderCard={renderCard} older={older}/>;
   if (highlights.length) return null;
   return <StatePanel title={keywords.length ? "未找到匹配的帖子" : "暂无帖子"}
@@ -451,7 +451,38 @@ function PostResults({ listKey, posts, renderCard, older }) {
   </>;
 }
 
-export function ComposeDialog({ state, view, postType, initial, onClose, onSubmit }) {
+export function WorkDiscussion({ id, request, onPost, onCompose }) {
+  const [result,setResult] = useState(null);
+  const [error,setError] = useState("");
+  const [attempt,setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    request("/api/community/works/"+encodeURIComponent(id),undefined,controller.signal)
+      .then(value => { if (!controller.signal.aborted) setResult(value); })
+      .catch(cause => { if (!controller.signal.aborted) setError(cause.message); });
+    return () => controller.abort();
+  },[id,attempt,request]);
+  if (!result) return <main><StatePanel heading="h1" title={error ? "暂时无法查看作品讨论" : "正在加载作品讨论…"}
+    kind={error ? "error" : "loading"} message={error}>
+    {error && <Button onClick={() => {setError(""); setAttempt(attempt+1);}}>重试</Button>}
+  </StatePanel></main>;
+  return <main className="ym-co-page-stack">
+    <section className="ym-co-panel ym-co-aside">
+      <h1>{result.work.name} · 社区讨论</h1>
+      <div className="ym-co-hero-actions">
+        <ResourceLink resource={result.work} label="返回导航作品 ↗"/>
+        <Button variant="primary" onClick={() => onCompose(result.work)}>发起讨论</Button>
+      </div>
+    </section>
+    <section className="ym-co-panel ym-co-aside" aria-label="作品相关帖子">
+      <h2>相关帖子</h2>
+      {result.posts.length ? <ul>{result.posts.map(post => <li key={post.id}><PostLink post={post} onPost={onPost}/></li>)}</ul> :
+        <p className="ym-co-muted">还没有关联的讨论。</p>}
+    </section>
+  </main>;
+}
+
+export function ComposeDialog({ state, view, postType, initial, work, editing = false, topicPublication, onClose, onSubmit }) {
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -461,16 +492,18 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
   const sharingMaterial = view === materialsView && requestedType === "resource";
   const officialEntry = officialTypes.includes(requestedType) && state.types[requestedType]?.role === state.role
     ? state.types[requestedType] : null;
-  const fixedType = entry?.postType ?? (officialEntry || sharingMaterial ? requestedType : undefined);
+  const fixedType = editing ? initial.type : entry?.postType ?? (officialEntry || sharingMaterial ? requestedType : undefined);
   const allowed = Object.entries(state.types).filter(([key, item]) =>
-    (!item.role || item.role === state.role) && (key !== "discussion" || fixedType === "discussion"));
+    key !== "activity" && (!item.role || item.role === state.role) && (key !== "discussion" || fixedType === "discussion"));
   const defaultType = fixedType ?? allowed.find(([, item]) => item.role === state.role)?.[0]
     ?? (view === "knowledge" ? "experience" : "question");
-  const draftKey = ["ym-co-draft", state.user.id, state.role, view, initial?.id || postType || ""].join(":");
+  const draftKey = editing ? ["ym-co-edit",state.user.id,initial.id].join(":") :
+    ["ym-co-draft", state.user.id, state.role, view, initial?.id || work?.id || postType || ""].join(":");
+  const editBase = editing ? JSON.stringify([initial.title,initial.body,initial.policy]) : null;
   const policyBlank = { school:"", department:"", cohort:"", source:"" };
   const [fields, setFields] = useState(() => {
     const blank = { type: defaultType, title: "", body: "", circle: view.startsWith("circle-") ? view.slice(7) : "",
-      resource: "", token: "", policy:null };
+      resource: work?.id || "", token: "", policy:null };
     if (initial) Object.assign(blank,{
       type:allowed.some(([key]) => key === initial.type) ? initial.type : defaultType,
       title:initial.title, body:initial.body, circle:initial.circle || "", resource:initial.resource || "", policy:initial.policy,
@@ -478,12 +511,13 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
     try {
       const saved = JSON.parse(sessionStorage.getItem(draftKey));
       if (!saved || typeof saved.title !== "string" || typeof saved.body !== "string") return blank;
+      if (editing && saved.editBase !== editBase) return blank;
       const type = fixedType ?? (allowed.some(([key]) => key === saved.type) ? saved.type : blank.type);
       return {
         title: saved.title, body: saved.body, type,
         token: saved.type === type && typeof saved.token === "string" ? saved.token : "",
         circle: state.circles.some(item => item.id === saved.circle) ? saved.circle : blank.circle,
-        resource: state.resources.some(item => item.id === saved.resource) ? saved.resource : "",
+        resource: work?.id || (state.resources.some(item => item.id === saved.resource) ? saved.resource : ""),
         policy: saved.policy ? Object.fromEntries(Object.entries(policyBlank).map(([key]) =>
           [key,typeof saved.policy[key] === "string" ? saved.policy[key] : ""])) : null,
       };
@@ -496,7 +530,7 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
       /政策|规则|办法|细则|规定|通知|方案|简章|公示|名额|指标|资格|排名|成绩|绩点|学分|加分|比例|条件|认定|口径|要求|材料|流程|截止/.test(postText)));
   function saveDraft(next) {
     setFields(next);
-    try { sessionStorage.setItem(draftKey, JSON.stringify(next)); } catch { /* 私密浏览下仍允许发帖。 */ }
+    try { sessionStorage.setItem(draftKey, JSON.stringify({...next,editBase})); } catch { /* 私密浏览下仍允许发帖。 */ }
   }
 
   function change(event) {
@@ -526,7 +560,10 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
       const token = fields.token || crypto.randomUUID();
       const { type, circle, resource, policy } = fields;
       saveDraft({ ...fields, token });
-      await onSubmit({ type, circle, resource, title, body, policy: policyEnabled ? policy : initial?.policy ?? null }, token, file);
+      const publication = {type,circle,resource,title,body,policy:policyEnabled ? policy : initial?.policy ?? null};
+      if (topicPublication?.topicRound) publication.topicRound=topicPublication.topicRound;
+      if (topicPublication?.answersTopic) publication.answersTopic=topicPublication.answersTopic;
+      await onSubmit(publication,token,file);
       try { sessionStorage.removeItem(draftKey); } catch { /* 草稿存储不可用。 */ }
     } catch (err) {
       setError(err.message || "暂时无法发布，请重试。");
@@ -536,14 +573,17 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
     }
   }
 
-  const heading = initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
+  const heading = editing ? "编辑帖子" : initial ? "修改发言" : entry?.action ?? (officialEntry ? `发布${officialEntry.label}` : sharingMaterial ? "分享资料" : "发布内容");
   return <Dialog title={heading} close={onClose} busy={pending}>
-    <p className="ym-co-muted">发布后试点成员可见。</p>
+    <p className="ym-co-muted">{editing ? "保存后继续使用原帖链接，现有回复和附件会保留。" : "发布后试点成员可见。"}</p>
+    {work && <p className="ym-co-muted">关联导航作品 {work.name}</p>}
     <form className="ym-co-form" onSubmit={publish} aria-busy={pending}>
       {!fixedType && <label>内容类型<select name="type" value={fields.type} onChange={change} disabled={pending}>
         {allowed.map(([key, type]) => <option key={key} value={key}>{type.label}</option>)}
       </select></label>}
       <label>标题<input name="title" required maxLength={90} value={fields.title} onChange={change} disabled={pending} /></label>
+      {!initial && fields.type==="question" &&
+        <QuestionSuggestions key={state.user.id} title={fields.title} posts={state.posts} serverAvailable={state.feedQueryAvailable}/>}
       <label>正文<textarea name="body" required maxLength={4000} rows={5} value={fields.body} onChange={change} disabled={pending}
         aria-describedby={showPolicyHint ? "ym-co-policy-hint" : undefined} /></label>
       {showPolicyHint && <small id="ym-co-policy-hint" className="ym-co-muted">分享升学政策时请注明适用范围，并附官方出处。</small>}
@@ -558,13 +598,14 @@ export function ComposeDialog({ state, view, postType, initial, onClose, onSubmi
               ...fields,policy:{...fields.policy,[key]:event.target.value},token:"",
             })}/></label>)}
       </div>}
-      <label>发布位置<select name="circle" value={fields.circle} onChange={change} disabled={pending}>
+      {!editing && <label>发布位置<select name="circle" value={fields.circle} onChange={change} disabled={pending}>
         <option value="">全体社区</option>
         {state.circles.map(item => <option key={item.id} value={item.id}>{item.name}{item.example ? "（示例）" : ""}</option>)}
-      </select></label>
-      <AttachmentField file={file} onChange={selectAttachment} onProblem={setError} disabled={pending}/>
+      </select></label>}
+      {!editing && <AttachmentField file={file} onChange={selectAttachment} onProblem={setError} disabled={pending}/>}
+      {editing && initial.attachment && <p className="ym-co-muted">保留附件 {initial.attachment.name}</p>}
       <FormStatus error={error}/>
-      <Button type="submit" variant="primary" disabled={pending}>{pending ? "发布中…" : "发布"}</Button>
+      <Button type="submit" variant="primary" disabled={pending}>{editing ? pending ? "保存中…" : "保存修改" : pending ? "发布中…" : "发布"}</Button>
     </form>
   </Dialog>;
 }

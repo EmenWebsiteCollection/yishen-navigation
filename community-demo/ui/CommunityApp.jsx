@@ -1,18 +1,20 @@
+import { demo, request } from './community-client.js';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { postsForResource } from '../shared/content.js';
-import { communityPage } from '../shared/routes.js';
+import { communityJoinReturn, communityPage } from '../shared/routes.js';
 import './community.css';
 import { Button, Dialog, StatePanel } from './CommunityUI.jsx';
-import { CommunityShell, CommunityFeed, ComposeDialog, materialsView, navigation } from './CommunityHome.jsx';
+import { CommunityShell, CommunityFeed, ComposeDialog, materialsView, navigation, WorkDiscussion } from './CommunityHome.jsx';
 import { CommunityThread } from './CommunityThread.jsx';
 import { feedOrders, homeHighlights } from './feedSort.js';
 import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLogin, ResourceLink, ReviewPanel, VerificationForm } from './PilotDialogs.jsx';
 import { AccountSecurity, ProfileCard, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
-
-const demo = __YIMEN_PUBLIC_PREVIEW__ ? await import('../dev/public-preview.js') : null;
+import { TopicBoard } from './TopicCollection.jsx';
+import { ActivityBoard, ActivityRegistration } from './Activities.jsx';
+import { RelatedResourcePosts, ServerFeed } from './ServerFeed.jsx';
+import { communityWorkId } from '../../shared/community-work.js';
 
 const labels = Object.fromEntries(navigation.map(item => [item.id, item.label]));
 labels['question-unanswered'] = '待回答';
@@ -35,9 +37,13 @@ function locationState() {
   const url = new URL(window.location.href);
   const path = isPublicPreview ? url.searchParams.get('screen') || url.pathname : url.pathname;
   const requested = url.searchParams.get('sort');
+  const identity = url.searchParams.get('identity') || '';
   return {...communityPage(path),
+    identityApplication:/^[a-f0-9-]{36}$/.test(identity) ? identity : '',
     view:url.searchParams.get('view') || 'all', query:url.searchParams.get('q') || '', topic:url.searchParams.get('topic') || '',
-    order:Object.hasOwn(feedOrders,requested) ? requested : 'active', anchor:url.hash.slice(1), entry:window.history.state};
+    order:Object.hasOwn(feedOrders,requested) ? requested : 'active', anchor:url.hash.slice(1), entry:window.history.state,
+    workId:path === '/' ? communityWorkId(url.searchParams.get('work')) : '',
+    returnTo:communityJoinReturn(url.searchParams.get('return_to'),url.origin,isPublicPreview)};
 }
 
 function listUrl(view, query, order = 'active', topic = '') {
@@ -47,19 +53,6 @@ function listUrl(view, query, order = 'active', topic = '') {
   if (order !== 'active') params.set('sort', order);
   if (view === materialsView && topic) params.set('topic',topic);
   return params.size ? '/?' + params : '/';
-}
-
-async function request(path, fields, signal) {
-  const image = fields instanceof Blob;
-  const form = fields instanceof FormData;
-  const options = fields === undefined ? {cache:'no-store'} : {
-    method:'POST', headers:form ? undefined : {'Content-Type':image ? fields.type : 'application/json'},
-    body:form || image ? fields : JSON.stringify(fields)
-  };
-  const response = await (demo?.fetchPreview ?? fetch)(path, {...options,signal});
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.error || '暂时无法完成，请重试。'), {status:response.status});
-  return data;
 }
 
 async function readIdentityEvidence(path, signal) {
@@ -133,6 +126,17 @@ function ProfileCardDialog({ id, read, onClose, onOpenFull }) {
 function App() {
   const [route,setRoute] = useState(locationState);
   const [snapshot,setSnapshot] = useState(null), [connection,setConnection] = useState('');
+  const [featured,setFeatured] = useState(null);
+  const feedCache = useRef(new Map());
+  // #252 服务端分页：发帖/编辑/撤回/下架/回复这类写操作会同时改动多条帖子，已加载的每一页都会过期。
+  // ServerFeed 用自己的 ref 存页面，只让它 recheck 最后一页，前面几页的旧标题、旧回复数会留在界面上。
+  // 所以写入成功后清空 endpoint 缓存并递增 feedRevision，让 ServerFeed 的 key 变化后整体重挂载、
+  // 从第一页重新取，以服务器结果为准。另一条路是逐页按游标重取全部已加载页，请求数与失败态都更复杂，故选重挂载。
+  const [feedRevision,setFeedRevision] = useState(0);
+  function invalidateFeed() {
+    feedCache.current.clear();
+    setFeedRevision(value => value + 1);
+  }
   const [inviteCode,setInviteCode] = useState(() => {
     const code = inviteInLocation();
     if (code) return code;
@@ -213,6 +217,7 @@ function App() {
 
   const signedIn = Boolean(snapshot?.user);
   const admitted = Boolean(snapshot?.user?.admitted);
+  const pagedFeed = Boolean(snapshot?.feedQueryAvailable);
   const reviewer = route.screen === 'review' && snapshot?.canReview ? snapshot.user?.id : null;
   reviewActor.current = reviewer;
   const refreshReview = useCallback(async (signal) => {
@@ -289,7 +294,7 @@ function App() {
   const sync = useCallback(async () => {
     const version = ++revision.current;
     try {
-      let data = await request('/api/community');
+      let data = await request('/api/community?compact=1');
       if (version === revision.current) {
         if (data.user && !resumed.current) {
           resumed.current=true;
@@ -321,6 +326,7 @@ function App() {
         if (data.user?.id !== viewer.current) {
           // 换了身份：清掉另取的帖子，它们的「是否本人」等字段属于上一个身份。
           viewer.current = data.user?.id;
+          feedCache.current.clear();
           generation.current++;
           allLoadedAt.current = 0;
           loadingAll.current = null;
@@ -367,12 +373,24 @@ function App() {
     setLookup({id:route.postId, status:'loading'});
     refreshPost(route.postId);
   }, [admitted, route.postId, knownPost, lookup, refreshPost]);
-  const wantsAll = admitted && (route.view !== 'all' || Boolean(route.query.trim()) || route.order !== 'active'
+  const wantsAll = !pagedFeed && admitted && (route.view !== 'all' || Boolean(route.query.trim()) || route.order !== 'active'
     || overlay?.kind === 'resource' || overlay?.kind === 'activity');
   const viewerId = snapshot?.user?.id;
   useEffect(() => {
     if (wantsAll) loadAll().catch(() => {});
   }, [wantsAll, viewerId, loadAll]);
+  const isHome = route.screen === 'home' && route.view === 'all' && !route.query.trim();
+  // 重点区只取决于「谁在看」：admitted 与 viewerId 都是快照里的原始值，普通 sync 不会改变它们，
+  // 所以 15 秒轮询不会再重复请求 /feed/highlights。写入成功后 feedRevision 递增，重点区随之刷新，
+  // 撤回、下架、编辑之后重点区仍然正确。
+  useEffect(() => {
+    if (!admitted || !pagedFeed || !isHome) return;
+    const controller=new AbortController();
+    request('/api/community/feed/highlights',undefined,controller.signal)
+      .then(data=>{if (!controller.signal.aborted) setFeatured({viewerId,posts:data.posts});})
+      .catch(()=>{if (!controller.signal.aborted) setFeatured({viewerId,posts:[]});});
+    return ()=>controller.abort();
+  },[admitted,pagedFeed,isHome,viewerId,feedRevision]);
   useLayoutEffect(() => {
     if (!loaded || restored.current === route) return;
     restored.current = route;
@@ -395,13 +413,13 @@ function App() {
   const state = {...snapshot, posts};
   const olderCursor = extra.cursor !== undefined ? extra.cursor : snapshot.postsCursor;
   const profileScreen = Boolean(route.profileId || route.ownProfile);
-  const standalonePage = ['join', 'review', 'missing', 'security'].includes(route.screen)
+  const standalonePage = Boolean(route.workId) || ['join', 'review', 'missing', 'security', 'activities'].includes(route.screen)
     || (!admitted && route.screen !== 'home');
   const view = Object.hasOwn(labels,route.view) || state.circles.some(c => 'circle-'+c.id === route.view) ? route.view : 'all';
   const current = route.postId && state.posts.find(p => p.id === route.postId);
   const viewLabel = labels[view] || state.circles.find(c => 'circle-'+c.id === view)?.name || '社区首页';
   const highlights = view === 'all' && !route.postId && !profileScreen && !route.query.trim()
-    ? homeHighlights(state.posts) : [];
+    ? pagedFeed ? (featured?.viewerId===viewerId ? featured.posts : []) : homeHighlights(state.posts) : [];
 
   function go(url, info, replace = false) {
     url = pageUrl(url);
@@ -412,8 +430,14 @@ function App() {
     setOverlay(null); setReplyRevision(null); setNotice(''); setRoute(locationState());
   }
   function openPost(id,anchor='') {
+    // 服务端分页下 compact 快照里没有帖子：先把页面上已有的完整帖子（重点区轮播）注入 extra，
+    // 免得点进详情时先闪一下「正在打开帖子…」再等单帖 GET 回来。列表里的帖子由 ServerFeed 自己注入。
+    if (!state.posts.some(post => post.id === id)) {
+      const hit = highlights.find(post => post.id === id);
+      if (hit) addPosts([hit]);
+    }
     go('/forum/'+encodeURIComponent(id)+(anchor?'#'+encodeURIComponent(anchor):''),
-      {originLabel:current ? '原帖' : viewLabel});
+      {originLabel:current ? '原帖' : route.screen==='activities' ? '活动招募' : viewLabel});
   }
   function backToSource() {
     if (route.entry?.internal) window.history.back();
@@ -473,17 +497,29 @@ function App() {
   }
   function close() {setOverlay(null);}
   function perform(action) {action().catch(err => setNotice(err.message));}
-  function compose(postType) {
-    const intent={kind:'compose',postType};
+  function compose(postType,topicPublication) {
+    const intent={kind:'compose',postType,topicPublication};
     if (!state.user) return signIn(intent);
     setOverlay(state.user.admitted ? intent : {kind:'verify',intent});
   }
   async function verify(fields) {
-    const intent = overlay?.intent;
     await request('/api/community/verify',fields);
-    await sync();
+    await finishJoin();
+  }
+  function openJoinApplication() {
+    const url = new URL(window.location.href);
+    const target = communityJoinReturn(url.pathname+url.search+url.hash,url.origin,isPublicPreview);
+    const destination = target ? '/join?'+new URLSearchParams({return_to:target}) : '/join';
+    go(destination,{joinIntent:overlay?.intent});
+  }
+  async function finishJoin() {
+    const onApplication = route.screen === 'join';
+    const intent = onApplication ? route.entry?.joinIntent : overlay?.intent;
+    const data = await sync();
+    if (!data.user?.admitted) throw new Error('加入状态暂未更新，请刷新后重试。');
+    if (onApplication && route.returnTo) go(route.returnTo,{},true);
     setOverlay(intent || null);
-    setNotice('已加入试点。');
+    setNotice('已加入依门社区。');
   }
   async function saveProfile(path,fields) {
     const profile = await request(path,fields);
@@ -501,6 +537,7 @@ function App() {
   async function publish(fields,token,file) {
     const result = await request('/api/community/posts',publicationPayload(fields,token,file));
     await sync();
+    invalidateFeed();
     if (result.decision === 'allow') openPost(result.id);
     else {
       setOverlay(null);
@@ -512,6 +549,19 @@ function App() {
   async function reply(fields,token,file) {
     const result = await request('/api/community/posts/'+current.id+'/replies',publicationPayload(fields,token,file));
     await sync();
+    invalidateFeed();
+    return result;
+  }
+  async function editPost(fields) {
+    const original = overlay.initial;
+    const result = await request('/api/community/posts/'+encodeURIComponent(original.id)+'/edit',{
+      title:fields.title,body:fields.body,policy:fields.policy,
+      original:{title:original.title,body:original.body,policy:original.policy},
+    });
+    await sync();
+    close();
+    invalidateFeed();
+    setNotice(result.decision==='review' ? '修改已提交复核，可在「我的发言」查看进度。' : '已保存帖子修改。');
     return result;
   }
   function save(id) {
@@ -525,14 +575,16 @@ function App() {
   async function accept(replyId) {
     await request('/api/community/posts/'+current.id+'/accept',{replyId});
     await sync();
+    invalidateFeed();
   }
   async function lock(locked) {
     await request('/api/community/posts/'+current.id+'/lock',{locked});
     await sync();
+    invalidateFeed();
   }
   function showReview() { if (route.screen !== 'review') go('/review',{}); }
   async function manageInvitation(fields) {
-    const result = await request('/api/community/invite',fields);
+    const result = await request(Array.isArray(fields.accounts) ? '/api/community/invite/batch' : '/api/community/invite',fields);
     if (Object.hasOwn(result,'mentorAccess')) {
       setReviewData(current => current?.reviewer === reviewer && current.items
         ? {...current,items:{...current.items,mentorAccess:result.mentorAccess}} : current);
@@ -564,6 +616,7 @@ function App() {
       }
     }
     retireReviewItems('reports',done);
+    if (done.length) await refreshReview();
     return {done,failed};
   }
   async function revise(item) {
@@ -588,18 +641,19 @@ function App() {
   }
   async function submitAction(fields) {
     const {action,target,fromReview}=overlay;
-    await request('/api/community/posts/'+encodeURIComponent(target.post)+'/'+action,{...fields,replyId:target.replyId});
+    const result = await request('/api/community/posts/'+encodeURIComponent(target.post)+'/'+action,{...fields,replyId:target.replyId});
     await sync();
+    invalidateFeed();
     // 正在看的帖子由 sync 刷新；从「我的发言」等处操作的窗口外帖子在这里刷新。
     if (target.post !== openId.current && extraRef.current.posts.has(target.post)) refreshPost(target.post);
     if (fromReview) {close(); await refreshReview();}
     else {
       close();
-      setNotice({report:'已提交举报。',withdraw:'已撤回。',hide:'已下架。'}[action]);
+      setNotice({report:result.status==='resolved' ? '这条举报已处理，可在我的动态查看。' : '已提交举报，可在我的动态查看进度。',
+        withdraw:'已撤回。',hide:'已下架。',restore:'已恢复。'}[action]);
     }
   }
   const resource = overlay?.kind === 'resource' && state.resources.find(r => r.id === overlay.id);
-  const related = resource ? postsForResource(state.posts, resource.id) : [];
   const allNotice = wantsAll && allStatus !== 'idle';
   const status = connection || notice || allNotice ? <>
     {connection && <p role="alert">{connection} <Button onClick={() => sync().catch(() => {})}>重试</Button></p>}
@@ -620,21 +674,32 @@ function App() {
 
   function renderPage() {
     if (route.screen === 'missing') return restrictedPage('找不到这个页面', '请检查链接，或回到社区首页。');
+    if (route.workId) {
+      if (!admitted) return restrictedPage('加入试点后查看作品讨论','用依门账号登录并加入试点后，可以继续打开这份作品的讨论。',
+        <Button variant="primary" onClick={signedIn ? openVerification : () => signIn()}>{signedIn ? '申请加入' : '登录加入'}</Button>);
+      return <WorkDiscussion key={route.workId} id={route.workId} request={request} onPost={openPost}
+        onCompose={work => setOverlay({kind:'compose',postType:'discussion',work})}/>;
+    }
+
+    if (route.screen==='activities') {
+      if (!admitted) return restrictedPage('加入试点后查看活动','用依门账号登录并接受邀请后，可查看和参与活动。',
+        <Button variant="primary" onClick={signedIn ? openVerification : () => signIn()}>{signedIn ? '填写邀请码' : '登录加入'}</Button>);
+      return <ActivityBoard key={state.user.id} request={request} openPost={openPost} publish={publish} back={backToSource}/>;
+    }
 
     if (route.screen === 'join') {
       if (!signedIn) return restrictedPage('加入试点', '请用依门账号登录后提交申请或接受邀请。',
         <Button variant="primary" onClick={() => signIn()}>登录加入</Button>);
       if (admitted) return <main><StatePanel title="已加入试点" heading="h1" kind="success" message="可以浏览帖子并参与讨论。">
-        <Button variant="primary" onClick={() => go('/')}>进入社区</Button>
+        <Button variant="primary" onClick={() => go(route.returnTo || '/',{},Boolean(route.returnTo))}>
+          {route.returnTo ? '返回原页面' : '进入社区'}
+        </Button>
       </StatePanel></main>;
       return <main className="ym-co-panel ym-co-aside ym-co-join">
         <h1>加入试点</h1>
         {state.identityGroups ? <>
-          <IdentityApplication key={state.user.id} groups={state.identityGroups} request={request}
-            readEvidence={readIdentityEvidence} admitted={async () => {
-            await sync();
-            setNotice('已加入依门社区。');
-          }}/>
+          <IdentityApplication key={state.user.id+(route.entry?.identityNotification || '')} groups={state.identityGroups} request={request}
+            readEvidence={readIdentityEvidence} admitted={finishJoin}/>
           <details className="ym-co-identity-legacy">
             <summary>查看 UID 和加入代码</summary>
             <JoinIdentity user={state.user}/>
@@ -655,11 +720,12 @@ function App() {
       const queue = reviewData?.reviewer === reviewer ? reviewData : null;
       return <main className="ym-co-page-stack">
         <Button variant="quiet" className="ym-profile-back" onClick={backToSource}>← 返回社区</Button>
-        {queue?.items ? <ReviewPanel key={reviewer} items={queue.items} error={queue.error}
-          identity={state.identityGroups ? {request,readEvidence:readIdentityEvidence} : null}
+        {queue?.items ? <ReviewPanel key={reviewer+route.identityApplication+(route.entry?.identityNotification || '')} items={queue.items} error={queue.error}
+          identity={state.identityGroups ? {request,readEvidence:readIdentityEvidence,applicationId:route.identityApplication} : null}
           invite={manageInvitation} dismiss={dismiss}
           review={{decide:reviewItem,refresh:() => refreshReview(),loadPage:loadReviewPage,refreshing:queue.loading}}
-          hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}/> :
+          hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}
+          restore={item => contentAction('restore',{post:item.post,replyId:item.reply || null},true)}/> :
           <StatePanel heading="h1" title={queue?.error ? '暂时无法打开审核台' : '正在打开审核台…'}
             kind={queue?.error ? 'error' : 'loading'} message={queue?.error || '正在加载审核队列。'}>
             {queue?.error && <Button onClick={() => refreshReview()}>重试</Button>}
@@ -675,7 +741,7 @@ function App() {
       <Button variant="primary" onClick={signedIn ? openVerification : () => signIn()}>{signedIn ? '填写邀请码' : '登录加入'}</Button>);
 
     if (route.screen === 'security') return <AccountSecurity user={state.user} verify={openVerification}
-      openProfile={() => openFullProfile()} logout={() => perform(logout)}/>;
+      openProfile={() => openProfile()} logout={() => perform(logout)}/>;
     if (profileScreen) return <ProfilePage key={route.profileId ?? 'own'} user={state.user}
       id={route.profileId} roleLabel={state.profiles[state.role].label} read={readProfile} back={backToSource}
       openSecurity={() => go('/profile/security',{})}
@@ -684,9 +750,13 @@ function App() {
 
     if (current) return <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
       onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onLock={lock}
-      onContent={contentAction} onVerify={openVerification} onProfile={openProfile}
+      onContent={contentAction} onEdit={post => setOverlay({kind:'compose',initial:post,editing:true})}
+      onVerify={openVerification} onProfile={openProfile}
       onLogin={target => signIn({kind:'reply',target})}
-      onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}/>;
+      activityRegistration={current.type==='activity' && <ActivityRegistration key={current.id} id={current.id} request={request}/>}
+      readFeed={pagedFeed ? request : undefined}
+      onDownload={demo ? (path,name) => perform(() => downloadPreviewFile(path,name)) : undefined}
+      request={request} compose={compose} canManageTopics={state.canManageTopics}/>;
     if (route.postId) {
       const found = lookup?.id === route.postId ? lookup : {status:'loading'};
       if (found.status === 'loading') return <main><StatePanel title="正在打开帖子…" heading="h1" kind="loading" message="正在加载这条帖子。"/></main>;
@@ -695,11 +765,28 @@ function App() {
       return restrictedPage('这条帖子暂时不可查看', '帖子可能已经撤回、下架，或链接已失效。');
     }
 
-    return <CommunityFeed state={state} view={view} query={route.query} topic={route.topic} order={route.order} highlights={highlights}
-      older={!wantsAll && olderCursor ? () => loadOlder(olderCursor) : null}
-      onTopic={value => go(listUrl(view,route.query,route.order,value),{})}
-      onPost={openPost} onSave={save} onSearchAll={() => searchAll(route.query)}
-      onProfile={openProfile} onResource={id => setOverlay({kind:'resource',id})}/>;
+    const props={state,view,query:route.query,topic:route.topic,order:route.order,highlights,
+      onTopic:value=>go(listUrl(view,route.query,route.order,value),{}),
+      onPost:openPost,onSave:save,onSearchAll:()=>searchAll(route.query),
+      onProfile:openProfile,onResource:id=>setOverlay({kind:'resource',id})};
+    if (!pagedFeed) return <CommunityFeed {...props} older={!wantsAll && olderCursor ? ()=>loadOlder(olderCursor) : null}/>;
+    const circleView=view.startsWith('circle-');
+    const params=new URLSearchParams({view:circleView ? 'all' : view,sort:route.order,limit:'20'});
+    if (circleView) params.set('circle',view.slice(7));
+    if (route.query) params.set('q',route.query);
+    if (view===materialsView && route.topic) params.set('circle',route.topic);
+    const endpoint='/api/community/posts?'+params;
+    return <ServerFeed key={viewerId+':'+endpoint+':'+feedRevision} request={request} endpoint={endpoint} revision={snapshot}
+      cache={feedCache.current} query={route.query} render={(pagePosts,serverPage)=>{
+        // 点开列表里的帖子时先把这一条放进 extra：compact 快照下 snapshot.posts 是空的，
+        // 不先注入就会先闪一下「正在打开帖子…」再等单帖 GET 回来。服务端返回的帖子已含回复，可直接渲染。
+        function openFromPage(id,anchor) {
+          const hit=pagePosts.find(post=>post.id===id);
+          if (hit) addPosts([hit]);
+          openPost(id,anchor);
+        }
+        return <CommunityFeed {...props} state={{...state,posts:pagePosts}} serverPage={serverPage} onPost={openFromPage}/>;
+      }}/>;
   }
 
   return <>
@@ -709,11 +796,14 @@ function App() {
     </div>}
     <CommunityShell state={state} view={view} query={route.query} order={route.order} postId={route.postId} highlights={highlights}
       profileScreen={profileScreen} standalonePage={standalonePage} status={status}
-      onView={(v, q = route.query) => go(listUrl(v,q,route.order,v === view ? route.topic : ''),{})}
+      topicBoard={admitted && route.screen === 'home' && view === 'discussion' && !route.query && <TopicBoard key={state.user.id}
+        request={request} canManage={state.canManageTopics} compose={compose} openPost={openPost}/>}
+      onView={(v, q = route.query) => go(v==='activities' ? '/activities' : listUrl(v,q,route.order,v === view ? route.topic : ''),{})}
       onQuery={q => go(listUrl(view,q,route.order,route.topic),{},true)} onSearch={submitSearch}
       onOrder={order => go(listUrl(view,route.query,order,route.topic),{scrollY:0})}
       onCompose={compose} onPost={openPost}
-      onLogin={() => signIn()} onAccount={() => openFullProfile()} onActivity={showActivity}
+      onLogin={() => signIn()} onAccount={() => openProfile()} onActivity={showActivity}
+      onNotifications={state.identityGroups ? ()=>setOverlay({kind:'notifications'}) : undefined}
       onCreateCircle={() => setOverlay({kind:'create-circle'})}
       onVerify={() => go('/join',{})} onReview={showReview}>
       {state.canReview && route.screen === 'home' && <div className="ym-co-hero-actions">
@@ -734,27 +824,32 @@ function App() {
             ? <NavigationLogin signIn={loginWithNavigation} otpUrl={state.navigationOtpUrl}/>
             : <p>正式试点的依门账号入口尚待接通。</p>}
       </Dialog>}
-    {overlay?.kind === 'activity' && admitted && <ActivityDialog state={state} close={close} openPost={openPost}
+    {overlay?.kind === 'activity' && admitted && <ActivityDialog state={state} close={close} openPost={openPost} request={request}
+      readFeed={pagedFeed ? request : undefined}
       revise={revise} withdraw={item => contentAction('withdraw',{post:item.post,replyId:item.type==='reply' ? item.id : null})}/>}
+    {overlay?.kind === 'notifications' && signedIn && state.identityGroups &&
+      <Notifications key={viewerId} request={request} close={close} navigate={(path,id)=>go(path,{identityNotification:id})}/>}
     {overlay?.kind === 'create-circle' && admitted && <CircleDialog close={close} create={createCircle}/>}
     {overlay?.kind === 'verify' && signedIn && !admitted && <Dialog title="加入试点" close={close}>
-      {state.identityGroups && <Button variant="primary" onClick={() => go('/join',{})}>
+      {state.identityGroups && <Button variant="primary" onClick={openJoinApplication}>
         查看我的申请与邀请
       </Button>}
       <VerificationForm key={inviteCode} user={state.user} code={inviteCode} verify={verify}/>
     </Dialog>}
     {overlay?.kind === 'compose' && admitted &&
-      <ComposeDialog state={state} view={view} postType={overlay.postType} initial={overlay.initial} onClose={close} onSubmit={publish}/>
+      <ComposeDialog state={state} view={view} postType={overlay.postType} initial={overlay.initial} work={overlay.work} editing={overlay.editing}
+        topicPublication={overlay.topicPublication}
+        onClose={close} onSubmit={overlay.editing ? editPost : publish}/>
     }
     {resource && <Dialog title={resource.name} close={close}><p>{resource.body}</p>
       <ResourceLink resource={resource}/>
-      <h3>相关讨论</h3>{!related.length && <p>暂无相关帖子。</p>}
-      {related.map(p =>
-        <button key={p.id} className="ym-co-related" onClick={() => openPost(p.id,p.resource===resource.id?'':'reply-'+p.replies.find(r=>r.resource===resource.id).id)}>{p.title}</button>)}</Dialog>}
-    {overlay?.kind === 'content' && <ContentDialog action={overlay.action}
-      close={close} submit={submitAction}/>}
+      <h3>相关讨论</h3>
+      <RelatedResourcePosts key={resource.id} request={pagedFeed ? request : undefined} resource={resource.id}
+        posts={state.posts} openPost={openPost}/></Dialog>}
     {overlay?.kind === 'profile-card' && admitted && <ProfileCardDialog id={overlay.id}
       read={readProfile} onClose={close} onOpenFull={openFullProfile}/>}
+    {overlay?.kind === 'content' && <ContentDialog action={overlay.action}
+      close={close} submit={submitAction}/>}
   </>;
 }
 
