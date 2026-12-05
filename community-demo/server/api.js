@@ -10,7 +10,8 @@ import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js"
 import { screenPublication } from "./publication-screen.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, reviewItem, reviewQueue } from "./review.js";
-import { circleNameKey, circleView, getPost, ownProfile, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
+import { circleMembers, joinCircle, leaveCircle, manageCircle, moderationScope } from "./circles.js";
+import { circleNameKey, circleView, circleVisible, getPost, ownProfile, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
 
 const root = "/api/community";
 const jsonLimit = 32768;
@@ -137,15 +138,20 @@ async function write(db,actor,data,post,file,store,signal) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
       SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?
-      WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts WHERE id=? AND decision='allow' AND locked IS NULL)
+      WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts p WHERE p.id=? AND p.decision='allow' AND p.locked IS NULL
+          AND ${circleVisible("p")})
         AND (CAST(? AS text) IS NULL OR ? IN (SELECT id FROM public_replies WHERE post=?))
-      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,publishedAt,...access,post.id,parent,parent,post.id);
+      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,publishedAt,...access,post.id,actor.id,parent,parent,post.id);
   } else {
     const type=textField(data,"type",32);
     if (!Object.hasOwn(seed.types,type)) throw new Problem(400,"请选择内容类型。");
     if (seed.types[type].role && actor.role!==seed.types[type].role) throw new Problem(403,"当前账号不能发布此类型。");
     const circle = data.circle == null || data.circle === "" ? null : textField(data,"circle",64);
-    if (circle && !await db.prepare("SELECT id FROM circles WHERE id=?").bind(circle).first()) {
+    // #226 公开圈所有试点成员都能发帖（与改动前一致）；私密圈只有成员能发帖，非成员按圈子不存在处理。
+    const visibleCircle=`(CAST(? AS text) IS NULL OR EXISTS (SELECT 1 FROM circles c WHERE c.id=? AND (c.visibility='public'
+      OR EXISTS (SELECT 1 FROM circle_members m WHERE m.circle=c.id AND m.owner=?))))`;
+    const circleKeys=[circle,circle,actor.id];
+    if (circle && !await db.prepare(`SELECT 1 AS ok WHERE ${visibleCircle}`).bind(...circleKeys).first()) {
       throw new Problem(400,"请选择已有圈子。");
     }
     topic=checkTopicPublication(actor,data,type);
@@ -159,8 +165,8 @@ async function write(db,actor,data,post,file,store,signal) {
     insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle,policy,attachment,published
         ${topic ? ",topic_round,answers_topic" : ""})
       SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?,?,?${topic ? ",?,?" : ""}
-      WHERE ${activeMember} ${condition} ON CONFLICT(owner,token) DO NOTHING`)
-      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...extra,...access,...targets);
+      WHERE ${activeMember} AND ${visibleCircle} ${condition} ON CONFLICT(owner,token) DO NOTHING`)
+      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...extra,...access,...circleKeys,...targets);
   }
   if (attachment) {
     if (!store) throw new Problem(503,"附件存储暂未连接。");
@@ -201,16 +207,25 @@ async function createCircle(db,actor,data) {
   const verdict = moderate(name,description);
   if (verdict.decision !== "allow") throw new Problem(422,verdict.reason);
 
+  const visibility = data.visibility == null ? "public" : data.visibility;
+  if (!["public","private"].includes(visibility)) throw new Problem(400,"请选择公开或私密。");
+
   const id = "c-" + crypto.randomUUID();
-  const created = await db.prepare(`INSERT INTO circles(id,name,name_key,description,owner)
-    SELECT ?,?,?,?,? WHERE ${activeMember}
-    ON CONFLICT(name_key) DO NOTHING RETURNING id,name,description`)
-    .bind(id,name,key,description,actor.id,...memberBindings(actor)).first();
+  // #226 建圈人同时成为圈主，写在同一个事务里。
+  const [inserted] = await db.batch([
+    db.prepare(`INSERT INTO circles(id,name,name_key,description,owner,visibility)
+      SELECT ?,?,?,?,?,? WHERE ${activeMember}
+      ON CONFLICT(name_key) DO NOTHING RETURNING id,name,description,visibility`)
+      .bind(id,name,key,description,actor.id,visibility,...memberBindings(actor)),
+    db.prepare(`INSERT INTO circle_members(circle,owner,role,joined_at)
+      SELECT id,owner,'owner',? FROM circles WHERE id=?`).bind(new Date().toISOString(),id),
+  ]);
+  const created = inserted.results[0];
   if (!created) {
     await requireMember(db,actor);
     throw new Problem(409,"已有同名圈子，可以直接进入讨论。");
   }
-  return circleView(created);
+  return circleView({...created,role:"owner"});
 }
 
 const lockNotice = {author:"作者已关闭回复。", reviewer:"版务已关闭回复。"};
@@ -219,7 +234,8 @@ const lockNotice = {author:"作者已关闭回复。", reviewer:"版务已关闭
 // 审核员的开关和流水在同一个条件和事务里写入，重复点击不会写出多余流水。
 async function lockPost(db, actor, post, data) {
   if (typeof data.locked!=="boolean") throw new Problem(400,"请选择是否关闭回复。");
-  const reviewer=Boolean(actor.reviewer);
+  // #226 全站审核员可处置任何帖子；圈主和版主只能处置本圈帖子。
+  const reviewer=Boolean(await moderationScope(db,actor,post));
   if (!reviewer && post.owner!==actor.id) throw new Problem(403,"只有作者或版务能关闭回复。");
   if (!reviewer && !data.locked && post.locked==="reviewer") throw new Problem(403,"版务关闭的帖子只有版务能重新开放。");
   const next=data.locked ? (reviewer ? "reviewer" : "author") : null;
@@ -244,8 +260,16 @@ async function lockPost(db, actor, post, data) {
 }
 
 async function postAction(db, actor, id, action, data, store = null) {
-  if (["withdraw","hide","report"].includes(action)) return json(await handleContent(db,actor,id,action,data,store));
-  const post=await getPost(db,id);
+  if (action==="withdraw") return json(await handleContent(db,actor,id,action,data,store));
+  if (action==="hide" && !actor.reviewer) {
+    // #226 圈主和版主下架本圈内容；跨圈或不属于圈子的帖子一律拒绝。
+    const post=await getPost(db,id,actor);
+    if (!await moderationScope(db,actor,post)) throw new Problem(403,"只能处置本圈内容。");
+    return json(await handleContent(db,actor,id,action,data,store,{circle:post.circle}));
+  }
+  if (action==="hide") return json(await handleContent(db,actor,id,action,data,store));
+  const post=await getPost(db,id,actor);
+  if (action==="report") return json(await handleContent(db,actor,post.id,action,data,store));
   if (action==="lock") return json(await lockPost(db,actor,post,data));
   if (action==="save") {
     if (typeof data.saved!=="boolean") throw new Problem(400,"请选择收藏状态。");
@@ -368,6 +392,13 @@ export async function api(request,env) {
       if (!Number.isInteger(limit) || limit<1 || limit>postPage.max) throw new Problem(400,"每页帖子数量超出范围。");
       return json(await postsAfter(db,actor,readCursor(params.get("cursor")),limit));
     }
+    const members = /^\/api\/community\/circles\/([\w-]+)\/members$/.exec(path);
+    if (request.method==="GET" && members) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      if (!usesNavigation) await ready(db,examples);
+      return json(await circleMembers(db,actor,members[1]));
+    }
     if (request.method==="GET" && path===root+"/review/page") {
       const params = new URL(request.url).searchParams;
       return json(await reviewQueue(db,actor,{kind:params.get("queue") ?? "",rawCursor:params.get("cursor")}));
@@ -378,7 +409,10 @@ export async function api(request,env) {
     if (request.method==="GET" && (profile || avatar || attachment)) {
       if (!actor) throw new Problem(401,"请先登录社区。");
       await requireMember(db,actor);
-      if (attachment) return await downloadAttachment(db,env.ATTACHMENTS,attachment[1],attachment[2]);
+      if (attachment) {
+        await getPost(db,attachment[1],actor);
+        return await downloadAttachment(db,env.ATTACHMENTS,attachment[1],attachment[2]);
+      }
       return profile ? json(await readProfile(db,profile[1])) : await readAvatar(db,env.AVATARS,avatar[1]);
     }
     if (request.method!=="POST") throw new Problem(404,"接口不存在。");
@@ -399,7 +433,8 @@ export async function api(request,env) {
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
     const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|withdraw|hide|report)$/.exec(path);
-    if (!review && !report && !match && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
+    const circleAction=/^\/api\/community\/circles\/([\w-]+)\/(join|leave|manage)$/.exec(path);
+    if (!review && !report && !match && !circleAction && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
     const publishing=path===root+"/posts" || match?.[2]==="replies";
@@ -417,12 +452,15 @@ export async function api(request,env) {
     if (review) return json(await reviewItem(db,actor,review[1],data));
     if (report) return json(await dismissReport(db,actor,report[1]));
     // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
-    const moderating = match?.[2] === "hide" || (match?.[2] === "lock" && actor.reviewer);
+    const moderating = actor.reviewer && (match?.[2] === "hide" || match?.[2] === "lock");
     if (!withFile && !moderating) await requireMember(db,actor);
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
+    if (circleAction?.[2]==="join") return json(await joinCircle(db,actor,circleAction[1]));
+    if (circleAction?.[2]==="leave") return json(await leaveCircle(db,actor,circleAction[1]));
+    if (circleAction) return json(await manageCircle(db,actor,circleAction[1],data));
     if (publishing) {
-      const post=match ? await getPost(db,match[1]) : null;
+      const post=match ? await getPost(db,match[1],actor) : null;
       return json(await write(db,actor,data,post,file,env.ATTACHMENTS),201);
     }
     return await postAction(db,actor,match[1],match[2],data,env.ATTACHMENTS);

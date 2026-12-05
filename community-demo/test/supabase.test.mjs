@@ -15,6 +15,7 @@ const numbersMigration = new URL("../../supabase/migrations/20261202000100_share
 const identityMigration = new URL("../../supabase/migrations/20261203000100_community_identity.sql",import.meta.url);
 const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_short_join_codes.sql",import.meta.url);
 const topicsMigration = new URL("../../supabase/migrations/20261204000100_community_topics.sql",import.meta.url);
+const circleMembersMigration = new URL("../../supabase/migrations/20261205000100_community_circle_members.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
@@ -121,6 +122,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(lockMigration,"utf8"));
   await pg.exec(await readFile(identityMigration,"utf8"));
   await pg.exec(await readFile(topicsMigration,"utf8"));
+  await pg.exec(await readFile(circleMembersMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
   assert.ok(lockChecks.rows.some(({rule})=>rule.includes("locked") && rule.includes("author") && rule.includes("reviewer")));
@@ -134,6 +136,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await assert.rejects(pg.query("SELECT evidence FROM yimen_community.identity_applications"),{code:"42501"});
   await assert.rejects(pg.query("SELECT owner FROM yimen_community.topic_supports"),{code:"42501"});
   await assert.rejects(pg.query("SELECT id FROM yimen_community.topic_rounds"),{code:"42501"});
+  await assert.rejects(pg.query("SELECT owner FROM yimen_community.circle_members"),{code:"42501"});
   await pg.exec("RESET ROLE; SET ROLE yimen_community_runtime");
 
   const work = {id:"00000000-0000-4000-8000-000000000111",title:"联调导航作品",visibility:"public"};
@@ -354,6 +357,25 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.deepEqual(await (await lock(operator,false)).json(),{locked:null});
   const lockEvents = await pg.query("SELECT action FROM yimen_community.moderation_events WHERE target=$1",[post]);
   assert.deepEqual(lockEvents.rows.map(row=>row.action).sort(),["replies_locked","replies_unlocked"]);
+  // #226 PostgreSQL 上的私密圈隔离与版主范围。
+  const circleCreated=await request(root+"/circles",{cookies:writer,data:{name:"联调私密圈",description:"组内交流。",visibility:"private"}});
+  assert.equal(circleCreated.status,201);
+  const privateCircle=(await circleCreated.json()).id;
+  const circlePost=await request(root+"/posts",{cookies:writer,data:{title:"组内安排",body:"本周组会改到周五。",type:"discussion",token:"circle-post",circle:privateCircle}});
+  assert.equal(circlePost.status,201,JSON.stringify(await circlePost.clone().json()));
+  const circlePostId=(await circlePost.json()).id;
+  assert.equal((await request(root+"/posts/"+circlePostId,{cookies:reader})).status,404);
+  assert.ok(!(await (await request(root,{cookies:reader})).json()).circles.some(item=>item.id===privateCircle));
+  assert.equal((await request(root+"/posts",{cookies:reader,data:{title:"闯入",body:"试试能否发帖。",type:"discussion",token:"sneak",circle:privateCircle}})).status,400);
+  const readerProfile=(await (await request(root,{cookies:reader})).json()).user.profile.id;
+  const manageCircle=data=>request(root+"/circles/"+privateCircle+"/manage",{cookies:writer,data});
+  assert.equal((await manageCircle({action:"add",profile:readerProfile})).status,200);
+  assert.equal((await manageCircle({action:"role",profile:readerProfile,role:"moderator"})).status,200);
+  assert.equal((await request(root+"/posts/"+circlePostId,{cookies:reader})).status,200);
+  assert.equal((await request(root+"/posts/"+post+"/hide",{cookies:reader,data:{reason:"跨圈尝试。"}})).status,403);
+  assert.deepEqual(await (await request(root+"/posts/"+circlePostId+"/lock",{cookies:reader,data:{locked:true}})).json(),{locked:"reviewer"});
+  assert.equal((await manageCircle({action:"remove",profile:readerProfile})).status,200);
+  assert.equal((await request(root+"/posts/"+circlePostId,{cookies:reader})).status,404);
   const riskForm=new FormData();
   riskForm.set("content",JSON.stringify({
     body:"网传下周考试取消，请留意。",parent:replyId,token:"risk-followup",

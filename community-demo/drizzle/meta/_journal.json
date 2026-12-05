@@ -78,6 +78,13 @@
       "when": 1796361548728,
       "tag": "0010_topic_collection",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796436716435,
+      "tag": "0011_circle_members",
+      "breakpoints": true
     }
   ]
 }

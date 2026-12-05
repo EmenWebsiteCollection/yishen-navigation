@@ -78,14 +78,17 @@ export async function reviewQueue(db, actor, { kind = null, rawCursor = null } =
   return result;
 }
 
-async function changeDecision(db, actor, table, predicate, keys, decision, reason, { clearAttachment = false } = {}) {
+async function changeDecision(db, actor, table, predicate, keys, decision, reason,
+  { clearAttachment = false, post = null, reply = "" } = {}) {
   const date = new Date().toISOString();
+  // 流水编号先生成，下架时按它关闭同一事务里的相关举报。
+  const event = crypto.randomUUID();
   const attachmentClause = clearAttachment ? ",attachment=NULL" : "";
   // 处置与流水使用同一个条件和事务。重试或他人已处理时不会写入重复流水。
   const [, result] = await db.batch([
     db.prepare(`${publicReplies} INSERT INTO moderation_events(id,target,actor,action,reason,date)
       SELECT ?,id,?,?,?,? FROM ${table} WHERE ${predicate}`)
-      .bind(crypto.randomUUID(),actor.id,decision,reason,date,...keys),
+      .bind(event,actor.id,decision,reason,date,...keys),
     db.prepare(`${publicReplies} UPDATE ${table} SET decision=?,reason=?,reviewed=1${attachmentClause},
       published=CASE WHEN ?='allow' THEN ? ELSE published END
       WHERE ${predicate} RETURNING id`).bind(decision,reason,decision,date,...keys),
@@ -130,8 +133,10 @@ export async function reviewItem(db, actor, id, data) {
     "id=? AND decision='review' AND owner IS DISTINCT FROM ?" + guard,[id,actor.id],data.verdict,reason);
 }
 
-export async function handleContent(db, actor, post, action, data, store = null) {
-  if (action === "hide") requireReviewer(actor);
+// scope.circle：圈主或版主下架本圈内容时由 api.js 传入。写入条件里再核对一次角色，
+// 处置与角色变动并发时，被撤销的版主不会写入成功。
+export async function handleContent(db, actor, post, action, data, store = null, scope = {}) {
+  if (action === "hide" && !scope.circle) requireReviewer(actor);
   if (action === "report") await requireMember(db,actor);
   const reply = data.replyId == null || data.replyId === "" ? "" : textField(data,"replyId",128);
   const table = reply ? "replies" : "posts";
@@ -149,7 +154,10 @@ export async function handleContent(db, actor, post, action, data, store = null)
     // 下载接口已按 decision='allow' 拒绝访问（返回 404）；
     // 同时自动关闭指向该帖（或其下全部回复）/ 该回复的未处理举报，避免陈旧举报残留（#237-15）。
     const reason = textField(data,"reason",180);
-    return changeDecision(db,actor,table,match + " AND " + visibility,keys,"hidden",reason,{post,reply});
+    const circleGuard = scope.circle ? ` AND EXISTS (SELECT 1 FROM posts sp JOIN circle_members sm ON sm.circle=sp.circle
+      WHERE sp.id=? AND sp.circle=? AND sm.owner=? AND sm.role IN ('owner','moderator'))` : "";
+    const guardKeys = scope.circle ? [post,scope.circle,actor.id] : [];
+    return changeDecision(db,actor,table,match + " AND " + visibility + circleGuard,[...keys,...guardKeys],"hidden",reason,{post,reply});
   }
   if (action === "restore") {
     const reason = textField(data,"reason",180);
