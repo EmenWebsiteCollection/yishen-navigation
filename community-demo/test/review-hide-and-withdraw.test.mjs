@@ -48,7 +48,9 @@ test("#237-15 版务下架帖子或回复时在事务内同步关闭对应未处
     { reason: "包含违规外链" }
   );
   assert.equal(postOutcome.decision, "hidden");
-  assert.equal(executedBatches[0].length, 4);
+  // 流水、处置、举报流水、关闭举报，以及 #303 给内容作者的通知。
+  assert.equal(executedBatches[0].length, 5);
+  assert.match(executedBatches[0][4].sql, /INSERT INTO notifications/);
   assert.equal(reports[0].closed, 1);
   assert.equal(reports[1].closed, 1);
   assert.equal(reports[2].closed, 0);

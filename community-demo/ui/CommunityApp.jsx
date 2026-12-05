@@ -12,6 +12,7 @@ import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
 import { TopicBoard, TopicThread } from './TopicCollection.jsx';
+import { ForumNotifications } from './ForumNotifications.jsx';
 import { communityWorkId } from '../../shared/community-work.js';
 
 const demo = __YIMEN_PUBLIC_PREVIEW__ ? await import('../dev/public-preview.js') : null;
@@ -531,6 +532,9 @@ function App() {
     }
     return result;
   }
+  function updateUnread(count) {
+    setSnapshot(data => data && data.unreadNotifications !== count ? {...data,unreadNotifications:count} : data);
+  }
   function showActivity() {
     setOverlay({kind:'activity'});
     sync().catch(() => {});
@@ -720,6 +724,7 @@ function App() {
       onOrder={order => go(listUrl(view,route.query,order,route.topic),{scrollY:0})}
       onCompose={compose} onPost={openPost}
       onLogin={() => signIn()} onAccount={() => openProfile()} onActivity={showActivity}
+      unreadNotifications={state.unreadNotifications ?? 0} onNotifications={() => setOverlay({kind:'notifications'})}
       onCreateCircle={() => setOverlay({kind:'create-circle'})}
       onVerify={() => go('/join',{})} onReview={showReview}>
       {state.canReview && route.screen === 'home' && <div className="ym-co-hero-actions">
@@ -742,6 +747,8 @@ function App() {
       </Dialog>}
     {overlay?.kind === 'activity' && admitted && <ActivityDialog state={state} close={close} openPost={openPost} request={request}
       revise={revise} withdraw={item => contentAction('withdraw',{post:item.post,replyId:item.type==='reply' ? item.id : null})}/>}
+    {overlay?.kind === 'notifications' && admitted && <ForumNotifications request={request} close={close}
+      openPost={openPost} openActivity={showActivity} updateUnread={updateUnread}/>}
     {overlay?.kind === 'create-circle' && admitted && <CircleDialog close={close} create={createCircle}/>}
     {overlay?.kind === 'verify' && signedIn && !admitted && <Dialog title="加入试点" close={close}>
       {state.identityGroups && <Button variant="primary" onClick={openJoinApplication}>

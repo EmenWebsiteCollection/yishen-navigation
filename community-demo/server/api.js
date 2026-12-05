@@ -9,6 +9,7 @@ import { activeMember, batchInvitations, confirmCode, identity, issueCode, membe
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { addPublicWorkLinks, publicationResource, publicNavigationWorks } from "./navigation-works.js";
 import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
+import { acceptedNotification, listNotifications, moderationNotification, readNotifications, replyNotification, unreadNotifications } from "./notifications.js";
 import { screenPublication } from "./publication-screen.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, ownReports, reviewItem, reviewQueue } from "./review.js";
@@ -185,9 +186,11 @@ async function write(db,actor,data,post,file,env) {
   }
   let published;
   try {
+    // #303 直接公开的回复在同一事务里通知对方；重复提交时插入被跳过，新编号查不到回复，也就不会重复通知。
+    const notify=post && verdict.decision==="allow" ? [replyNotification(db,id,date)] : [];
     const statements=verdict.decision==="review"
       ? [db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),insert,previous]
-      : [insert,previous];
+      : [insert,...notify,previous];
     const result=(await db.batch(statements)).at(-1);
     published=result.results[0];
   } catch (error) {
@@ -275,12 +278,15 @@ async function lockPost(db, actor, post, data) {
   const keys=reviewer ? [post.id,next] : [post.id];
   const update=db.prepare(`UPDATE posts SET locked=? WHERE ${predicate} RETURNING id`).bind(next,...keys);
   if (reviewer) {
+    const event=crypto.randomUUID();
     await db.batch([
       db.prepare(`INSERT INTO moderation_events(id,target,actor,action,reason,date)
         SELECT ?,id,?,?,?,? FROM posts WHERE ${predicate}`)
-        .bind(crypto.randomUUID(),actor.id,data.locked ? "replies_locked" : "replies_unlocked",
+        .bind(event,actor.id,data.locked ? "replies_locked" : "replies_unlocked",
           data.locked ? "关闭回复" : "重新开放回复",new Date().toISOString(),...keys),
       update,
+      // #303 版务关闭回复时通知帖子作者；重新开放不发通知。
+      ...(data.locked ? [moderationNotification(db,event,"locked","posts",post.id)] : []),
     ]);
   } else {
     await update.run();
@@ -309,10 +315,14 @@ async function postAction(db, actor, id, action, data, store = null) {
     return json({accepted:null});
   }
   const answer=textField(data,"replyId",128);
-  const result=await db.prepare(`UPDATE posts SET accepted=? WHERE id=? AND decision='allow' AND EXISTS
-    (SELECT 1 FROM replies WHERE id=? AND post=? AND parent IS NULL AND decision='allow' AND owner IS DISTINCT FROM ?)`)
-    .bind(answer,post.id,answer,post.id,actor.id).run();
-  if (!result.meta.changes) throw new Problem(400,"请选择其他同学在本帖中的公开回答。");
+  // #303 采纳和通知同一事务；重复采纳同一回答时通知按回答编号去重。
+  const [result]=await db.batch([
+    db.prepare(`UPDATE posts SET accepted=? WHERE id=? AND decision='allow' AND EXISTS
+      (SELECT 1 FROM replies WHERE id=? AND post=? AND parent IS NULL AND decision='allow' AND owner IS DISTINCT FROM ?)
+      RETURNING id`).bind(answer,post.id,answer,post.id,actor.id),
+    acceptedNotification(db,post.id,answer),
+  ]);
+  if (!result.results.length) throw new Problem(400,"请选择其他同学在本帖中的公开回答。");
   return json({accepted:answer});
 }
 
@@ -338,6 +348,7 @@ export async function api(request,env) {
       const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
       const data=await snapshot(db,actor,access,authMode,undefined,{compact:new URL(request.url).searchParams.get("compact")==="1"});
       if (access) data.feedQueryAvailable=true;
+      if (access) data.unreadNotifications=await unreadNotifications(db,actor);
       data.canManageTopics=Boolean(access && actor.pilotMentor);
       if (actor && !session?.user?.is_anonymous && groups.length) data.identityGroups=groups;
       if (actor && accountNumbersEnabled(env) && !session?.user?.is_anonymous) {
@@ -402,6 +413,12 @@ export async function api(request,env) {
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);
       return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env)});
+    }
+    // #303 社区站内通知。和身份审核通知（#268）的 /notifications 分开，合并后可在同一个面板里显示。
+    if (request.method==="GET" && path===root+"/inbox") {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      return json(await listNotifications(db,actor,new URL(request.url).searchParams));
     }
     // #228 分页：GET /posts 按最近活跃取更早的一页，GET /posts/<编号> 取单帖。
     if (request.method==="GET" && [root+"/feed/highlights",root+"/feed/replies"].includes(path)) {
@@ -469,7 +486,7 @@ export async function api(request,env) {
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
     const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
-    if (!review && !report && !match && !["posts","verify","invite","circles","profile"].some(route=>path===root+"/"+route)) {
+    if (!review && !report && !match && !["posts","verify","invite","circles","profile","inbox/read"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
     const publishing=path===root+"/posts" || match?.[2]==="replies";
@@ -490,6 +507,7 @@ export async function api(request,env) {
     const moderating = ["hide","restore"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
     if (!withFile && !moderating) await requireMember(db,actor);
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
+    if (path===root+"/inbox/read") return json(await readNotifications(db,actor,data));
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
     if (publishing) {
       const post=match ? await getPost(db,match[1]) : null;
