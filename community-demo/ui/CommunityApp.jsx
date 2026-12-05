@@ -523,7 +523,7 @@ function App() {
   }
   function showReview() { if (route.screen !== 'review') go('/review',{}); }
   async function manageInvitation(fields) {
-    const result = await request('/api/community/invite',fields);
+    const result = await request(Array.isArray(fields.accounts) ? '/api/community/invite/batch' : '/api/community/invite',fields);
     if (Object.hasOwn(result,'mentorAccess')) {
       setReviewData(current => current?.reviewer === reviewer && current.items
         ? {...current,items:{...current.items,mentorAccess:result.mentorAccess}} : current);

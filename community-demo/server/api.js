@@ -3,7 +3,7 @@ import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
-import { activeMember, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
+import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
 import { screenPublication } from "./publication-screen.js";
@@ -349,6 +349,9 @@ export async function api(request,env) {
     }
     if (request.method!=="POST") throw new Problem(404,"接口不存在。");
     if (!actor) throw new Problem(401,"请先登录社区。");
+    if (path===root+"/invite/batch") {
+      return json(await batchInvitations(db,actor,await payload(request),env,()=>allowance(db,actor.id)));
+    }
     if (path===root+"/profile/avatar") {
       requireSameOrigin(request);
       if (contentType(request) !== "image/png") {

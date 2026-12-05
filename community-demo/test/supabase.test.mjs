@@ -248,6 +248,17 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
     assert.equal((await request(path,{cookies,data:{account:user.uid,action:"status"}})).status,403);
     let code=legacyInvite;
     if (name==="writer") {
+      const batch=path+"/batch";
+      const apply=(action,accounts)=>request(batch,{cookies:operator,data:{action,accounts}});
+      const [issued,duplicate]=(await (await apply("issue",[user.joinCode,user.uid])).json()).results;
+      assert.equal(issued.ok,true);
+      assert.equal(duplicate.status,409);
+      const [revoked]=(await (await apply("revoke",[user.uid])).json()).results;
+      assert.equal(revoked.ok,true);
+      assert.equal((await request(root+"/verify",{cookies,data:{code:issued.code}})).status,422);
+      const [checked]=(await (await apply("status",[user.uid])).json()).results;
+      assert.equal(checked.status,"inactive");
+      assert.deepEqual(checked.history.map(event=>event.action).sort(),["invite_issued","invite_revoked"]);
       const response=await request(path,{cookies:operator,data:{account:user.joinCode}});
       assert.equal(response.status,200);
       code=(await response.json()).code;

@@ -88,7 +88,54 @@ export async function issueCode(db, actor, data, env) {
   const mentorAction = data.action === "open-mentor" || data.action === "stop-mentor";
   const account = mentorAction ? await pilotMentorOwner(env) : await resolveInvitationAccount(db,env,data);
   if (!account) throw new Problem(409, "请先由负责人配置唯一的宗主账号。");
-  if (data.action === "status" && accountNumbersEnabled(env)) {
+  return manageInvitation(db,actor,account,data.action,env);
+}
+
+async function invitationHistory(db,account) {
+  const [history] = await db.batch([db.prepare(`SELECT e.id,e.action,e.date,
+    COALESCE(p.display_name,substr(e.actor,1,8)) AS operator
+    FROM moderation_events e LEFT JOIN community_profiles p ON p.owner=e.actor
+    WHERE e.target=? AND e.action IN ('invite_issued','invite_revoked','membership_suspended','mentor_pilot_granted')
+    ORDER BY e.date DESC,e.id DESC LIMIT 5`).bind(account)]);
+  return history.results;
+}
+
+export async function batchInvitations(db,actor,data,env,spend) {
+  requireReviewer(actor);
+  if (!accountNumbersEnabled(env)) throw new Problem(404,"批量操作需要先启用账号编号。");
+  const {action,accounts} = data;
+  if (!["status","issue","revoke"].includes(action)) throw new Problem(400,"请选择批量邀请操作。");
+  if (!Array.isArray(accounts) || !accounts.length || accounts.length > 10) {
+    throw new Problem(400,"一次请输入 1 到 10 个账号编号。");
+  }
+  const targets = accounts.map(account=>textField({account},"account",80));
+  const seen = new Set(), results = [];
+  if (action === "status") await spend();
+  for (const [index,input] of targets.entries()) {
+    try {
+      if (action !== "status") await spend();
+      const account = await resolveInvitationAccount(db,env,{account:input});
+      if (seen.has(account)) throw new Problem(409,"这组编号已指向本批次中的同一个账号。");
+      seen.add(account);
+      const result = await manageInvitation(db,actor,account,action,env,true);
+      const history = action === "status" ? await invitationHistory(db,account) : undefined;
+      results.push({account:input,ok:true,...result,history});
+    } catch (error) {
+      const status = error instanceof Problem ? error.status : 503;
+      if (status === 503) console.error("Community invitation batch interrupted",error.name);
+      results.push({account:input,ok:false,status,message:status === 503 ? "处理暂时中断，请重新查询状态。" : error.message});
+      if (status === 429 || status === 503) {
+        results.push(...targets.slice(index+1).map(account=>({account,ok:false,status,message:"本批已停止，这一项未执行。"})));
+        break;
+      }
+    }
+  }
+  return {results};
+}
+
+async function manageInvitation(db,actor,account,action,env,onlyUnissued=false) {
+  const mentorAction = action === "open-mentor" || action === "stop-mentor";
+  if (action === "status" && accountNumbersEnabled(env)) {
     const record = await db.prepare(`SELECT verified_at AS "verifiedAt",mentor_granted AS "mentorGranted",
       code_expires AS "expiresAt",code_hash IS NOT NULL AS "hasCode",application_invite AS "applicationInvite"
       FROM pilot_members WHERE owner=?`).bind(account).first();
@@ -102,15 +149,20 @@ export async function issueCode(db, actor, data, env) {
     if (record.hasCode && record.expiresAt > Date.now()) return {status:"pending",expiresAt:Number(record.expiresAt)};
     return {status:"inactive"};
   }
-  if (data.action === "open-mentor") return openMentorPilot(db, actor, account);
-  if (data.action === "revoke") {
-    const changed = await db.prepare(`UPDATE pilot_members SET code_hash=NULL,code_expires=0,application_invite=NULL
-      WHERE owner=? AND (code_hash IS NOT NULL OR application_invite IS NOT NULL)
-        AND verified_at IS NULL RETURNING owner`).bind(account).first();
-    if (!changed) throw new Problem(409,"当前没有待兑换邀请。");
+  if (action === "open-mentor") return openMentorPilot(db, actor, account);
+  if (action === "revoke") {
+    const pending = "owner=? AND (code_hash IS NOT NULL OR application_invite IS NOT NULL) AND verified_at IS NULL";
+    const [,changed] = await db.batch([
+      db.prepare(`INSERT INTO moderation_events(id,target,actor,action,reason,date)
+        SELECT ?,owner,?,'invite_revoked','撤销未用邀请',? FROM pilot_members WHERE ${pending}`)
+        .bind(crypto.randomUUID(),actor.id,new Date().toISOString(),account),
+      db.prepare(`UPDATE pilot_members SET code_hash=NULL,code_expires=0,application_invite=NULL
+        WHERE ${pending} RETURNING owner`).bind(account),
+    ]);
+    if (!changed.results.length) throw new Problem(409,"当前没有待兑换邀请。");
     return {revoked:true};
   }
-  if (data.action === "suspend" || data.action === "stop-mentor") {
+  if (action === "suspend" || action === "stop-mentor") {
     const expiry = membershipCutoff();
     const [,changed] = await db.batch([
       db.prepare(`INSERT INTO moderation_events(id,target,actor,action,reason,date)
@@ -123,20 +175,28 @@ export async function issueCode(db, actor, data, env) {
     if (!changed.results.length) throw new Problem(409,"这个账号当前没有有效的试点资格。");
     return account === await pilotMentorOwner(env) ? {suspended:true,mentorAccess:false} : {suspended:true};
   }
-  if (data.action != null && data.action !== "issue") throw new Problem(400, "请选择邀请操作。");
+  if (action != null && action !== "issue") throw new Problem(400, "请选择邀请操作。");
   if (account === actor.id) throw new Problem(403, "请由另一位审核员核验你的账号。");
   const now = Date.now();
   const code = hex(crypto.getRandomValues(new Uint8Array(8))).toUpperCase();
   const codeHash = await digest(account + ":" + code);
-  const issued = await db.prepare(`INSERT INTO pilot_members(owner,verifier,code_hash,code_expires)
+  const issue = db.prepare(`INSERT INTO pilot_members(owner,verifier,code_hash,code_expires)
     VALUES(?,?,?,?) ON CONFLICT(owner) DO UPDATE SET
       verifier=excluded.verifier,code_hash=excluded.code_hash,code_expires=excluded.code_expires,
       attempts=0,verified_at=NULL,application_invite=NULL
     WHERE NOT (${membershipWindow})
       AND (pilot_members.application_invite IS NULL OR pilot_members.verified_at IS NOT NULL)
-      AND pilot_members.code_expires<=? RETURNING owner`)
-    .bind(account,actor.id,codeHash,now + codeDuration,1,membershipCutoff(),now + codeDuration - 60_000).first();
-  if (!issued) throw new Problem(409, "该账号已加入，或刚发过邀请，请稍后重试。");
+      AND pilot_members.code_expires<=?
+      AND (?=0 OR pilot_members.code_hash IS NULL OR pilot_members.code_expires<=?) RETURNING owner`)
+    .bind(account,actor.id,codeHash,now + codeDuration,1,membershipCutoff(),now + codeDuration - 60_000,onlyUnissued ? 1 : 0,now);
+  const [issued] = await db.batch([
+    issue,
+    db.prepare(`INSERT INTO moderation_events(id,target,actor,action,reason,date)
+      SELECT ?,owner,?,'invite_issued','发放账号绑定邀请',? FROM pilot_members WHERE owner=? AND code_hash=?`)
+      .bind(crypto.randomUUID(),actor.id,new Date(now).toISOString(),account,codeHash),
+  ]);
+  if (!issued.results.length) throw new Problem(409, onlyUnissued
+    ? "该账号已有资格或待兑换邀请，请重新查询。" : "该账号已加入，或刚发过邀请，请稍后重试。");
   return {code, expiresAt:now + codeDuration};
 }
 
