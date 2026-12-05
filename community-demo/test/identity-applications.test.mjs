@@ -20,7 +20,8 @@ function setup() {
       const multipart = body instanceof FormData;
       if (body && !multipart) headers.set("Content-Type","application/json");
       return api(new Request(origin+path,{headers,method:body ? "POST" : "GET",
-        body:multipart || !body ? body : JSON.stringify(body)}),env,name ? {id:name,email:name+"@example.test"} : undefined);
+        body:multipart || !body ? body : JSON.stringify(body)}),env,
+      name ? {id:name,email:name+"@example.test",preview:true} : undefined);
     };
   }
   return {env,member:client("applicant"),other:client("other"),reviewer:client("reviewer"),second:client("second"),guest:client()};

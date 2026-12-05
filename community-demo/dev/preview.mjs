@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import { fetchLocalPreview } from "../dist/server/index.js";
+// 预览入口由 `node build.mjs --preview` 单独打包；正式的 dist/server/index.js 不含它。
+import { fetchLocalPreview } from "../dist/server/preview.js";
 import { createLocalDatabase } from "./local-db.mjs";
 import { createObjectStore } from "./object-store.mjs";
 import { identity } from "../server/membership.js";
@@ -13,7 +14,8 @@ const env = { DB: createLocalDatabase(), AVATARS: createObjectStore(), ATTACHMEN
 const simulate = process.env.YIMEN_PREVIEW_ACCOUNTS === "1";
 const accounts = {a:"模拟同学 A（已受邀）",b:"模拟同学 B（待邀请）",reviewer:"模拟审核员",mentor:"模拟宗主",dev:"模拟开发组"};
 const signIn = "/trial-signin", signOut = "/trial-signout";
-const previewUser = account => ({id:"local-preview/"+account,email:account+"@example.test"});
+// 本机预览身份必须带 preview:true 标记，服务端只认这个显式标记。
+const previewUser = account => ({id:"local-preview/"+account,email:account+"@example.test",preview:true});
 if (simulate) {
   Object.assign(env,{
     YIMEN_PREVIEW_ACCOUNTS:"1",

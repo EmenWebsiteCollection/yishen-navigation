@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const publicPreview = process.argv.includes("--public-preview");
+// 本机预览入口只在显式传入 --preview 时额外打包，正式构建不含 fetchLocalPreview。
+const localPreview = process.argv.includes("--preview");
 const ui = await build({
   absWorkingDir:fileURLToPath(new URL(".",import.meta.url)),
   entryPoints:["ui/CommunityApp.jsx"], outdir:"bundle", bundle:true, write:false,
@@ -49,6 +51,7 @@ const backend = {
   }],
 };
 await build({...backend,entryPoints:["server/worker.js"],outfile:"dist/server/index.js",platform:"browser"});
+if (localPreview) await build({...backend,entryPoints:["dev/preview-worker.js"],outfile:"dist/server/preview.js",platform:"browser"});
 await build({...backend,entryPoints:["server/supabase-worker.js"],outfile:"dist/supabase/index.js",
   platform:"node",conditions:["workerd"],external:["cloudflare:*"]});
 await mkdir("dist/.openai",{recursive:true});

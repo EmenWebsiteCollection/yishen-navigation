@@ -21,7 +21,7 @@ export const previewAccounts = {
 let account = "a";
 let initialized;
 const avatarUrls = new Map();
-const previewUser = name => name==="guest" ? undefined : {id:"public-preview/"+name,email:name+"@example.test"};
+const previewUser = name => name==="guest" ? undefined : {id:"public-preview/"+name,email:name+"@example.test",preview:true};
 
 function previewRequest(path, options) {
   const headers = new Headers(options.headers);

@@ -33,8 +33,13 @@ async function pilotMentorOwner(env) {
   return id ? memberKey(id, env.COMMUNITY_AUTH === "supabase") : null;
 }
 
+// 预览身份只接受本机预览代码显式构造、并带 preview:true 标记的对象。
+// 没有标记的对象一律当访客：请求头、请求体或会话派生的对象误传到第三个参数时不会静默变成成员或审核员。
+const isMarkedPreview = value => value != null && typeof value === "object" && value.preview === true;
+
 export async function identity(env, navigationUser, previewUser) {
   const navigation = env.COMMUNITY_AUTH === "supabase";
+  if (!navigation && !isMarkedPreview(previewUser)) return null;
   const user = navigation ? navigationUser : previewUser;
   if (!user || typeof user.id!=="string" || navigation && (user.is_anonymous || !uuid.test(user.id.toLowerCase()))) return null;
   const id = navigation ? user.id.toLowerCase() : user.id;
