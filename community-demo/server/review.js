@@ -1,6 +1,7 @@
 import { reportReasons } from "../shared/content.js";
 import { discardAttachment } from "./attachments.js";
 import { requireMember, requireReviewer } from "./membership.js";
+import { moderationNotification, replyNotification } from "./notifications.js";
 import { priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
 import { parseStoredJson, Problem, publicReplies, readCursor, textField } from "./storage.js";
 
@@ -79,7 +80,7 @@ export async function reviewQueue(db, actor, { kind = null, rawCursor = null } =
 }
 
 async function changeDecision(db, actor, table, predicate, keys, decision, reason,
-  { clearAttachment = false, post = null, reply = "", restore = false } = {}) {
+  { clearAttachment = false, post = null, reply = "", restore = false, notify = null } = {}) {
   const date = new Date().toISOString();
   // 流水编号先生成，下架时按它关闭同一事务里的相关举报（#237-15）。
   const event = crypto.randomUUID();
@@ -93,6 +94,8 @@ async function changeDecision(db, actor, table, predicate, keys, decision, reaso
       published=CASE WHEN ?='allow' THEN COALESCE(published,?) ELSE published END
       WHERE ${predicate} RETURNING id`).bind(decision,reason,decision,date,...keys),
     ...(post ? closeHiddenReports(db, actor, post, reply, event, reason, date) : []),
+    // #303 通知与处置同一事务：流水没写入（重复点击、他人已处理）时通知也不会写入。
+    ...(notify ? [notify(event, date)] : []),
   ]);
   if (!result.results.length) throw new Problem(409,"内容已处理或当前不可操作。");
   return {decision};
@@ -129,8 +132,10 @@ export async function reviewItem(db, actor, id, data) {
   const reply = id.startsWith("r-");
   const reason = data.verdict === "allow" ? "审核通过，已公开。" : textField(data,"reason",180);
   const guard = data.verdict === "allow" && reply ? " AND " + parentIsPublic : "";
+  // #303 复核通过的回复此时才算公开，再通知帖子作者或上一条发言的作者。
+  const notify = data.verdict === "allow" && reply ? (_event, date) => replyNotification(db,id,date) : null;
   return changeDecision(db,actor,reply ? "replies" : "posts",
-    "id=? AND decision='review' AND owner IS DISTINCT FROM ?" + guard,[id,actor.id],data.verdict,reason);
+    "id=? AND decision='review' AND owner IS DISTINCT FROM ?" + guard,[id,actor.id],data.verdict,reason,{notify});
 }
 
 export async function handleContent(db, actor, post, action, data, store = null) {
@@ -157,12 +162,14 @@ export async function handleContent(db, actor, post, action, data, store = null)
     // 下载接口已按 decision='allow' 拒绝访问（返回 404）；
     // 同时自动关闭指向该帖（或其下全部回复）/ 该回复的未处理举报，避免陈旧举报残留（#237-15）。
     const reason = textField(data,"reason",180);
-    return changeDecision(db,actor,table,match + " AND " + visibility,keys,"hidden",reason,{post,reply});
+    return changeDecision(db,actor,table,match + " AND " + visibility,keys,"hidden",reason,{post,reply,
+      notify:event => moderationNotification(db,event,"hidden",table,post,reply)});
   }
   if (action === "restore") {
     const reason = textField(data,"reason",180);
     const publicParent = reply ? " AND " + parentIsPublic : "";
-    return changeDecision(db,actor,table,match + " AND decision='hidden'" + publicParent,keys,"allow",reason,{restore:true});
+    return changeDecision(db,actor,table,match + " AND decision='hidden'" + publicParent,keys,"allow",reason,{restore:true,
+      notify:event => moderationNotification(db,event,"restored",table,post,reply)});
   }
   if (typeof data.reason!=="string" || !Object.hasOwn(reportReasons,data.reason)) throw new Problem(400,"请选择举报原因。");
   const result = await db.prepare(`${publicReplies}
