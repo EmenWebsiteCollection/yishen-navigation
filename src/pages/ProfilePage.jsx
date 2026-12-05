@@ -363,8 +363,21 @@ export function ProfilePage() {
   const handleToggleVisibility = async (work) => {
     try {
       const next = work.visibility === 'private' ? 'public' : 'private';
-      await setWorkVisibility(work.id, next);
-      setWorks((prev) => prev.map((w) => (w.id === work.id ? { ...w, visibility: next } : w)));
+      if (
+        next === 'private' &&
+        work.deploy_url &&
+        !window.confirm('设为私密后，该作品的公开静态预览部署将被同步下线并清理，确定继续吗？')
+      ) {
+        return;
+      }
+      const res = await setWorkVisibility(work.id, next);
+      setWorks((prev) =>
+        prev.map((w) =>
+          w.id === work.id
+            ? { ...w, visibility: next, ...(res?.revokedDeploy ? { deploy_url: null } : {}) }
+            : w
+        )
+      );
     } catch (err) {
       alert(err.message || '操作失败');
     }

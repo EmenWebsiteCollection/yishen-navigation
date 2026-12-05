@@ -19,3 +19,15 @@ export function communityPage(pathname) {
     default: return { screen: "missing" };
   }
 }
+
+export function communityJoinReturn(value, origin, preview = false) {
+  if (!value?.startsWith("/") || value.length > 2048) return "";
+  try {
+    const url = new URL(value,origin);
+    if (url.origin !== origin) return "";
+    const route = communityPage(preview ? url.searchParams.get("screen") || url.pathname : url.pathname);
+    if (["missing","join"].includes(route.screen)) return "";
+    if (/^#invite=/i.test(url.hash)) url.hash = "";
+    return url.pathname + url.search + url.hash;
+  } catch {return "";}
+}

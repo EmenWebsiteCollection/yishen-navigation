@@ -12,7 +12,8 @@ import { homeHighlights, orderPosts, replyCount } from "../ui/feedSort.js";
 const root="/api/community";
 const endpoint=root+"/posts";
 const reviewerEnv=()=>({DB:database(),COMMUNITY_REVIEWERS:"operator@example.test"});
-const fixtureUser=name=>name ? {id:name,email:name+"@example.test"} : undefined;
+// 预览身份必须是显式构造并带 preview:true 标记的对象，测试里的模拟账号统一从这里生成。
+const fixtureUser=name=>name ? {id:name,email:name+"@example.test",preview:true} : undefined;
 
 function client(env,name) {
   return async (path=root,body,overrides={})=>{
@@ -53,6 +54,100 @@ test("无身份保持访客，真实环境只映射有效会话及服务端角�
   assert.equal((await guest(root+"/review")).status,403);
 });
 
+test("伪造平台身份请求头仍按访客处理，受保护操作被拒绝",async ()=>{
+  // 默认入口不带 previewUser（等同正式入口的 fetch），因此不看任何平台注入头。
+  const env=reviewerEnv();
+  const forged={Origin:"https://community.test","oai-authenticated-user-id":"operator",
+    "oai-authenticated-user-email":"operator@example.test","oai-authenticated-user-is-anonymous":"false"};
+  async function call(path=root,{method="GET",body,headers={}}={}) {
+    const fields=new Headers({...forged,...headers});
+    if (body!==undefined) fields.set("Content-Type","application/json");
+    const r=await api(new Request("https://community.test"+path,{method,headers:fields,
+      body:body===undefined ? undefined : JSON.stringify(body)}),env);
+    return {status:r.status,data:await r.json().catch(()=>null)};
+  }
+  assert.equal((await call()).data.user,null);
+  assert.equal((await call(endpoint,{method:"POST",body:{type:"question",title:"伪造身份发帖",body:"这条不应写入。",token:"forged"}})).status,401);
+  assert.equal((await call(root+"/invite",{method:"POST",body:{account:"0000001"}})).status,401);
+  assert.equal((await call(root+"/review")).status,403);
+  // identity() 同样只认显式标记：请求派生对象当第三个参数传进来不会变成审核员。
+  const derived={id:"operator",email:"operator@example.test"};
+  assert.equal(await identity(env,undefined,derived),null);
+  assert.equal((await identity(env,undefined,{...derived,preview:false})),null);
+  assert.equal((await identity(env,undefined,{...derived,preview:true})).reviewer,true);
+});
+
+test("服务端按成员范围筛选、排序和分页，搜索保持原有中文与回复定位语义",async ()=>{
+  const env=reviewerEnv();
+  const reviewer=client(env,"operator"), a=client(env,"feed_a"), b=client(env,"feed_b"), guest=client(env);
+  await enroll(reviewer,a);
+  await enroll(reviewer,b);
+  const page=(client,params)=>client(endpoint+"?"+new URLSearchParams({view:"all",...params}));
+  assert.equal((await page(guest,{})).status,401);
+  assert.equal((await page(a,{view:"bad"})).status,400);
+  assert.equal((await page(a,{sort:"hot",cursor:'[0,"wrong","","",""]'})).status,400);
+  const circle=(await a(root+"/circles",{name:"研讨练习"})).data.id;
+  const first=(await a(endpoint,{type:"question",title:"申请经验",body:"ＡＩ 课程和推荐免试",token:"feed-q",circle})).data.id;
+  const second=(await b(endpoint,{type:"experience",title:"字面百分号 %",body:"处理引用资料。",token:"feed-exp"})).data.id;
+  const third=(await a(endpoint,{type:"question",title:"暂无回答",body:"开学后怎么熟悉课程？",token:"feed-empty"})).data.id;
+  const hidden=(await b(endpoint,{type:"discussion",title:"仅占位的帖子",body:"草稿测试数据。",token:"feed-removed"})).data.id;
+  assert.equal((await b(endpoint+"/"+hidden+"/withdraw",{})).status,200);
+  assert.equal((await a(endpoint+"/"+second+"/save",{saved:true})).status,200);
+  const firstReply=(await b(endpoint+"/"+first+"/replies",{body:"参考读书清单。",token:"feed-r1"})).data.id;
+  await b(endpoint+"/"+first+"/replies",{body:"还要检查出处。",token:"feed-r2"});
+  await a(endpoint+"/"+first+"/replies",{body:"谢谢分享。",parent:firstReply,token:"feed-r3"});
+  const risk=(await b(endpoint+"/"+third+"/replies",{body:"网传考试取消。",token:"feed-held"})).data;
+  assert.equal(risk.decision,"review");
+  const ids=result=>result.data.posts.map(post=>post.id);
+  assert.deepEqual(ids(await page(a,{q:"ai 保研 读书清单"})),[first]);
+  assert.equal((await page(a,{q:"读书清单"})).data.matches[first],firstReply);
+  assert.deepEqual(ids(await page(a,{q:"％"})),[second]);
+  assert.deepEqual(ids(await page(a,{q:"占位"})),[]);
+  assert.deepEqual(ids(await page(a,{q:"考试取消"})),[]);
+  assert.deepEqual(ids(await page(a,{view:"question-unanswered"})),[third]);
+  assert.deepEqual(ids(await page(a,{view:"question",circle})),[first]);
+  assert.deepEqual(ids(await page(a,{view:"saved"})),[second]);
+  assert.deepEqual(ids(await page(b,{view:"saved"})),[]);
+  const ordinary=(await a()).data;
+  const compact=(await a(root+"?compact=1")).data;
+  assert.equal(compact.feedQueryAvailable,true);
+  assert.deepEqual(compact.posts,[]);
+  assert.deepEqual(compact.saved,ordinary.saved);
+  assert.deepEqual(compact.notices,ordinary.notices);
+  for (const sort of ["active","newest","replies","hot"]) {
+    const all=await page(a,{sort});
+    const limited=await page(a,{sort,limit:1});
+    const more=await page(a,{sort,limit:5,cursor:limited.data.cursor});
+    assert.deepEqual([...ids(limited),...ids(more)],ids(all));
+    for (const id of [first,second,third]) assert.ok(ids(all).includes(id));
+    assert.ok(!ids(all).includes(hidden));
+  }
+  const incoming=(await a(root+"/feed/replies?limit=1")).data;
+  const next=(await a(root+"/feed/replies?cursor="+encodeURIComponent(incoming.cursor))).data;
+  assert.equal(incoming.items.length,1);
+  assert.equal(next.items.length,1);
+  assert.ok([...incoming.items,...next.items].every(item=>item.post===first && item.id!==risk.id));
+  assert.equal((await guest(root+"/feed/highlights")).status,401);
+});
+
+test("搜索扫描上限后可以从空页继续定位更早的帖子",async ()=>{
+  const env=reviewerEnv();
+  const a=client(env,"feed-reader"), reviewer=client(env,"operator");
+  await enroll(reviewer,a);
+  await env.DB.prepare(`WITH RECURSIVE numbers(i) AS (
+    SELECT 1 UNION ALL SELECT i+1 FROM numbers WHERE i<301
+  ) INSERT INTO posts(id,type,author,author_name,date,title,body)
+    SELECT 'older-' || i,'experience','member','测试成员','2026-11-29T12:00:00.000Z',
+    CASE WHEN i=1 THEN '唯一目标' ELSE '检索边界样本' END,'公开资料' FROM numbers`).run();
+  const found=await a(endpoint+"?view=all&sort=newest&q="+encodeURIComponent("唯一目标"));
+  assert.equal(found.status,200);
+  assert.deepEqual(found.data.posts,[]);
+  assert.ok(found.data.cursor);
+  const next=await a(endpoint+"?view=all&sort=newest&q="+encodeURIComponent("唯一目标")+"&cursor="+encodeURIComponent(found.data.cursor));
+  assert.deepEqual(next.data.posts.map(post=>post.id),["older-1"]);
+  assert.equal(next.data.cursor,null);
+});
+
 test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀请",async ()=>{
   const env={...reviewerEnv(),COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1"};
   const reviewer=client(env,"operator"), a=client(env,"a"), b=client(env,"b");
@@ -82,6 +177,34 @@ test("社区编号可稳定分配，停用功能后仍能继续兑换既有邀�
   assert.equal((await a()).data.user.uid,uid);
   assert.equal((await a()).data.user.joinCode,joinCode);
   assert.equal((await reviewer(path,{account:uid,action:"status"})).data.status,"member");
+});
+
+test("审核员可批量查询和处理邀请，失败项目不会覆盖已有邀请",async ()=>{
+  const env={...reviewerEnv(),COMMUNITY_ACCOUNT_NUMBERS_ENABLED:"1"};
+  const reviewer=client(env,"operator"), a=client(env,"batch_a"), b=client(env,"batch_b");
+  const [aUser,bUser]=await Promise.all([a(),b()]).then(responses=>responses.map(response=>response.data.user));
+  const batch=root+"/invite/batch";
+  const accounts=[aUser.uid,aUser.joinCode,bUser.uid,"9999999"];
+  assert.equal((await a(batch,{action:"status",accounts})).status,403);
+  assert.equal((await reviewer(batch,{action:"issue",accounts:Array(11).fill(aUser.uid)})).status,400);
+  assert.equal((await reviewer(batch,{action:"suspend",accounts})).status,400);
+  const {results:lookup}=(await reviewer(batch,{action:"status",accounts})).data;
+  assert.deepEqual(lookup.map(row=>row.status),["available",409,"available",404]);
+  const {results:issued}=(await reviewer(batch,{action:"issue",accounts})).data;
+  assert.deepEqual(issued.map(row=>row.ok),[true,false,true,false]);
+  assert.notEqual(issued[0].code,issued[2].code);
+  const issueAgain=await reviewer(batch,{action:"issue",accounts:[bUser.uid]});
+  assert.equal(issueAgain.data.results[0].status,409);
+  const revoke=await reviewer(batch,{action:"revoke",accounts:[aUser.uid,"9999999"]});
+  assert.deepEqual(revoke.data.results.map(row=>row.ok),[true,false]);
+  assert.equal((await a(root+"/verify",{code:issued[0].code})).status,422);
+  assert.equal((await a(root+"/verify",{code:issued[2].code})).status,422);
+  assert.equal((await b(root+"/verify",{code:issued[2].code})).status,200);
+  const {results:updated}=(await reviewer(batch,{action:"status",accounts:[aUser.uid,bUser.uid]})).data;
+  assert.deepEqual(updated.map(row=>row.status),["inactive","member"]);
+  assert.deepEqual(updated[0].history.map(event=>event.action).sort(),["invite_issued","invite_revoked"]);
+  assert.deepEqual(updated[1].history.map(event=>event.action),["invite_issued"]);
+  assert.ok(!JSON.stringify(updated).includes(issued[2].code));
 });
 
 test("受邀成员直接发帖互回，支持重试、采纳、收藏和旧审核隔离",async ()=>{
@@ -485,19 +608,55 @@ test("政策出处、举报去重、撤回、下架和子回复同时不可见",
   await legacyPendingReply(env.DB,pending.data.id);
   assert.equal((await a(post+"/report",{reason:"policy",replyId:answer.data.id})).status,200);
   assert.equal((await a(post+"/report",{reason:"policy",replyId:answer.data.id})).status,200);
+  assert.equal((await b(post+"/report",{reason:"spam",replyId:child.data.id})).status,200);
   assert.equal((await a(post+"/hide",{reason:"经核对需下架。",replyId:answer.data.id})).status,403);
   assert.equal((await a(post+"/withdraw",{replyId:answer.data.id})).status,409);
-  assert.equal((await reviewer(root+"/review")).data.reports.length,1);
+  assert.equal((await reviewer(root+"/review")).data.reports.length,2);
   assert.equal((await reviewer(post+"/hide",{reason:"经核对需下架。",replyId:answer.data.id})).status,200);
   assert.deepEqual((await b()).data.posts.find(p=>p.id===created.data.id).replies,[]);
   assert.equal((await reviewer(root+"/review/"+pending.data.id,{verdict:"allow"})).status,409);
   assert.equal((await a()).data.notices.find(n=>n.id===pending.data.id).decision,"closed");
   assert.equal((await reviewer(root+"/review")).data.reports.length,0);
+  const queue=(await reviewer(root+"/review")).data.processed;
+  assert.equal(queue.length,2);
+  assert.ok(queue.every(report=>report.action==="report_hidden" && report.operator && report.explanation));
+  const own=(await a(root+"/reports/mine")).data.reports;
+  assert.equal(own.length,1);
+  assert.equal(own[0].action,"report_hidden");
+  assert.equal(own[0].closed,1);
+  assert.equal(own[0].operator,undefined);
+  assert.equal((await b(root+"/reports/mine")).data.reports[0].closed,1);
+  assert.equal((await a(post+"/report",{reason:"policy",replyId:answer.data.id})).data.status,"resolved");
+  assert.equal((await a(post+"/restore",{reason:"尝试恢复。",replyId:answer.data.id})).status,403);
+  assert.equal((await reviewer(post+"/restore",{reason:"复核后恢复。",replyId:answer.data.id})).status,200);
+  assert.equal((await b(post)).data.post.replies.length,2);
+  assert.equal((await reviewer(post+"/restore",{reason:"重复操作。",replyId:answer.data.id})).status,409);
   assert.equal((await a(post+"/withdraw",{})).status,200);
   assert.ok(!(await b()).data.posts.some(p=>p.id===created.data.id));
   assert.equal((await b(post+"/replies",{body:"已撤回。",token:"missing"})).status,404);
   const audit=await env.DB.prepare("SELECT action FROM moderation_events WHERE target=? ORDER BY rowid").bind(created.data.id).all();
   assert.deepEqual(audit.results.map(r=>r.action),["withdrawn"]);
+});
+
+test("作者可编辑原帖并保留链接与采纳，过期草稿无法覆盖更新",async ()=>{
+  const env = reviewerEnv(), reviewer = client(env,"operator"), a = client(env,"a"), b = client(env,"b");
+  await enroll(reviewer,a); await enroll(reviewer,b);
+  const fields = {title:"选课建议",body:"请分享这门课程的作业安排。",type:"question",token:"edit-fixture"};
+  const created = await a(endpoint,fields);
+  assert.equal(created.status,201);
+  const path = endpoint+"/"+created.data.id;
+  const reply = await b(path+"/replies",{body:"每周有一次练习。",token:"edit-reply"});
+  assert.equal((await a(path+"/accept",{replyId:reply.data.id})).status,200);
+  const revision = {title:"选课与作业建议",body:"想了解作业安排和讨论环节。",original:{title:fields.title,body:fields.body}};
+  assert.equal((await b(path+"/edit",revision)).status,404);
+  assert.equal((await a(path+"/edit",revision)).data.id,created.data.id);
+  assert.equal((await a(path+"/edit",revision)).status,200);
+  assert.equal((await a(path+"/edit",{...revision,body:"旧页面的其他修改。"})).status,409);
+  const result = (await b(path)).data.post;
+  assert.equal(result.title,revision.title);
+  assert.equal(result.body,revision.body);
+  assert.equal(result.accepted,reply.data.id);
+  assert.equal(result.replies.length,1);
 });
 
 test("拒绝跨来源、非 JSON 和超限请求，账号写入限频且私有响应禁缓存",async context=>{
@@ -651,7 +810,7 @@ test("帖子附件检查来源、文件和入会权限，重试去重，撤回�
   assert.equal((await send(download,"b")).status,403);
   assert.equal((await send(download,"a")).status,200);
   const log=await env.DB.prepare("SELECT action FROM moderation_events WHERE target=?").bind(account).all();
-  assert.deepEqual(log.results.map(item=>item.action),["membership_suspended"]);
+  assert.deepEqual(log.results.map(item=>item.action).sort(),["invite_issued","membership_suspended"]);
   assert.equal((await a(endpoint+"/"+id+"/withdraw",{})).status,200);
   assert.ok(!(await a()).data.posts.some(post=>post.id===id));
   assert.equal((await send(download,"a")).status,404);
@@ -815,4 +974,57 @@ test("审核与举报队列按稳定游标遍历同时间记录，处置后可�
   const refreshed=(await monitor(path)).data;
   assert.deepEqual(refreshed.pending.slice(0,2).map(item=>item.id),["p-priority","p-earlier"]);
   assert.ok(!refreshed.reports.some(item=>item.id===reportIds[99]));
+});
+
+test("话题征集保留旧帖子，独立统计支持与讨论，宗主答疑双向回链",async ()=>{
+  const env={...reviewerEnv(),YIMEN_PREVIEW_ACCOUNTS:"1",
+    COMMUNITY_MENTORS:"mentor@example.test",COMMUNITY_PREVIEW_MENTOR_ID:"mentor"};
+  const reviewer=client(env,"operator"), mentor=client(env,"mentor"), a=client(env,"a"), b=client(env,"b");
+  const topics=root+"/topics";
+  assert.equal((await client(env)(topics)).status,401);
+  assert.equal((await a(topics)).status,403);
+  assert.equal((await reviewer(root+"/invite",{action:"open-mentor"})).status,200);
+  await enroll(reviewer,a);
+  await enroll(reviewer,b);
+  assert.equal((await a(topics+"/rounds",{title:"本周选题"})).status,403);
+  const round=await mentor(topics+"/rounds",{title:"本周选题"});
+  assert.equal(round.status,201);
+  const topicRound=round.data.id;
+  assert.equal((await mentor(topics+"/rounds",{title:"另一轮"})).status,409);
+  const fields={type:"discussion",body:"想请老师分享具体做法。"};
+  const create=(client,title,token,extra)=>client(endpoint,{...fields,title,token,...extra});
+  const [one,two,legacy]=await Promise.all([
+    create(a,"资助申请的经验","one",{topicRound}),create(b,"如何准备科研初面","two",{topicRound}),create(a,"以往的讨论","legacy",{}),
+  ]);
+  assert.deepEqual([one.status,two.status,legacy.status],[201,201,201]);
+  const first=one.data.id, second=two.data.id;
+  const topicRoute=id=>topics+"/posts/"+id;
+  assert.deepEqual((await a(topicRoute(legacy.data.id))).data,{topic:null,source:null});
+  const support=topicRoute(first)+"/support";
+  const votes=await Promise.all([a(support,{supported:true}),a(support,{supported:true}),b(support,{supported:true})]);
+  assert.deepEqual(votes.map(result=>result.status),[200,200,200]);
+  assert.equal((await a(support,{supported:false})).status,200);
+  assert.equal((await a(support,{supported:true})).status,200);
+  const replyPath=endpoint+"/"+second+"/replies";
+  const visible=await a(replyPath,{body:"我也想了解。",token:"a1"});
+  assert.equal(visible.status,201);
+  assert.equal((await a(replyPath,{body:"还有材料准备。",token:"a2"})).status,201);
+  assert.equal((await b(replyPath,{body:"可以从经验谈起。",parent:visible.data.id,token:"b1"})).status,201);
+  const board=(await a(topics)).data;
+  assert.deepEqual(board.topics.map(item=>[item.id,item.supports,item.participants]),[[first,2,0],[second,0,2]]);
+  assert.deepEqual((await b(topics+"?sort=participants")).data.topics.map(item=>item.id),[second,first]);
+  assert.equal((await a(topicRoute(first)+"/select",{})).status,403);
+  assert.equal((await mentor(topicRoute(first)+"/select",{})).status,200);
+  const answer=await mentor(endpoint,{type:"letter",title:"关于资助申请",body:"请从公开办事指南核对材料。",token:"answer",answersTopic:first});
+  assert.equal(answer.status,201);
+  assert.equal((await b(topicRoute(first))).data.topic.answerId,answer.data.id);
+  assert.equal((await b(topicRoute(answer.data.id))).data.source.id,first);
+  assert.equal((await mentor(endpoint+"/"+answer.data.id+"/withdraw",{})).status,200);
+  assert.equal((await b(topicRoute(first))).data.topic.answerId,null);
+  assert.equal((await b(topicRoute(answer.data.id))).data.source,null);
+  assert.equal((await mentor(topics+"/rounds/"+topicRound+"/close",{})).status,200);
+  assert.equal((await a(support,{supported:false})).status,409);
+  assert.equal((await create(a,"结束后的议题","closed",{topicRound})).status,409);
+  assert.equal((await a(topics+"?round="+topicRound)).data.rounds[0].closed,true);
+  assert.equal((await b(replyPath,{body:"结束后继续补充。",token:"after"})).status,201);
 });
