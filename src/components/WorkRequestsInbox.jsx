@@ -1,7 +1,7 @@
 // 个人中心「维护与交接」（#237 第 05 项）
 // 主站没有通知系统，这里是收到邀请 / 交接的唯一提醒入口。
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import {
   classifyRequest,
   requestKindLabel,
