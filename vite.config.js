@@ -16,7 +16,7 @@ export default defineConfig({
       output: {
         // 把重量级第三方库拆成独立 vendor chunk，利用浏览器长期缓存
         manualChunks: {
-          vendor: ['react', 'react-dom', 'react-router-dom'],
+          vendor: ['react', 'react-dom', 'react-router'],
         },
       },
     },

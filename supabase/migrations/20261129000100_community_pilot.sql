@@ -1,11 +1,17 @@
 BEGIN;
 
-CREATE SCHEMA yimen_community;
+CREATE SCHEMA IF NOT EXISTS yimen_community;
 REVOKE ALL ON SCHEMA yimen_community FROM PUBLIC, anon, authenticated;
-CREATE ROLE yimen_community_runtime NOLOGIN;
+-- 角色是集群级对象：同一集群里第二个库（supabase db reset、CI 多库）不能再 CREATE ROLE。
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'yimen_community_runtime') THEN
+    CREATE ROLE yimen_community_runtime NOLOGIN;
+  END IF;
+END $$;
 GRANT USAGE ON SCHEMA yimen_community TO yimen_community_runtime;
 
-CREATE TABLE yimen_community.posts (
+CREATE TABLE IF NOT EXISTS yimen_community.posts (
   id text PRIMARY KEY,
   type text NOT NULL,
   title text NOT NULL,
@@ -28,7 +34,7 @@ CREATE TABLE yimen_community.posts (
   UNIQUE (owner, token)
 );
 
-CREATE TABLE yimen_community.replies (
+CREATE TABLE IF NOT EXISTS yimen_community.replies (
   id text PRIMARY KEY,
   post text NOT NULL REFERENCES yimen_community.posts(id),
   parent text,
@@ -46,21 +52,21 @@ CREATE TABLE yimen_community.replies (
   token text,
   UNIQUE (owner, post, token)
 );
-CREATE INDEX reply_visibility ON yimen_community.replies(post, parent, decision);
+CREATE INDEX IF NOT EXISTS reply_visibility ON yimen_community.replies(post, parent, decision);
 
-CREATE TABLE yimen_community.saves (
+CREATE TABLE IF NOT EXISTS yimen_community.saves (
   owner text NOT NULL,
   post text NOT NULL REFERENCES yimen_community.posts(id),
   PRIMARY KEY (owner, post)
 );
 
-CREATE TABLE yimen_community.limits (
+CREATE TABLE IF NOT EXISTS yimen_community.limits (
   owner text PRIMARY KEY,
   "window" bigint NOT NULL,
   count integer NOT NULL
 );
 
-CREATE TABLE yimen_community.pilot_members (
+CREATE TABLE IF NOT EXISTS yimen_community.pilot_members (
   owner text PRIMARY KEY,
   verifier text NOT NULL,
   code_hash text,
@@ -69,7 +75,7 @@ CREATE TABLE yimen_community.pilot_members (
   verified_at bigint
 );
 
-CREATE TABLE yimen_community.circles (
+CREATE TABLE IF NOT EXISTS yimen_community.circles (
   id text PRIMARY KEY,
   name text NOT NULL,
   name_key text NOT NULL UNIQUE,
@@ -77,7 +83,7 @@ CREATE TABLE yimen_community.circles (
   owner text
 );
 
-CREATE TABLE yimen_community.community_profiles (
+CREATE TABLE IF NOT EXISTS yimen_community.community_profiles (
   owner text PRIMARY KEY,
   public_id text NOT NULL UNIQUE,
   handle text NOT NULL UNIQUE,
@@ -85,7 +91,7 @@ CREATE TABLE yimen_community.community_profiles (
   avatar_key text UNIQUE
 );
 
-CREATE TABLE yimen_community.reports (
+CREATE TABLE IF NOT EXISTS yimen_community.reports (
   id text PRIMARY KEY,
   post text NOT NULL REFERENCES yimen_community.posts(id),
   reply text NOT NULL DEFAULT '',
@@ -96,7 +102,7 @@ CREATE TABLE yimen_community.reports (
   UNIQUE (reporter, post, reply)
 );
 
-CREATE TABLE yimen_community.moderation_events (
+CREATE TABLE IF NOT EXISTS yimen_community.moderation_events (
   id text PRIMARY KEY,
   target text NOT NULL,
   actor text NOT NULL,
@@ -109,8 +115,10 @@ REVOKE ALL ON ALL TABLES IN SCHEMA yimen_community FROM PUBLIC, anon, authentica
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA yimen_community TO yimen_community_runtime;
 
 INSERT INTO storage.buckets(id, name, public, file_size_limit)
-VALUES ('yimen-community-private', 'yimen-community-private', false, 5242880);
+VALUES ('yimen-community-private', 'yimen-community-private', false, 5242880)
+ON CONFLICT (id) DO NOTHING;
 
+DROP POLICY IF EXISTS yimen_community_objects_server_only ON storage.objects;
 CREATE POLICY yimen_community_objects_server_only ON storage.objects
 AS RESTRICTIVE FOR ALL TO anon, authenticated
 USING (bucket_id <> 'yimen-community-private')

@@ -1,7 +1,7 @@
 // src/pages/IdeaCreatePage.jsx
 // Issue #12 发布想法：低摩擦表单 + 发布前相似想法提示（防重复分裂票数）
 import React, { useEffect, useState, useRef } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { PageHero } from '../components/PageHero.jsx';
 import { IdeaStatusBadge } from '../components/IdeaStatusBadge.jsx';
