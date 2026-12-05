@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
+import { errorMessage } from "./error-message.js";
 
 const kind={pending:"审核待办",changes:"补交提醒",approved:"批准通知"};
 const status={queued:"等待发送",sending:"正在提交",submitted:"发信服务已接收",failed:"发信服务拒绝",
@@ -30,7 +31,7 @@ function IdentityMailStatus({ item, request, close }) {
     const controller=new AbortController();
     request(path,undefined,controller.signal).then(result=>{
       if (!controller.signal.aborted) setData(result);
-    }).catch(cause=>{if (!controller.signal.aborted) setError(cause.message);});
+    }).catch(cause=>{if (!controller.signal.aborted) setError(errorMessage(cause));});
     return ()=>controller.abort();
   },[path,request,refresh]);
   useEffect(()=>{
@@ -44,21 +45,21 @@ function IdentityMailStatus({ item, request, close }) {
   async function toggleReminders() {
     setBusy(true);setError("");
     try {setPreference(await request(mailPath,{reminders:!preference.reminders}));}
-    catch (cause) {setError(cause.message);}
+    catch (cause) {setError(errorMessage(cause));}
     finally {setBusy(false);}
   }
 
   async function retry(deliveryId) {
     setBusy(true);setError("");
     try {setData(await request(path,{deliveryId}));}
-    catch (cause) {setError(cause.message);}
+    catch (cause) {setError(errorMessage(cause));}
     finally {setBusy(false);}
   }
 
   async function requeue(deliveryId) {
     setBusy(true);setError("");
     try {setData(await request(path,{deliveryId,action:"requeue-unknown"}));}
-    catch (cause) {setError(cause.message);}
+    catch (cause) {setError(errorMessage(cause));}
     finally {setBusy(false);}
   }
 

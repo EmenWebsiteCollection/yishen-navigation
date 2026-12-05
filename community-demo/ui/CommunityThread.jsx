@@ -7,6 +7,7 @@ import { PolicyContext } from "./CommunityUI.jsx";
 import { TopicThread } from "./TopicCollection.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
 import "./thread.css";
+import { errorMessage } from "./error-message.js";
 
 const emptyDraft = { body: "", resource: "", token: "" };
 
@@ -253,7 +254,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
     setError("");
     setMessage("");
     try { await callback(id); }
-    catch (cause) { setError(cause.message || "操作失败，请重试。"); }
+    catch (cause) { setError(errorMessage(cause)); }
   }
 
   async function copyLink() {

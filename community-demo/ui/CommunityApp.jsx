@@ -16,6 +16,7 @@ import { TopicBoard } from './TopicCollection.jsx';
 import { ActivityBoard, ActivityRegistration } from './Activities.jsx';
 import { RelatedResourcePosts, ServerFeed } from './ServerFeed.jsx';
 import { communityWorkId } from '../../shared/community-work.js';
+import { errorMessage } from "./error-message.js";
 
 const labels = Object.fromEntries(navigation.map(item => [item.id, item.label]));
 labels['question-unanswered'] = '待回答';
@@ -149,7 +150,7 @@ function App() {
         posts.delete(id);
         return {...current, posts};
       });
-      if (id === openId.current) setLookup({id, status:err.status === 404 ? 'missing' : 'error', message:err.message});
+      if (id === openId.current) setLookup({id, status:err.status === 404 ? 'missing' : 'error', message:errorMessage(err)});
     }
   }, [addPosts]);
   // 搜索、筛选、换排序、打开资料和「回复我的」需要完整列表：现在按游标取回全部帖子，仍在浏览器里算。
@@ -202,7 +203,7 @@ function App() {
       if (!signal?.aborted && round === reviewRead.current) setReviewData({ reviewer, items, error: '' });
     } catch (err) {
       if (!signal?.aborted && round === reviewRead.current) setReviewData(previous => ({
-        reviewer, items: previous?.reviewer === reviewer ? previous.items : null, error: err.message,
+        reviewer, items: previous?.reviewer === reviewer ? previous.items : null, error: errorMessage(err),
       }));
     }
   }, [reviewer]);
@@ -468,7 +469,7 @@ function App() {
     if ((id ? route.profileId !== id : route.screen !== 'profile')) go(path,{originLabel:current ? '原帖' : viewLabel});
   }
   function close() {setOverlay(null);}
-  function perform(action) {action().catch(err => setNotice(err.message));}
+  function perform(action) {action().catch(err => setNotice(errorMessage(err)));}
   function compose(postType,topicPublication) {
     const intent={kind:'compose',postType,topicPublication};
     if (!state.user) return signIn(intent);
@@ -542,7 +543,7 @@ function App() {
       await sync();
     }
     if (!state.user) return signIn({kind:'save',id});
-    return toggle(state).catch(err => {setNotice(err.message);});
+    return toggle(state).catch(err => {setNotice(errorMessage(err));});
   }
   async function accept(replyId) {
     await request('/api/community/posts/'+current.id+'/accept',{replyId});
@@ -580,9 +581,9 @@ function App() {
         await request('/api/community/reports/'+encodeURIComponent(id)+'/dismiss',{});
         done.push(id);
       } catch (err) {
-        failed.push({id,message:err.message});
+        failed.push({id,message:errorMessage(err)});
         if (err.status === 429) {
-          failed.push(...ids.slice(index+1).map(next => ({id:next,message:err.message})));
+          failed.push(...ids.slice(index+1).map(next => ({id:next,message:errorMessage(err)})));
           break;
         }
       }
