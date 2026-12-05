@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { pageUrl } from "./pageUrl.js";
+import { errorMessage } from "./error-message.js";
 
 const topicApi = "/api/community/topics";
 const topicPath = id => topicApi+"/posts/"+encodeURIComponent(id);
@@ -52,7 +53,7 @@ export function TopicBoard({ request, canManage, compose, openPost }) {
     setLoadError("");
     request(topicApi+"?"+params,undefined,controller.signal)
       .then(data=>{if (!controller.signal.aborted) setBoard(data);})
-      .catch(error=>{if (!controller.signal.aborted) setLoadError(error.message);})
+      .catch(error=>{if (!controller.signal.aborted) setLoadError(errorMessage(error));})
       .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return ()=>controller.abort();
   },[request,round,sort,page,revision]);
@@ -68,7 +69,7 @@ export function TopicBoard({ request, canManage, compose, openPost }) {
       setPage(1);
       setDialog(null);
       refresh(value=>value+1);
-    } catch (error) { setSubmitError(error.message); }
+    } catch (error) { setSubmitError(errorMessage(error)); }
     finally { setBusy(false); }
   }
 
@@ -125,7 +126,7 @@ export function TopicThread({ postId, request, canManage, compose, openPost }) {
     const controller=new AbortController();
     request(topicPath(postId),undefined,controller.signal)
       .then(data=>{if (!controller.signal.aborted) setContext(data);})
-      .catch(cause=>{if (!controller.signal.aborted) setError(cause.message);});
+      .catch(cause=>{if (!controller.signal.aborted) setError(errorMessage(cause));});
     return ()=>controller.abort();
   },[postId,request,revision]);
 
@@ -135,11 +136,13 @@ export function TopicThread({ postId, request, canManage, compose, openPost }) {
     try {
       await request(topicPath(postId)+"/"+action,fields);
       setContext(await request(topicPath(postId)));
-    } catch (cause) {setError(cause.message);}
+    } catch (cause) {setError(errorMessage(cause));}
     finally {setBusy(false);}
   }
 
-  if (!context?.topic && !context?.source && !error) return null;
+  // 帖子页的议题面板是被动信息块：与征集无关、或接口不可用（例如静态试玩没有该接口）时不占位，
+  // 而不是渲染一个空 section——否则帖子页会多出一条没有内容的框。
+  if (error || (!context?.topic && !context?.source)) return null;
   const topic=context?.topic;
   return <section className="ym-topic-context" aria-label="相关征集议题">
     {context?.source && <p>原议题 · <TopicLink id={context.source.id} open={openPost}>{context.source.title}</TopicLink></p>}

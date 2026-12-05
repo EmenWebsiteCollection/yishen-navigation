@@ -1,6 +1,11 @@
 name: deploy-yishennav
+
+# 发布门禁（#248）：等同一提交的 CI 成功后再发布；手动入口同样经过 release-gate.yml。
+# 构建和上传拆成两个 job，上传的正是构建 job 产出并记录了摘要的那一份产物。
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -12,12 +17,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  gate:
+    # CI 失败或被取消时直接跳过，不进入发布
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    uses: ./.github/workflows/release-gate.yml
+    permissions:
+      actions: read
+      contents: read
+
+  build:
+    needs: gate
+    if: needs.gate.outputs.latest == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # 只检出通过门禁的那个提交
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -39,11 +58,52 @@ jobs:
           VITE_ACCOUNT_SUPPORT_URL: ${{ vars.VITE_ACCOUNT_SUPPORT_URL }}
 
       - name: write version
+        env:
+          SHA: ${{ needs.gate.outputs.sha }}
+          CI_RUN_ID: ${{ needs.gate.outputs.ci_run_id }}
         run: |
           INDEX_SHA=$(sha256sum dist/index.html | awk '{print $1}')
-          printf '{"origin":"github","commit":"%s","ref":"%s","built":"%s","indexSha256":"%s"}\n' \
-            "$GITHUB_SHA" "$GITHUB_REF_NAME" "$(date -u +%FT%TZ)" "$INDEX_SHA" > dist/version.json
+          # 整个产物（除 version.json 自身）的摘要，deploy job 下载后会重算比对
+          DIST_SHA=$(cd dist && find . -type f ! -path ./version.json -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')
+          printf '{"origin":"github","commit":"%s","ref":"main","built":"%s","indexSha256":"%s","distSha256":"%s","ciRunId":"%s"}\n' \
+            "$SHA" "$(date -u +%FT%TZ)" "$INDEX_SHA" "$DIST_SHA" "$CI_RUN_ID" > dist/version.json
           cat dist/version.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: yishennav-dist
+          path: dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy:
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: yishennav-dist
+          path: dist
+
+      - name: verify artifact
+        env:
+          SHA: ${{ needs.gate.outputs.sha }}
+          CI_RUN_URL: ${{ needs.gate.outputs.ci_run_url }}
+        run: |
+          set -euo pipefail
+          EXPECTED_COMMIT=$(jq -r .commit dist/version.json)
+          EXPECTED_DIST=$(jq -r .distSha256 dist/version.json)
+          ACTUAL_DIST=$(cd dist && find . -type f ! -path ./version.json -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')
+          [ "$EXPECTED_COMMIT" = "$SHA" ] || { echo "::error::产物提交 $EXPECTED_COMMIT 与门禁提交 $SHA 不一致"; exit 1; }
+          [ "$EXPECTED_DIST" = "$ACTUAL_DIST" ] || { echo "::error::产物摘要不一致：记录 $EXPECTED_DIST，实际 $ACTUAL_DIST"; exit 1; }
+          {
+            echo "### 服务器发布校验"
+            echo "- Commit: \`$SHA\`"
+            echo "- CI: $CI_RUN_URL"
+            echo "- dist 整体 SHA-256: \`$ACTUAL_DIST\`"
+            echo "- 目标: https://yishennav.raicco.cn/"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: setup ssh
         run: |
@@ -63,6 +123,10 @@ jobs:
             dist/ ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:/var/www/yishennav/
 
       - name: smoke test
+        env:
+          SHA: ${{ needs.gate.outputs.sha }}
         run: |
           curl -fsS -o /dev/null -w 'site=%{http_code}\n' https://yishennav.raicco.cn/
-          curl -fsS -o /dev/null -w 'version=%{http_code}\n' https://yishennav.raicco.cn/version.json
+          LIVE_COMMIT=$(curl -fsS "https://yishennav.raicco.cn/version.json?t=$(date +%s)" | jq -r .commit)
+          echo "version.commit=$LIVE_COMMIT"
+          [ "$LIVE_COMMIT" = "$SHA" ] || { echo "::error::线上 version.json 的提交 $LIVE_COMMIT 不是本次发布的 $SHA"; exit 1; }
