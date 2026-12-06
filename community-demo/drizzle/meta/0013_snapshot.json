@@ -2,7 +2,7 @@
   "version": "6",
   "dialect": "sqlite",
   "id": "5e02fbe8-cbc0-4e30-9f1d-50f421fb4c48",
-  "prevId": "528a183b-3f72-45bb-af8a-da748bd70965",
+  "prevId": "4481a208-356e-4873-8edc-ad3bfe21e8b3",
   "tables": {
     "account_numbers": {
       "name": "account_numbers",
@@ -1187,6 +1187,75 @@
             "owner"
           ],
           "name": "answer_helpful_reply_owner_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "circle_members": {
+      "name": "circle_members",
+      "columns": {
+        "circle": {
+          "name": "circle",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "owner": {
+          "name": "owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'member'"
+        },
+        "joined_at": {
+          "name": "joined_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "circle_member_owner": {
+          "name": "circle_member_owner",
+          "columns": [
+            "owner"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "circle_members_circle_circles_id_fk": {
+          "name": "circle_members_circle_circles_id_fk",
+          "tableFrom": "circle_members",
+          "tableTo": "circles",
+          "columnsFrom": [
+            "circle"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "circle_members_circle_owner_pk": {
+          "columns": [
+            "circle",
+            "owner"
+          ],
+          "name": "circle_members_circle_owner_pk"
         }
       },
       "uniqueConstraints": {},

@@ -16,7 +16,8 @@ import { screenPublication } from "./publication-screen.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, ownReports, reviewItem, reviewQueue } from "./review.js";
 import { markHelpful } from "./helpful.js";
-import { circleNameKey, circleView, getPost, linkedWorkPosts, ownProfile, parseStoredJson, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
+import { circleMembers, joinCircle, leaveCircle, manageCircle, moderationScope } from "./circles.js";
+import { circleNameKey, circleView, circleVisible, getPost, linkedWorkPosts, ownProfile, parseStoredJson, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
 import { communityWorkId } from "../../shared/community-work.js";
 
 const root = "/api/community";
@@ -136,7 +137,15 @@ async function write(db,actor,data,post,file,env,phoneVerified=false) {
     title,body,metadata:[attachment?.name ?? "",...Object.values(policy ?? {})],
   });
   if (verdict.decision==="revise") throw new Problem(422,verdict.reason);
-  const id=(post?"r-":"p-")+crypto.randomUUID(), date=new Date().toISOString();
+  const id=(post?"r-":"p-")+crypto.randomUUID();
+  // 回复的时间戳按毫秒生成，同一毫秒内连发两条会让「按时间」排序退化成按随机 id；
+  // 这里保证同一帖子的回复时间严格递增，创建顺序即展示顺序。
+  let date=new Date().toISOString();
+  if (post) {
+    const previous=await db.prepare("SELECT MAX(date) AS last FROM replies WHERE post=?").bind(post.id).first();
+    const last=previous?.last ? Date.parse(previous.last) : NaN;
+    if (Number.isFinite(last) && last >= Date.parse(date)) date=new Date(last+1).toISOString();
+  }
   const author=await ownProfile(db,actor);
   const considerHistory=verdict.decision==="review" && !verdict.priority;
   const reasonSql=considerHistory ? `CASE WHEN (${recentRisk}) >= 2 THEN ? ELSE ? END` : "?";
@@ -154,16 +163,21 @@ async function write(db,actor,data,post,file,env,phoneVerified=false) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
       SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?
-      WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts WHERE id=? AND decision='allow' AND locked IS NULL)
+      WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts p WHERE p.id=? AND p.decision='allow' AND p.locked IS NULL
+          AND ${circleVisible("p")})
         AND (CAST(? AS text) IS NULL OR ? IN (SELECT id FROM public_replies WHERE post=?))
-      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,publishedAt,...access,post.id,parent,parent,post.id);
+      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,publishedAt,...access,post.id,actor.id,parent,parent,post.id);
   } else {
     const type=textField(data,"type",32);
     if (!Object.hasOwn(seed.types,type)) throw new Problem(400,"请选择内容类型。");
     if (seed.types[type].role && actor.role!==seed.types[type].role) throw new Problem(403,"当前账号不能发布此类型。");
     if (type==="activity") activity=activityFields(data,phoneVerified);
     const circle = data.circle == null || data.circle === "" ? null : textField(data,"circle",64);
-    if (circle && !await db.prepare("SELECT id FROM circles WHERE id=?").bind(circle).first()) {
+    // #226 公开圈所有试点成员都能发帖（与改动前一致）；私密圈只有成员能发帖，非成员按圈子不存在处理。
+    const visibleCircle=`(CAST(? AS text) IS NULL OR EXISTS (SELECT 1 FROM circles c WHERE c.id=? AND (c.visibility='public'
+      OR EXISTS (SELECT 1 FROM circle_members m WHERE m.circle=c.id AND m.owner=?))))`;
+    const circleKeys=[circle,circle,actor.id];
+    if (circle && !await db.prepare(`SELECT 1 AS ok WHERE ${visibleCircle}`).bind(...circleKeys).first()) {
       throw new Problem(400,"请选择已有圈子。");
     }
     topic=checkTopicPublication(actor,data,type);
@@ -177,8 +191,8 @@ async function write(db,actor,data,post,file,env,phoneVerified=false) {
     insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle,policy,attachment,published
         ${topic ? ",topic_round,answers_topic" : ""})
       SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?,?,?${topic ? ",?,?" : ""}
-      WHERE ${activeMember} ${condition} ON CONFLICT(owner,token) DO NOTHING`)
-      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...extra,...access,...targets);
+      WHERE ${activeMember} AND ${visibleCircle} ${condition} ON CONFLICT(owner,token) DO NOTHING`)
+      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...extra,...access,...circleKeys,...targets);
   }
   if (attachment) {
     if (!store) throw new Problem(503,"附件存储暂未连接。");
@@ -255,16 +269,25 @@ async function createCircle(db,actor,data) {
   const verdict = moderate(name,description);
   if (verdict.decision !== "allow") throw new Problem(422,verdict.reason);
 
+  const visibility = data.visibility == null ? "public" : data.visibility;
+  if (!["public","private"].includes(visibility)) throw new Problem(400,"请选择公开或私密。");
+
   const id = "c-" + crypto.randomUUID();
-  const created = await db.prepare(`INSERT INTO circles(id,name,name_key,description,owner)
-    SELECT ?,?,?,?,? WHERE ${activeMember}
-    ON CONFLICT(name_key) DO NOTHING RETURNING id,name,description`)
-    .bind(id,name,key,description,actor.id,...memberBindings(actor)).first();
+  // #226 建圈人同时成为圈主，写在同一个事务里。
+  const [inserted] = await db.batch([
+    db.prepare(`INSERT INTO circles(id,name,name_key,description,owner,visibility)
+      SELECT ?,?,?,?,?,? WHERE ${activeMember}
+      ON CONFLICT(name_key) DO NOTHING RETURNING id,name,description,visibility`)
+      .bind(id,name,key,description,actor.id,visibility,...memberBindings(actor)),
+    db.prepare(`INSERT INTO circle_members(circle,owner,role,joined_at)
+      SELECT id,owner,'owner',? FROM circles WHERE id=?`).bind(new Date().toISOString(),id),
+  ]);
+  const created = inserted.results[0];
   if (!created) {
     await requireMember(db,actor);
     throw new Problem(409,"已有同名圈子，可以直接进入讨论。");
   }
-  return circleView(created);
+  return circleView({...created,role:"owner"});
 }
 
 const lockNotice = {author:"作者已关闭回复。", reviewer:"版务已关闭回复。"};
@@ -273,7 +296,8 @@ const lockNotice = {author:"作者已关闭回复。", reviewer:"版务已关闭
 // 审核员的开关和流水在同一个条件和事务里写入，重复点击不会写出多余流水。
 async function lockPost(db, actor, post, data) {
   if (typeof data.locked!=="boolean") throw new Problem(400,"请选择是否关闭回复。");
-  const reviewer=Boolean(actor.reviewer);
+  // #226 全站审核员可处置任何帖子；圈主和版主只能处置本圈帖子。
+  const reviewer=Boolean(await moderationScope(db,actor,post));
   if (!reviewer && post.owner!==actor.id) throw new Problem(403,"只有作者或版务能关闭回复。");
   if (!reviewer && !data.locked && post.locked==="reviewer") throw new Problem(403,"版务关闭的帖子只有版务能重新开放。");
   const next=data.locked ? (reviewer ? "reviewer" : "author") : null;
@@ -298,9 +322,19 @@ async function lockPost(db, actor, post, data) {
 }
 
 async function postAction(db, actor, id, action, data, store = null) {
-  if (["withdraw","hide","restore","report"].includes(action)) return json(await handleContent(db,actor,id,action,data,store));
+  if (["withdraw","hide","restore"].includes(action)) {
+    if (action==="hide" && !actor.reviewer) {
+      // #226 圈主和版主下架本圈内容；跨圈或不属于圈子的帖子一律拒绝。
+      const target=await getPost(db,id,actor);
+      if (!await moderationScope(db,actor,target)) throw new Problem(403,"只能处置本圈内容。");
+      return json(await handleContent(db,actor,id,action,data,store,{circle:target.circle}));
+    }
+    return json(await handleContent(db,actor,id,action,data,store));
+  }
   if (action === "edit") return json(await editPost(db,actor,id,data));
-  const post=await getPost(db,id);
+  const post=await getPost(db,id,actor);
+  // 举报同样要先确认帖子对本人可见，否则私密圈内容会以 200 回应非成员。
+  if (action==="report") return json(await handleContent(db,actor,post.id,action,data,store));
   if (action==="lock") return json(await lockPost(db,actor,post,data));
   if (action==="save") {
     if (typeof data.saved!=="boolean") throw new Problem(400,"请选择收藏状态。");
@@ -487,6 +521,13 @@ export async function api(request,env,previewUser) {
       if (!Number.isInteger(limit) || limit<1 || limit>postPage.max) throw new Problem(400,"每页帖子数量超出范围。");
       return json(await addPublicWorkLinks(env,await postsAfter(db,actor,readCursor(params.get("cursor")),limit)));
     }
+    const members = /^\/api\/community\/circles\/([\w-]+)\/members$/.exec(path);
+    if (request.method==="GET" && members) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      if (!usesNavigation) await ready(db,examples);
+      return json(await circleMembers(db,actor,members[1]));
+    }
     if (request.method==="GET" && path===root+"/review/page") {
       const params = new URL(request.url).searchParams;
       return json(await reviewQueue(db,actor,{kind:params.get("queue") ?? "",rawCursor:params.get("cursor")}));
@@ -501,7 +542,10 @@ export async function api(request,env,previewUser) {
     if (request.method==="GET" && (profile || avatar || attachment)) {
       if (!actor) throw new Problem(401,"请先登录社区。");
       await requireMember(db,actor);
-      if (attachment) return await downloadAttachment(db,env.ATTACHMENTS,attachment[1],attachment[2]);
+      if (attachment) {
+        await getPost(db,attachment[1],actor);
+        return await downloadAttachment(db,env.ATTACHMENTS,attachment[1],attachment[2]);
+      }
       return profile ? json(await readProfile(db,profile[1])) : await readAvatar(db,env.AVATARS,avatar[1]);
     }
     if (request.method!=="POST") throw new Problem(404,"接口不存在。");
@@ -522,6 +566,7 @@ export async function api(request,env,previewUser) {
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
     const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
+    const circleAction=/^\/api\/community\/circles\/([\w-]+)\/(join|leave|manage)$/.exec(path);
     const helpful=/^\/api\/community\/posts\/([\w-]+)\/replies\/([\w-]+)\/helpful$/.exec(path);
     if (helpful) {
       // #305 「有用」只给有效成员；依门匿名（游客）会话即使拿到加入资格也不能投。
@@ -532,7 +577,7 @@ export async function api(request,env,previewUser) {
       if (!usesNavigation) await ready(db,examples);
       return json(await markHelpful(db,actor,helpful[1],helpful[2],data));
     }
-    if (!review && !report && !match && !helpful && !["posts","verify","invite","circles","profile","profile/mail"].some(route=>path===root+"/"+route)) {
+    if (!review && !report && !match && !helpful && !circleAction && !["posts","verify","invite","circles","profile","profile/mail"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
     const publishing=path===root+"/posts" || match?.[2]==="replies";
@@ -559,8 +604,11 @@ export async function api(request,env,previewUser) {
     }
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
+    if (circleAction?.[2]==="join") return json(await joinCircle(db,actor,circleAction[1]));
+    if (circleAction?.[2]==="leave") return json(await leaveCircle(db,actor,circleAction[1]));
+    if (circleAction) return json(await manageCircle(db,actor,circleAction[1],data));
     if (publishing) {
-      const post=match ? await getPost(db,match[1]) : null;
+      const post=match ? await getPost(db,match[1],actor) : null;
       const verified=data.type==="activity" && activityPhoneVerified(env,actor,session?.user);
       return json(await write(db,actor,data,post,file,env,verified),201);
     }

@@ -23,6 +23,37 @@ export function ProfileLink({ id, onOpen, children }) {
   }}>{children}</a>;
 }
 
+/**
+ * 可复用的成员个人信息卡片：展示头像、昵称、社区 ID、简介与完整主页入口。
+ * 用于成员主页头部与论坛帖子/回复作者弹窗。
+ */
+export function ProfileCard({ profile, fallbackName = "成员", badge = null, onOpenFull = null, compact = false }) {
+  const name = profile?.name ?? fallbackName;
+  const bio = profile?.bio?.trim();
+  return <div className={compact ? "ym-profile-card ym-profile-card--compact" : "ym-profile-card"}>
+    <div className="ym-profile-card__head">
+      <Avatar name={name} src={profile?.avatarUrl}/>
+      <div className="ym-profile-card__identity">
+        <div className="ym-profile-card__title-row">
+          {compact ? <strong>{name}</strong> : <h1 id="ym-profile-title">{name}</h1>}
+          {badge && <small className="ym-profile-card__badge">{badge}</small>}
+        </div>
+        {profile?.handle && <p className="ym-profile-card__handle">@{profile.handle}</p>}
+      </div>
+    </div>
+    <p className={bio ? "ym-profile-card__bio" : "ym-profile-card__bio ym-profile-card__bio--empty"}>
+      {bio || "这位成员还没有填写个人简介。"}
+    </p>
+    {profile?.id && onOpenFull && <div className="ym-profile-card__actions">
+      <a className="ym-co-primary ym-profile-card__link" href={pageUrl(profilePath(profile.id))} onClick={event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        onOpenFull(profile.id);
+      }}>查看完整主页</a>
+    </div>}
+  </div>;
+}
+
 async function thumbnail(file) {
   if (!["image/png","image/jpeg","image/webp"].includes(file.type)) {
     throw new Error("请选择 PNG、JPEG 或 WebP 图片。");
@@ -51,7 +82,7 @@ function ProfileEditor({ profile, saveProfile, uploadAvatar }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const filePicker = useRef(null);
-  const fields = draft ?? {name:profile.name,handle:profile.handle};
+  const fields = draft ?? {name:profile.name,handle:profile.handle,bio:profile.bio ?? ""};
 
   async function run(action, change, success) {
     if (pending) return;
@@ -94,6 +125,9 @@ function ProfileEditor({ profile, saveProfile, uploadAvatar }) {
           autoCapitalize="none" autoComplete="off" aria-describedby="ym-profile-id-help"
           onChange={event => setDraft({...fields,handle:event.target.value})}/></label>
         <small id="ym-profile-id-help">3–24 个字母、数字、下划线或短横线，以字母或数字开头。</small>
+        <label>个人简介<textarea name="bio" rows={3} maxLength={300} placeholder="介绍一下你的创作方向或关注话题（最多 300 字）"
+          value={fields.bio}
+          onChange={event => setDraft({...fields,bio:event.target.value})}/></label>
         <button className="ym-co-primary" type="submit">{pending === "profile" ? "正在保存…" : "保存资料"}</button>
       </fieldset>
     </form>
@@ -141,12 +175,7 @@ export function ProfilePage({ user, id, roleLabel, read, back, openSecurity, sav
   return <main className="ym-profile-page" aria-labelledby="ym-profile-title">
     <button type="button" className="ym-co-quiet ym-profile-back" onClick={back}>← 返回社区</button>
     <header className="ym-co-panel ym-profile-heading">
-      <Avatar name={name} src={profile?.avatarUrl}/>
-      <div>
-        <h1 id="ym-profile-title">{name}</h1>
-        {profile && <p>@{profile.handle}</p>}
-        {mine && <small>{roleLabel}</small>}
-      </div>
+      <ProfileCard profile={profile} fallbackName={name} badge={mine ? roleLabel : null}/>
     </header>
     {!mine && !other && <StatePanel title={error ? "个人主页暂不可查看" : "正在打开个人主页"}
       kind={error ? "error" : "loading"} message={error}>
