@@ -12,7 +12,7 @@
     "mail:run": "node scripts/send-identity-mail.mjs"
   },
   "dependencies": {
-    "postgres": "4.1.1",
+    "postgres": "4.2.0",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
