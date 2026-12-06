@@ -827,7 +827,7 @@ test("只可编辑本人资料，社区 ID 唯一，昵称变更保留原帖和�
   assert.equal((await b()).data.user.profile.handle,other.handle);
   assert.equal((await b(root+"/profile",{name:"另一位同学",handle:"NOTES_A"})).status,409);
   const lookup=await b(page);
-  assert.deepEqual(lookup.data,{id:before.id,handle:"notes_a",name:"研习同学",avatarUrl:null});
+  assert.deepEqual(lookup.data,{id:before.id,handle:"notes_a",name:"研习同学",avatarUrl:null,bio:""});
   const published=(await b()).data.posts.find(item=>item.id===post.data.id);
   assert.equal(published.authorName,"研习同学");
   assert.equal(published.profileId,before.id);
