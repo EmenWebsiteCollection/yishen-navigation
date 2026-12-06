@@ -1025,3 +1025,76 @@ body { margin: 0; }
   background: var(--co-accent);
   border-radius: 50%;
 }
+
+/* 可复用成员信息卡片与简介样式 (#270) */
+.ym-profile-card {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+
+.ym-profile-card__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ym-profile-card__identity {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.ym-profile-card__title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ym-profile-card__title-row h1,
+.ym-profile-card__title-row strong {
+  margin: 0;
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+.ym-profile-card--compact .ym-profile-card__title-row strong {
+  font-size: 18px;
+}
+
+.ym-profile-card__badge {
+  color: var(--ym-text-secondary);
+  font-size: 12px;
+}
+
+.ym-profile-card__handle {
+  margin: 0;
+  color: var(--ym-text-secondary);
+  font-size: 14px;
+}
+
+.ym-profile-card__bio {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ym-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ym-profile-card__bio--empty {
+  color: var(--ym-text-secondary);
+}
+
+.ym-profile-card__actions {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 4px;
+}
+
+.ym-profile-card__link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}

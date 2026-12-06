@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "85be45ba-bf77-490d-b1d7-e0ceb46fe36b",
-  "prevId": "5e02fbe8-cbc0-4e30-9f1d-50f421fb4c48",
+  "id": "e1e767a1-dbb3-4d83-b6c8-55f54efb6682",
+  "prevId": "c7001c2e-576b-4778-ba9f-10e3a25de988",
   "tables": {
     "account_numbers": {
       "name": "account_numbers",
@@ -241,6 +241,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "bio": {
+          "name": "bio",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
         }
       },
       "indexes": {

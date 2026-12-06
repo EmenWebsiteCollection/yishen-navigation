@@ -8,7 +8,7 @@ import { CommunityShell, CommunityFeed, ComposeDialog, materialsView, navigation
 import { CommunityThread } from './CommunityThread.jsx';
 import { feedOrders, homeHighlights } from './feedSort.js';
 import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLogin, ResourceLink, ReviewPanel, VerificationForm } from './PilotDialogs.jsx';
-import { AccountSecurity, ProfilePage, profilePath } from './ProfilePage.jsx';
+import { AccountSecurity, ProfileCard, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { pageTitle } from './document-title.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
@@ -96,6 +96,35 @@ function publicationPayload(fields,token,file) {
   form.set('content',JSON.stringify(content));
   form.set('attachment',file);
   return form;
+}
+
+
+function ProfileCardDialog({ id, read, onClose, onOpenFull }) {
+  const [profile, setProfile] = useState(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setProfile(null);
+    setError('');
+    read(id, controller.signal)
+      .then(setProfile)
+      .catch(cause => {
+        if (!controller.signal.aborted) setError(cause.message || '资料暂时不可查看。');
+      });
+    return () => controller.abort();
+  }, [id, read, attempt]);
+
+  return <Dialog title="成员资料" close={onClose}>
+    {profile ? <ProfileCard profile={profile} compact onOpenFull={targetId => {
+      onClose();
+      onOpenFull(targetId);
+    }}/> : <StatePanel title={error ? "个人主页暂不可查看" : "正在读取成员资料…"}
+      kind={error ? "error" : "loading"} message={error}>
+      {error && <Button onClick={() => setAttempt(value => value + 1)}>重试</Button>}
+    </StatePanel>}
+  </Dialog>;
 }
 
 function App() {
@@ -466,9 +495,15 @@ function App() {
     await sync();
     go('/',{},true);
   }
-  function openProfile(id) {
+  function openFullProfile(id) {
     const path = profilePath(id);
     if ((id ? route.profileId !== id : route.screen !== 'profile')) go(path,{originLabel:current ? '原帖' : viewLabel});
+  }
+  function openProfile(id) {
+    if (!id) return openFullProfile();
+    if (!state.user) return signIn();
+    if (!admitted) return setOverlay({kind:'verify'});
+    setOverlay({kind:'profile-card',id});
   }
   function close() {setOverlay(null);}
   function perform(action) {action().catch(err => setNotice(errorMessage(err)));}
@@ -836,6 +871,8 @@ function App() {
       <h3>相关讨论</h3>
       <RelatedResourcePosts key={resource.id} request={pagedFeed ? request : undefined} resource={resource.id}
         posts={state.posts} openPost={openPost}/></Dialog>}
+    {overlay?.kind === 'profile-card' && admitted && <ProfileCardDialog id={overlay.id}
+      read={readProfile} onClose={close} onOpenFull={openFullProfile}/>}
     {overlay?.kind === 'content' && <ContentDialog action={overlay.action}
       close={close} submit={submitAction}/>}
   </>;
