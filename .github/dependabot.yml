@@ -26,6 +26,9 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # semver 的 major 规则拦不住 2.x 的连续 minor（2.45 → 2.120），
+      # 而它承载登录/会话/Storage，必须用真实测试环境验证后再手动升级（#326）。
+      - dependency-name: "@supabase/supabase-js"
     groups:
       main-production:
         dependency-type: production
@@ -44,6 +47,9 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # 0.x 版本里 0.21 → 0.28 算 minor，不触发 major 规则；
+      # 构建工具的大跨度升级要单独验证（详见 #325 的处理记录）。
+      - dependency-name: "esbuild"
     groups:
       community-production:
         dependency-type: production
