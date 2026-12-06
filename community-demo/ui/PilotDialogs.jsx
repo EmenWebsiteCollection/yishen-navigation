@@ -110,8 +110,22 @@ function Form({ run, label, inviteActions, disabled, children }) {
   </form>;
 }
 
-function RepliesToMe({ state, openPost }) {
+function RepliesToMe({ state, openPost, request }) {
   const owner = state.user.id;
+  // #303 与站内通知共用已读状态：服务端标出有未读通知的回复，点开后标为已读。
+  const [unread, setUnread] = useState(() => new Set());
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    request("/api/community/feed/replies?limit=50", undefined, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setUnread(new Set(data.items.filter(item => item.unread).map(item => item.id))); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [request]);
+  function open(post, reply) {
+    if (unread.has(reply)) request("/api/community/inbox/read", {replies:[reply]}).catch(() => {});
+    openPost(post, "reply-" + reply);
+  }
   const threads = state.posts.flatMap(post => {
     const ownReplies = new Set(post.replies.filter(reply => reply.owner === owner).map(reply => reply.id));
     const incoming = post.replies.filter(reply => reply.owner !== owner &&
@@ -123,8 +137,9 @@ function RepliesToMe({ state, openPost }) {
         {threads.map(({ post, incoming }) => <section className="ym-co-queue-item" key={post.id}>
           <h3>{post.title}</h3>
           {incoming.map(reply => <button type="button" className="ym-co-related" key={reply.id}
-            onClick={() => openPost(post.id, "reply-" + reply.id)}>
-            <strong>{reply.authorName || state.profiles[reply.author]?.name || "社区成员"} 回复了你</strong>
+            onClick={() => open(post.id, reply.id)}>
+            <strong>{unread.has(reply.id) && <span className="ym-co-unread-dot" aria-label="未读"/>}
+              {reply.authorName || state.profiles[reply.author]?.name || "社区成员"} 回复了你</strong>
             <small>{reply.date}</small>
             <span className="ym-co-excerpt">{reply.body}</span>
           </button>)}

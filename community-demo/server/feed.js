@@ -168,14 +168,17 @@ export async function incomingReplies(db, actor, params) {
   }
   const [{results}]=await db.batch([db.prepare(`${publicReplies}
     SELECT r.id,r.post,p.title,COALESCE(a.display_name,r.author_name) AS "authorName",r.body,
-      COALESCE(r.published,r.date) AS date
+      COALESCE(r.published,r.date) AS date,
+      CASE WHEN n.id IS NOT NULL AND n.read_at IS NULL THEN 1 ELSE 0 END AS unread
     FROM public_replies visible JOIN replies r ON r.id=visible.id JOIN posts p ON p.id=r.post
     LEFT JOIN replies parent ON parent.id=r.parent
     LEFT JOIN community_profiles a ON a.owner=r.owner
+    -- #303 与站内通知共用已读状态：有未读通知的回复标为未读，功能上线前的旧回复视为已读。
+    LEFT JOIN notifications n ON n.recipient=? AND n.kind IN ('reply','followup') AND n.source=r.id
     WHERE r.owner IS DISTINCT FROM ? AND ((r.parent IS NULL AND p.owner=?) OR parent.owner=?)
       AND ${circleVisible("p")}
       ${cursor ? "AND (COALESCE(r.published,r.date),r.id)<(?,?)" : ""}
-    ORDER BY date DESC,r.id DESC LIMIT ?`).bind(actor.id,actor.id,actor.id,actor.id,...(cursor ?? []),limit+1)]);
-  const items=results.slice(0,limit), last=items.at(-1);
+    ORDER BY date DESC,r.id DESC LIMIT ?`).bind(actor.id,actor.id,actor.id,actor.id,actor.id,...(cursor ?? []),limit+1)]);
+  const items=results.slice(0,limit).map(item=>({...item,unread:Boolean(Number(item.unread))})), last=items.at(-1);
   return {items,cursor:results.length>limit ? JSON.stringify([last.date,last.id]) : null};
 }

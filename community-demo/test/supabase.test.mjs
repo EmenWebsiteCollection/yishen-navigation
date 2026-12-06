@@ -20,6 +20,7 @@ const topicsMigration = new URL("../../supabase/migrations/20261204000100_commun
 const mailMigration = new URL("../../supabase/migrations/20261204000200_community_identity_mail.sql",import.meta.url);
 const activityMigration = new URL("../../supabase/migrations/20261204000300_community_activity_registrations.sql",import.meta.url);
 const mailPreferenceMigration = new URL("../../supabase/migrations/20261205000100_community_mail_preferences.sql",import.meta.url);
+const notificationsMigration = new URL("../../supabase/migrations/20261205000200_community_notifications.sql",import.meta.url);
 const circleMembersMigration = new URL("../../supabase/migrations/20261206000400_community_circle_members.sql",import.meta.url);
 const helpfulMigration = new URL("../../supabase/migrations/20261206000500_community_answer_helpful.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
@@ -137,6 +138,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(mailMigration,"utf8"));
   await pg.exec(await readFile(mailPreferenceMigration,"utf8"));
   await pg.exec(await readFile(activityMigration,"utf8"));
+  await pg.exec(await readFile(notificationsMigration,"utf8"));
   await pg.exec(await readFile(circleMembersMigration,"utf8"));
   await pg.exec(await readFile(helpfulMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
@@ -454,6 +456,20 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal((await (await request(root+"/posts/"+post,{cookies:reader})).json()).post.locked,"reviewer");
   assert.equal((await lock(writer,false)).status,403);
   assert.deepEqual(await (await lock(operator,false)).json(),{locked:null});
+  // #303 PostgreSQL 上的站内通知：回答、采纳、版务关闭回复各一条，已读与「回复我的」共用。
+  const forumInbox=async cookies=>{
+    const response=await request(root+"/inbox",{cookies});
+    assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
+    return response.json();
+  };
+  const writerInbox=await forumInbox(writer);
+  assert.deepEqual(writerInbox.items.map(item=>[item.kind,item.anchor]),[["locked",""],["reply","reply-"+replyId]]);
+  assert.equal(writerInbox.unread,2);
+  assert.deepEqual((await forumInbox(reader)).items.map(item=>item.kind),["accepted"]);
+  const marked=await request(root+"/inbox/read",{cookies:writer,data:{replies:[replyId]}});
+  assert.deepEqual(await marked.json(),{unread:1});
+  assert.deepEqual((await (await request(root+"/feed/replies",{cookies:writer})).json()).items.map(item=>item.unread),[false]);
+  assert.equal((await (await request(root,{cookies:writer})).json()).unreadNotifications,1);
   const lockEvents = await pg.query("SELECT action FROM yimen_community.moderation_events WHERE target=$1",[post]);
   assert.deepEqual(lockEvents.rows.map(row=>row.action).sort(),["replies_locked","replies_unlocked"]);
   // #226 PostgreSQL 上的私密圈隔离与版主范围。

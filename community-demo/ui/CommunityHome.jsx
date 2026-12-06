@@ -129,6 +129,7 @@ function CommunitySearch({ query, detail, inSection, onQuery, onSearch }) {
 export function CommunityShell({
   state, view, query, order, highlights, onView, onQuery, onSearch, onOrder, onCompose,
   onPost, onLogin, onAccount, onActivity, onCreateCircle, onVerify, onReview, onNotifications,
+  onForumNotifications, unreadNotifications = 0,
   children, status, postId, profileScreen, standalonePage, topicBoard,
 }) {
   const { role, profiles, user, circles } = state;
@@ -158,6 +159,12 @@ export function CommunityShell({
       <div className="ym-co-account" role="group" aria-label="账号入口">
         {user ? <>
           {onNotifications && <Button aria-haspopup="dialog" onClick={onNotifications}>通知</Button>}
+          {admitted && onForumNotifications && <button type="button" className="ym-co-secondary ym-co-activity-button"
+            onClick={onForumNotifications} aria-haspopup="dialog"
+            aria-label={unreadNotifications ? `社区通知，${unreadNotifications} 条未读` : "社区通知"}>
+            社区通知{unreadNotifications > 0 && <span className="ym-co-count" aria-hidden="true">
+              {unreadNotifications > 99 ? "99+" : unreadNotifications}</span>}
+          </button>}
           {admitted && <button type="button" className="ym-co-secondary ym-co-activity-button" onClick={onActivity}
             aria-haspopup="dialog">我的动态</button>}
           <button type="button" className="ym-co-secondary ym-co-account-button" onClick={onAccount}

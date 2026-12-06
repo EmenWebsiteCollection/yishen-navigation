@@ -6,6 +6,7 @@ import identityMigration from "../../supabase/migrations/20261203000100_communit
 import bioMigration from "../../supabase/migrations/20261203000300_community_profile_bio.sql";
 import topicsMigration from "../../supabase/migrations/20261204000100_community_topics.sql";
 import activityMigration from "../../supabase/migrations/20261204000300_community_activity_registrations.sql";
+import notificationsMigration from "../../supabase/migrations/20261205000200_community_notifications.sql";
 import helpfulMigration from "../../supabase/migrations/20261206000500_community_answer_helpful.sql";
 import { api } from "../server/api.js";
 import { identity } from "../server/membership.js";
@@ -54,6 +55,7 @@ async function start() {
   await engine.exec(bioMigration);
   await engine.exec(topicsMigration);
   await engine.exec(activityMigration);
+  await engine.exec(notificationsMigration);
   await engine.exec(helpfulMigration);
   // 示例帖子和回复使用独立的浏览器数据库。
   await engine.exec(`

@@ -165,3 +165,18 @@ export const moderationEvents = sqliteTable("moderation_events", {
   reason: text("reason").notNull(),
   date: text("date").notNull(),
 });
+
+// #303 社区站内通知：只存引用，标题和正文在读取时按当前可见性取。
+export const notifications = sqliteTable("notifications", {
+  id: text("id").primaryKey().notNull(),
+  recipient: text("recipient").notNull(),
+  kind: text("kind").notNull(),
+  post: text("post").notNull().references(() => posts.id),
+  reply: text("reply").notNull().default(""),
+  source: text("source").notNull(),
+  createdAt: text("created_at").notNull(),
+  readAt: text("read_at"),
+}, table => [
+  uniqueIndex("notification_once").on(table.recipient, table.kind, table.source),
+  index("notification_inbox").on(table.recipient, table.createdAt, table.id),
+]);
