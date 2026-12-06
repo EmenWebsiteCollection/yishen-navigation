@@ -11,6 +11,8 @@ import { uploadWorkDeploy, deleteWorkDeploy, validateDeployFile, deployPreviewUr
 import { PRIVATE_DEPLOY_BLOCK_MESSAGE } from '../services/work-visibility-logic.js';
 import { uploadWorkMedia, validateMediaFile } from '../services/media.js';
 import { ThemeSelect } from '../components/ThemeSelect.jsx';
+import { WorkMaintainersPanel } from '../components/WorkMaintainersPanel.jsx';
+import { getMyWorkRole, canEditWork, canManageWork } from '../services/workMaintainers.js';
 import '../styles/global.css';
 
 const inputStyle = {
@@ -77,6 +79,10 @@ const [videoUrl, setVideoUrl] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [message, setMessage] = useState('');
   const [isAdminUser, setIsAdminUser] = useState(false);
+  // #237-05：owner / maintainer / admin；维护者不能改可见性和分组
+  const [workRole, setWorkRole] = useState(null);
+  const [workOwnerId, setWorkOwnerId] = useState(null);
+  const [maintainers, setMaintainers] = useState([]);
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaFile, setMediaFile] = useState(null);
   const [mediaUploading, setMediaUploading] = useState(false);
@@ -102,10 +108,14 @@ const [videoUrl, setVideoUrl] = useState('');
           setLoadError('作品不存在');
           return;
         }
-        if (user.id !== data.user_id && !adminFlag) {
+        const { role, maintainers: maintainerList } = await getMyWorkRole(data, user.id);
+        if (!canEditWork(role)) {
           setLoadError('您没有权限编辑此作品');
           return;
         }
+        setWorkRole(role);
+        setWorkOwnerId(data.user_id);
+        setMaintainers(maintainerList);
         setUrl(data.url || '');
         setVideoUrl(data.video_url || '');
         setDownloadUrl(data.download_url || '');
@@ -540,14 +550,28 @@ const [videoUrl, setVideoUrl] = useState('');
             <label style={labelStyle}>创作状态</label>
             <ThemeSelect value={status} onChange={setStatus} ariaLabel="创作状态" options={[{ value: '', label: '未设置' }, ...WORK_STATUS.map((s) => ({ value: s.id, label: s.label }))]} />
           </div>
-          <div>
-            <label style={labelStyle}>可见性</label>
-            <ThemeSelect value={visibility} onChange={setVisibility} ariaLabel="可见性" options={[{ value: 'public', label: '公开' }, { value: 'private', label: '私密' }]} />
-          </div>
-          <div>
-            <label style={labelStyle}>分组</label>
-            <ThemeSelect value={groupId} onChange={setGroupId} ariaLabel="分组" options={[{ value: '', label: '未分组' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} />
-          </div>
+          {canManageWork(workRole) ? (
+            <>
+              <div>
+                <label style={labelStyle}>可见性</label>
+                <ThemeSelect value={visibility} onChange={setVisibility} ariaLabel="可见性" options={[{ value: 'public', label: '公开' }, { value: 'private', label: '私密' }]} />
+              </div>
+              {/* 分组属于作者本人；管理员编辑他人作品时不显示自己的分组 */}
+              {workOwnerId === user?.id && (
+                <div>
+                  <label style={labelStyle}>分组</label>
+                  <ThemeSelect value={groupId} onChange={setGroupId} ariaLabel="分组" options={[{ value: '', label: '未分组' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]} />
+                </div>
+              )}
+            </>
+          ) : (
+            <div>
+              <label style={labelStyle}>可见性</label>
+              <div style={{ fontSize: '14px', padding: '10px 0', color: 'var(--ym-text-secondary)' }}>
+                {visibility === 'private' ? '私密' : '公开'}（由作者设置）
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 媒体文件（视频/音频直链，Issue #39 P2） */}
@@ -768,10 +792,23 @@ const [videoUrl, setVideoUrl] = useState('');
       </div>
 
       <aside className="ym-detail-side">
+        {workRole && (
+          <WorkMaintainersPanel
+            work={{ id, user_id: workOwnerId, title }}
+            userId={user?.id}
+            role={workRole}
+            maintainers={maintainers}
+            onChanged={async () => {
+              const { maintainers: next } = await getMyWorkRole({ id, user_id: workOwnerId }, user.id);
+              setMaintainers(next);
+            }}
+            onLeft={() => navigate(`/website/${id}`)}
+          />
+        )}
         <div className="ym-section-block">
           <h3 className="ym-section-title" style={{ margin: '0 0 12px' }}>编辑提示</h3>
           <div style={{ fontSize: '13px', lineHeight: 1.8, color: 'var(--ym-text-secondary)' }}>
-            <p>只能编辑自己上传的作品。</p>
+            <p>作者和共同维护者可以编辑作品；可见性、分组和删除只限作者。</p>
             <p>网站类作品必须保留有效 URL。</p>
             <p>删除图片并保存后，详情页将不再展示大图。</p>
             <p>更新日志会展示在作品详情页。</p>

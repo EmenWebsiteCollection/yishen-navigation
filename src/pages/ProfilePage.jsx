@@ -25,6 +25,7 @@ import { getProfile, updateProfile, getCreatorStats } from '../services/users.js
 import { accountOtpEnabled } from '../services/accountOtp.js';
 import { AccountSecurity } from '../components/AccountSecurity.jsx';
 import { AccountUid } from '../components/AccountUid.jsx';
+import { buildCreatorSubpath, resolveForumBridgeState } from '../services/profile-bridge.js';
 import { LegacyRecoveryContact } from '../components/LegacyRecoveryContact.jsx';
 import { getDisplayName } from '../services/display-name.js';
 import { NICKNAME_MAX_LENGTH, validateNickname } from '../../shared/nickname.js';
@@ -37,12 +38,16 @@ import { ThemeSelect } from '../components/ThemeSelect.jsx';
 import { setMascotStyle } from '../components/YiliMascot.jsx';
 import ActivityCalendar from '../components/ActivityCalendar.jsx';
 import { getPartitions } from '../services/partitions.js';
+import { WorkRequestsInbox } from '../components/WorkRequestsInbox.jsx';
+import { WorkClaimsSection, countClaimsAwaitingOwner } from '../components/WorkClaimsSection.jsx';
+import { listWorkRequests, listWorkClaims, classifyRequest } from '../services/workMaintainers.js';
 import '../styles/global.css';
 
 const TABS = [
   { id: 'works', label: '我的作品' },
   { id: 'favorites', label: '我的收藏' },
   { id: 'ideas', label: '我的想法' },
+  { id: 'maintain', label: '维护与交接' },
   { id: 'settings', label: '设置' },
 ];
 
@@ -149,11 +154,31 @@ export function ProfilePage() {
     }
   }, [user?.id]);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tab, setTab] = useState(() => (searchParams.get('tab') === 'settings' ? 'settings' : 'works'));
+  const [tab, setTab] = useState(() => {
+    const t = searchParams.get('tab');
+    return t === 'settings' || t === 'maintain' ? t : 'works';
+  });
+  // #237-05：等我回应的邀请 / 交接数（主站无通知，用 Tab 角标提醒）
+  const [pendingWorkRequests, setPendingWorkRequests] = useState(0);
+  const [pendingClaims, setPendingClaims] = useState(0);
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    let alive = true;
+    listWorkRequests()
+      .then((list) => {
+        if (alive) setPendingWorkRequests(list.filter((r) => classifyRequest(r, user.id) === 'incoming').length);
+      })
+      .catch(() => {});
+    listWorkClaims()
+      .then((list) => { if (alive) setPendingClaims(countClaimsAwaitingOwner(list, user.id)); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [user?.id]);
+  const maintainBadge = pendingWorkRequests + pendingClaims;
   // 修复：URL 的 ?tab= 变化时同步 tab（否则从「个人中心」点「编辑主页」不刷新，需手动刷新才生效）
   useEffect(() => {
     const urlTab = searchParams.get('tab');
-    if (urlTab === 'settings' || urlTab === 'works' || urlTab === 'favorites' || urlTab === 'ideas') {
+    if (urlTab === 'settings' || urlTab === 'works' || urlTab === 'favorites' || urlTab === 'ideas' || urlTab === 'maintain') {
       setTab(urlTab);
     }
   }, [searchParams]);
@@ -573,14 +598,36 @@ export function ProfilePage() {
             )}
           </div>
           <div className="ym-space-head-info" style={{ flex: 1, minWidth: '220px', paddingBottom: '4px' }}>
-            <h1 style={{ fontFamily: 'var(--ym-font-display)', fontSize: '24px', fontWeight: '600', color: 'var(--ym-text-primary)', margin: 0 }}>
-              {me ? getDisplayName(profile, me) : '我的主页'}
-            </h1>
-            <p style={{ fontSize: '14px', color: 'var(--ym-text-secondary)', margin: '6px 0 0', lineHeight: 1.6 }}>
-              {profile?.bio || '管理你的作品、收藏与创作者资料'}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <h1 style={{ fontFamily: 'var(--ym-font-display)', fontSize: '24px', fontWeight: '600', color: 'var(--ym-text-primary)', margin: 0 }}>
+                {me ? getDisplayName(profile, me) : '我的主页'}
+              </h1>
+              {me && import.meta.env.VITE_ACCOUNT_NUMBERS_ENABLED === '1' && (
+                <AccountUid key={'head-uid-' + me.id} variant="pill" />
+              )}
+            </div>
+            <p style={{ fontSize: '14px', color: profile?.bio ? 'var(--ym-text-secondary)' : 'var(--ym-text-muted)', margin: '6px 0 0', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+              {profile?.bio || '还没有填写个人简介，点击「编辑资料」完善你的创作者名片。'}
             </p>
           </div>
-          <Link to="/create" className="ym-btn ym-btn-primary">+ 新建作品</Link>
+          <div className="ym-space-head-actions">
+            <button
+              type="button"
+              className="ym-btn ym-btn-secondary ym-btn-sm"
+              onClick={() => {
+                setTab('settings');
+                setSearchParams({ tab: 'settings' }, { replace: true });
+              }}
+            >
+              编辑资料
+            </button>
+            {userId && (
+              <Link to={buildCreatorSubpath(userId)} className="ym-btn ym-btn-secondary ym-btn-sm">
+                查看公开主页
+              </Link>
+            )}
+            <Link to="/create" className="ym-btn ym-btn-primary ym-btn-sm">+ 新建作品</Link>
+          </div>
         </div>
 
         <div className="ym-profile-overview">
@@ -622,6 +669,36 @@ export function ProfilePage() {
           </div>
         </div>
 
+        {/* 依门论坛主页与公开动态预对接 */}
+        {(() => {
+          const forumBridge = resolveForumBridgeState({
+            forumBaseUrl: import.meta.env.VITE_COMMUNITY_URL || '',
+            forumProfileId: profile?.forum_profile_id || null,
+            isSelf: true,
+            canViewForum: Boolean(me),
+          });
+          if (!forumBridge.visible) return null;
+          return (
+            <div className="ym-forum-bridge-card">
+              <div className="ym-forum-bridge-card__body">
+                <div className="ym-forum-bridge-card__title">依门论坛主页与动态</div>
+                <p className="ym-forum-bridge-card__desc">{forumBridge.description}</p>
+              </div>
+              <div className="ym-forum-bridge-card__actions">
+                {forumBridge.external ? (
+                  <a href={forumBridge.href} target="_blank" rel="noreferrer" className="ym-btn ym-btn-secondary ym-btn-sm">
+                    {forumBridge.label}
+                  </a>
+                ) : (
+                  <Link to={forumBridge.href} className="ym-btn ym-btn-secondary ym-btn-sm">
+                    {forumBridge.label}
+                  </Link>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Tab 切换 */}
         <div className="ym-tabs" role="tablist" aria-label="个人中心内容">
           {TABS.map((t) => (
@@ -639,6 +716,11 @@ export function ProfilePage() {
               aria-controls={`profile-panel-${t.id}`}
             >
               {t.label}
+              {t.id === 'maintain' && maintainBadge > 0 && (
+                <span aria-label={`${maintainBadge} 条待回应`} style={{ marginLeft: '4px', padding: '0 6px', borderRadius: '10px', fontSize: '11px', backgroundColor: 'var(--ym-accent)', color: 'var(--ym-accent-text-on)' }}>
+                  {maintainBadge}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -778,7 +860,7 @@ export function ProfilePage() {
           </div>
         )}
 
-﻿        {/* Tab3 我的想法 */}
+        {/* Tab3 我的想法 */}
         {tab === 'ideas' && (
           <div className="ym-profile-list-slot">
             {ideasLoading ? <ProfileContentPlaceholder /> : (
@@ -824,6 +906,14 @@ export function ProfilePage() {
         )}
 
         {/* Tab4 设置 */}
+
+        {/* #237-05 维护与交接 */}
+        {tab === 'maintain' && user?.id && (
+          <div className="ym-profile-list-slot">
+            <WorkRequestsInbox userId={user.id} onPendingChange={setPendingWorkRequests} />
+            <WorkClaimsSection userId={user.id} isAdmin={isAdminUser} onPendingChange={setPendingClaims} />
+          </div>
+        )}
 
         {tab === 'settings' && (
           <div>
@@ -1096,5 +1186,3 @@ const actionMenuItemStyle = {
   cursor: 'pointer',
   transition: 'background-color var(--ym-transition), color var(--ym-transition)',
 };
-
-

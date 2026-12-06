@@ -12,7 +12,8 @@ const votableAnswer = `SELECT r.id FROM replies r JOIN posts p ON p.id=r.post
 
 export async function markHelpful(db, actor, postId, replyId, data) {
   if (typeof data.helpful !== "boolean") throw new Problem(400, "请选择是否标记为有用。");
-  const post = await getPost(db, postId);
+  // #294 之后 getPost 带调用者，私密圈的回答对非成员按不存在处理。
+  const post = await getPost(db, postId, actor);
   if (post.type !== "question") throw new Problem(400, "只有问答的回答可以标记有用。");
   const answer = await db.prepare(`SELECT owner FROM replies
     WHERE id=? AND post=? AND parent IS NULL AND decision='allow'`).bind(replyId, post.id).first();

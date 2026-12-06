@@ -15,10 +15,12 @@ const lockMigration = new URL("../../supabase/migrations/20261201000100_communit
 const numbersMigration = new URL("../../supabase/migrations/20261202000100_shared_account_numbers.sql",import.meta.url);
 const identityMigration = new URL("../../supabase/migrations/20261203000100_community_identity.sql",import.meta.url);
 const shortCodesMigration = new URL("../../supabase/migrations/20261203000200_short_join_codes.sql",import.meta.url);
+const bioMigration = new URL("../../supabase/migrations/20261203000300_community_profile_bio.sql",import.meta.url);
 const topicsMigration = new URL("../../supabase/migrations/20261204000100_community_topics.sql",import.meta.url);
 const mailMigration = new URL("../../supabase/migrations/20261204000200_community_identity_mail.sql",import.meta.url);
 const activityMigration = new URL("../../supabase/migrations/20261204000300_community_activity_registrations.sql",import.meta.url);
 const mailPreferenceMigration = new URL("../../supabase/migrations/20261205000100_community_mail_preferences.sql",import.meta.url);
+const circleMembersMigration = new URL("../../supabase/migrations/20261206000400_community_circle_members.sql",import.meta.url);
 const helpfulMigration = new URL("../../supabase/migrations/20261206000500_community_answer_helpful.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
@@ -130,10 +132,12 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(mentorMigration,"utf8"));
   await pg.exec(await readFile(lockMigration,"utf8"));
   await pg.exec(await readFile(identityMigration,"utf8"));
+  await pg.exec(await readFile(bioMigration,"utf8"));
   await pg.exec(await readFile(topicsMigration,"utf8"));
   await pg.exec(await readFile(mailMigration,"utf8"));
   await pg.exec(await readFile(mailPreferenceMigration,"utf8"));
   await pg.exec(await readFile(activityMigration,"utf8"));
+  await pg.exec(await readFile(circleMembersMigration,"utf8"));
   await pg.exec(await readFile(helpfulMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
@@ -149,6 +153,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await assert.rejects(pg.query("SELECT owner FROM yimen_community.activity_registrations"),{code:"42501"});
   await assert.rejects(pg.query("SELECT owner FROM yimen_community.topic_supports"),{code:"42501"});
   await assert.rejects(pg.query("SELECT id FROM yimen_community.topic_rounds"),{code:"42501"});
+  await assert.rejects(pg.query("SELECT owner FROM yimen_community.circle_members"),{code:"42501"});
   await assert.rejects(pg.query("SELECT owner FROM yimen_community.answer_helpful"),{code:"42501"});
   await pg.exec("RESET ROLE; SET ROLE yimen_community_runtime");
 
@@ -451,6 +456,25 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.deepEqual(await (await lock(operator,false)).json(),{locked:null});
   const lockEvents = await pg.query("SELECT action FROM yimen_community.moderation_events WHERE target=$1",[post]);
   assert.deepEqual(lockEvents.rows.map(row=>row.action).sort(),["replies_locked","replies_unlocked"]);
+  // #226 PostgreSQL 上的私密圈隔离与版主范围。
+  const circleCreated=await request(root+"/circles",{cookies:writer,data:{name:"联调私密圈",description:"组内交流。",visibility:"private"}});
+  assert.equal(circleCreated.status,201);
+  const privateCircle=(await circleCreated.json()).id;
+  const circlePost=await request(root+"/posts",{cookies:writer,data:{title:"组内安排",body:"本周组会改到周五。",type:"discussion",token:"circle-post",circle:privateCircle}});
+  assert.equal(circlePost.status,201,JSON.stringify(await circlePost.clone().json()));
+  const circlePostId=(await circlePost.json()).id;
+  assert.equal((await request(root+"/posts/"+circlePostId,{cookies:reader})).status,404);
+  assert.ok(!(await (await request(root,{cookies:reader})).json()).circles.some(item=>item.id===privateCircle));
+  assert.equal((await request(root+"/posts",{cookies:reader,data:{title:"闯入",body:"试试能否发帖。",type:"discussion",token:"sneak",circle:privateCircle}})).status,400);
+  const readerProfile=(await (await request(root,{cookies:reader})).json()).user.profile.id;
+  const manageCircle=data=>request(root+"/circles/"+privateCircle+"/manage",{cookies:writer,data});
+  assert.equal((await manageCircle({action:"add",profile:readerProfile})).status,200);
+  assert.equal((await manageCircle({action:"role",profile:readerProfile,role:"moderator"})).status,200);
+  assert.equal((await request(root+"/posts/"+circlePostId,{cookies:reader})).status,200);
+  assert.equal((await request(root+"/posts/"+post+"/hide",{cookies:reader,data:{reason:"跨圈尝试。"}})).status,403);
+  assert.deepEqual(await (await request(root+"/posts/"+circlePostId+"/lock",{cookies:reader,data:{locked:true}})).json(),{locked:"reviewer"});
+  assert.equal((await manageCircle({action:"remove",profile:readerProfile})).status,200);
+  assert.equal((await request(root+"/posts/"+circlePostId,{cookies:reader})).status,404);
   const riskForm=new FormData();
   riskForm.set("content",JSON.stringify({
     body:"网传下周考试取消，请留意。",parent:replyId,token:"risk-followup",
@@ -547,6 +571,8 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   assert.equal((await request(topicPath+"/rounds/"+topicRound+"/close",{cookies:mentor,data:{}})).status,200);
   assert.equal((await request(entry+"/support",{cookies:writer,data:{supported:false}})).status,409);
 
+  // 合并 main 后前面的用例变多，写操作配额（25/分钟）会先被用掉；清一次窗口再继续。
+  await pg.exec("RESET ROLE; DELETE FROM yimen_community.limits; SET ROLE yimen_community_runtime");
   const activity=await request(root+"/posts",{cookies:writer,data:{
     type:"activity",title:"线上组会答疑",body:"交流公开文献和组会经验。",token:"activity-post",capacity:1,
     startsAt:new Date(Date.now()+3600_000).toISOString(),
