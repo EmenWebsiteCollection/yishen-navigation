@@ -4,7 +4,7 @@
 
 | 文件 | 说明 |
 |------|------|
-| `000_bootstrap.sql` | 全新空库必执行。初始化基线表（profiles / works / comments / website_likes / ideas），幂等安全 |
+| `000_bootstrap.sql` | 全新空库必执行（老库可跳过）。建 001 之前必须存在的基线：profiles / works / comments / website_likes 四张表 + `is_admin()`，不含数据和密钥，幂等安全 |
 | `000_diagnose.sql` | 可选。迁移前/后运行，输出结构供核对 |
 | `001_works_generalization.sql` | 必执行。works 泛化 + 创作者档案 + 收藏/分组 + 存储桶 |
 | `002_discovery.sql` | 发现系统：follows / work_relations / works_discovery 视图 + 发现 rail/随机/精选 RPC |
@@ -17,17 +17,43 @@
 | `007_prevent_self_promote.sql` | 防自提权：is_admin 变更触发器 |
 | `007_yili_ai_v3.sql` | 依力 AI 3.0：pgvector + yili_corpus 语料库 + user_memories 记忆 |
 | `008_feedback_status.sql` | 反馈状态字段（审核/处理状态） |
+| `008a_works_video_url.sql` | works 新增 video_url 列（镜像自 supabase/migrations/20260808 同名迁移；009 依赖） |
+| `008b_idea_camp.sql` | 想法集中营：ideas 及投票/收藏/评论/进展表、works.source_idea_id、ideas_with_stats 视图（镜像自 supabase/migrations/20260808 同名迁移；009、010 依赖） |
 | `009_work_deploys.sql` | 拖拽文件一键部署：work_deploys 公开桶 + deploy_url |
 | `010_idea_github_issue.sql` | 想法一键导出 GitHub Issue（管理员） |
 | `011_cleanup_redundant_objects.sql` | 冗余对象清理（双触发器/重复策略，幂等） |
 | `012_works_download_url.sql` | works 新增 download_url 列 |
 | `013_grant_profiles_update.sql` | 补 profiles UPDATE 授权 |
 | `014_rpc_increment_view_return_count.sql` | #149：rpc_increment_view 返回计数后真实浏览量（镜像自 supabase/migrations/20260824 同名迁移） |
+| `015_discovery_rail_identity.sql` | #133 归属校验补强：get_discovery_rail 个性化 rail 只允许本人，未登录调用同样拒绝（镜像自 supabase/migrations/20261205000200 同名迁移；002 中的旧版本没有这项校验，空库按本目录初始化时必须执行） |
 | `fix_bind_contact.sql` | 修复旧版 bind_contact（执行 002 报错时补跑） |
 | `work_media_bucket.sql` | ⚠️ 早期脚本，已被 003 正式迁移取代，仅作参考不要单独执行 |
 
+> 全新空库：从 `000_bootstrap.sql` 起按上表顺序逐个执行到 `014`，再执行社区迁移
+> `supabase/migrations/20261129000100_community_pilot.sql`、`20261130000100_community_pilot_mentor_access.sql`。
+> `008a`/`008b` 排在 `008` 之后、`009` 之前（字母后缀是为了不再新增同号文件）。
+>
 > 提示：同名编号（002×3、007×2）为历史遗留，各脚本相互独立、幂等可重复执行；
-> 另有 `supabase/migrations/` 目录为同一批迁移的日期命名副本（供 Supabase CLI 用），内容一致。
+> 另有 `supabase/migrations/` 目录为同一批迁移的日期命名副本，且 2026-11 之后的新迁移只在那里。
+
+## supabase/migrations 从空库执行
+
+`supabase/migrations/` 按文件名字典序（`LC_ALL=C`）执行即可从空库跑通：
+
+- `20260805_baseline.sql`：同 `000_bootstrap.sql`，但表按 001 之前的历史名 `websites` 建；
+- `20260806_works_generalization.sql`、`20260808_add_partitions.sql`、`20260808_add_password_reset.sql`：
+  分别镜像 `001`、`002_partitions`、`002_password_reset`，此前只在 `sql/` 里；
+- 已按 `sql/` 建好的库也可以再按文件名顺跑一遍 `supabase/migrations/` 补齐只在那里的迁移。
+
+本地检查（需要 psql 和带 pgvector 的 Postgres，连接参数走 `PGHOST` / `PGUSER` / `PGPASSWORD`）：
+
+```bash
+bash scripts/db/check-migrations.sh
+```
+
+脚本先装 `scripts/db/supabase-stub.sql`（模拟 Supabase 的 auth / storage 和角色，只用于测试），
+再分别回放 `sql/` 链、`supabase/migrations/` 链，以及在 `sql/` 库上补跑 `supabase/migrations/`。
+CI 的 `db-migrations` 任务跑的就是它，新迁移任一链报错都会让 PR 变红。
 
 ## 执行 001 之后
 

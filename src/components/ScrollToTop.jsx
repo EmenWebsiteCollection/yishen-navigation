@@ -8,7 +8,7 @@
 // 避免 { behavior: 'smooth' } 在部分环境下静默失效。
 
 import { useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 
 export function ScrollToTop() {
   const { pathname } = useLocation();

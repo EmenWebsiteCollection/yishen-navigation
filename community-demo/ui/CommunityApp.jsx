@@ -10,11 +10,14 @@ import { feedOrders, homeHighlights } from './feedSort.js';
 import { ActivityDialog, CircleDialog, ContentDialog, JoinIdentity, NavigationLogin, ResourceLink, ReviewPanel, VerificationForm } from './PilotDialogs.jsx';
 import { AccountSecurity, ProfileCard, ProfilePage, profilePath } from './ProfilePage.jsx';
 import { isPublicPreview, pageUrl } from './pageUrl.js';
+import { pageTitle } from './document-title.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
-import { TopicBoard } from './TopicCollection.jsx';
+import { Notifications } from './Notifications.jsx';
+import { TopicBoard, TopicThread } from './TopicCollection.jsx';
 import { ActivityBoard, ActivityRegistration } from './Activities.jsx';
 import { RelatedResourcePosts, ServerFeed } from './ServerFeed.jsx';
 import { communityWorkId } from '../../shared/community-work.js';
+import { errorMessage } from "./error-message.js";
 
 const labels = Object.fromEntries(navigation.map(item => [item.id, item.label]));
 labels['question-unanswered'] = '待回答';
@@ -177,7 +180,7 @@ function App() {
         posts.delete(id);
         return {...current, posts};
       });
-      if (id === openId.current) setLookup({id, status:err.status === 404 ? 'missing' : 'error', message:err.message});
+      if (id === openId.current) setLookup({id, status:err.status === 404 ? 'missing' : 'error', message:errorMessage(err)});
     }
   }, [addPosts]);
   // 搜索、筛选、换排序、打开资料和「回复我的」需要完整列表：现在按游标取回全部帖子，仍在浏览器里算。
@@ -230,7 +233,7 @@ function App() {
       if (!signal?.aborted && round === reviewRead.current) setReviewData({ reviewer, items, error: '' });
     } catch (err) {
       if (!signal?.aborted && round === reviewRead.current) setReviewData(previous => ({
-        reviewer, items: previous?.reviewer === reviewer ? previous.items : null, error: err.message,
+        reviewer, items: previous?.reviewer === reviewer ? previous.items : null, error: errorMessage(err),
       }));
     }
   }, [reviewer]);
@@ -421,6 +424,12 @@ function App() {
   const highlights = view === 'all' && !route.postId && !profileScreen && !route.query.trim()
     ? pagedFeed ? (featured?.viewerId===viewerId ? featured.posts : []) : homeHighlights(state.posts) : [];
 
+  // #309：标签页标题跟随当前页面；拿不到内容（未入会、无权限、已撤回）时只用站点名，不泄露标题。
+  const pageName = route.screen === 'member' ? state.profiles?.[route.profileId]?.name : undefined;
+  useEffect(() => {
+    document.title = pageTitle(route, {post: current, profileName: pageName, viewLabel});
+  }, [route, current?.title, pageName, viewLabel]);
+
   function go(url, info, replace = false) {
     url = pageUrl(url);
     const currentEntry = {...window.history.state,scrollY:window.scrollY};
@@ -496,7 +505,7 @@ function App() {
     setOverlay({kind:'profile-card',id});
   }
   function close() {setOverlay(null);}
-  function perform(action) {action().catch(err => setNotice(err.message));}
+  function perform(action) {action().catch(err => setNotice(errorMessage(err)));}
   function compose(postType,topicPublication) {
     const intent={kind:'compose',postType,topicPublication};
     if (!state.user) return signIn(intent);
@@ -570,12 +579,16 @@ function App() {
       await sync();
     }
     if (!state.user) return signIn({kind:'save',id});
-    return toggle(state).catch(err => {setNotice(err.message);});
+    return toggle(state).catch(err => {setNotice(errorMessage(err));});
   }
   async function accept(replyId) {
     await request('/api/community/posts/'+current.id+'/accept',{replyId});
     await sync();
     invalidateFeed();
+  }
+  async function markHelpful(replyId,helpful) {
+    await request('/api/community/posts/'+current.id+'/replies/'+encodeURIComponent(replyId)+'/helpful',{helpful});
+    await sync();
   }
   async function lock(locked) {
     await request('/api/community/posts/'+current.id+'/lock',{locked});
@@ -608,9 +621,9 @@ function App() {
         await request('/api/community/reports/'+encodeURIComponent(id)+'/dismiss',{});
         done.push(id);
       } catch (err) {
-        failed.push({id,message:err.message});
+        failed.push({id,message:errorMessage(err)});
         if (err.status === 429) {
-          failed.push(...ids.slice(index+1).map(next => ({id:next,message:err.message})));
+          failed.push(...ids.slice(index+1).map(next => ({id:next,message:errorMessage(err)})));
           break;
         }
       }
@@ -749,7 +762,10 @@ function App() {
       uploadAvatar={image => saveProfile('/api/community/profile/avatar',image)}/>;
 
     if (current) return <CommunityThread state={state} post={current} anchor={route.anchor} originLabel={route.entry?.originLabel} revision={replyRevision}
-      onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onLock={lock}
+      onBack={backToSource} onPost={openPost} onSave={save} onReply={reply} onAccept={accept} onHelpful={markHelpful} onLock={lock}
+      topicPanel={admitted && ['discussion','letter'].includes(current.type) &&
+        <TopicThread key={current.id} postId={current.id} request={request} canManage={state.canManageTopics}
+          compose={compose} openPost={openPost}/>}
       onContent={contentAction} onEdit={post => setOverlay({kind:'compose',initial:post,editing:true})}
       onVerify={openVerification} onProfile={openProfile}
       onLogin={target => signIn({kind:'reply',target})}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { postsForResource } from "../shared/content.js";
 import { Button, FormStatus, StatePanel } from "./CommunityUI.jsx";
+import { errorMessage } from "./error-message.js";
 
 export function useCursorPages(request, endpoint, revision, {cache, delay = 0} = {}) {
   const [pages,setPages]=useState(()=>cache?.get(endpoint) ?? []);
@@ -30,7 +31,7 @@ export function useCursorPages(request, endpoint, revision, {cache, delay = 0} =
       }
       setPages(updated);
     } catch (cause) {
-      if (!controller.signal.aborted) setError(cause.message);
+      if (!controller.signal.aborted) setError(errorMessage(cause));
     } finally {
       if (task.current===controller) {
         task.current=null;

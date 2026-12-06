@@ -1,7 +1,7 @@
 // src/pages/CreatorProfilePage.jsx
 // 创作者主页（公开）：品牌展示 + 统计 + 作品集 + 创作时间线 + 论坛主页预对接
 import React, { useEffect, useState, useCallback } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { getProfile, getCreatorStats } from '../services/users.js';
 import { getWorksByUser, workTypeLabel } from '../services/works.js';
@@ -97,7 +97,7 @@ export function CreatorProfilePage() {
       // 公开作者页始终只展示公开作品集（不传 currentUserId），保证本人预览与访客视图一致
       const [s, { works: list }, followerCount, followingCount] = await Promise.all([
         getCreatorStats(id),
-        getWorksByUser(id, { pageSize: 100 }),
+        getWorksByUser(id, { currentUserId: user?.id, visibility: 'public', pageSize: 100 }),
         getFollowerCount(id),
         getFollowingCount(id),
       ]);

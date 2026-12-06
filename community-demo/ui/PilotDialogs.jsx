@@ -6,8 +6,10 @@ import { formatJoinCode, formatUid, invitationTarget } from "../../shared/accoun
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { PendingQueue, ProcessedReports, ReportsQueue } from "./ReviewQueues.jsx";
 import { IdentityReviewQueue } from "./IdentityApplications.jsx";
+import { IdentityMailRequest } from "./IdentityMailStatus.jsx";
 import { ServerRepliesToMe } from "./ServerFeed.jsx";
 import { BatchInvitations } from "./BatchInvitations.jsx";
+import { errorMessage } from "./error-message.js";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   const href = safeWebUrl(resource?.url);
@@ -45,7 +47,7 @@ export function NavigationLogin({ signIn, otpUrl }) {
         if (!response.ok) throw new Error(data.error||otpUnavailable);
         setNotice(data.message||otpSent);setSent(true);setCode("");setSeconds(60);setUntil(Date.now()+60_000);
       }
-    } catch (cause) {setError(cause.message||otpUnavailable);}
+    } catch (cause) {setError(errorMessage(cause));}
     finally {setBusy(false);}
   }
   return <>
@@ -91,7 +93,7 @@ function Form({ run, label, inviteActions, disabled, children }) {
     setBusy(true);
     setError("");
     try { await run(fields); }
-    catch (cause) { setError(cause.message); }
+    catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
   return <form className="ym-co-form" onSubmit={submit} aria-busy={busy}>
@@ -198,7 +200,7 @@ function MyReports({ request }) {
     const controller = new AbortController();
     request("/api/community/reports/mine",undefined,controller.signal)
       .then(data => { if (!controller.signal.aborted) setRecords(data.reports); })
-      .catch(cause => { if (!controller.signal.aborted) setError(cause.message); });
+      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
   }, [attempt,request]);
   if (error) return <><FormStatus error={error}/><Button onClick={() => {

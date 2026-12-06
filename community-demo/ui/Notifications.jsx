@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { pageUrl } from "./pageUrl.js";
+import { errorMessage } from "./error-message.js";
 
 const time=new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Shanghai"});
 
@@ -25,7 +26,7 @@ export function Notifications({ request, close, navigate }) {
     setLoading(true);setError("");
     request("/api/community/notifications",undefined,controller.signal)
       .then(result=>{if (!controller.signal.aborted) setData(result);})
-      .catch(cause=>{if (!controller.signal.aborted) setError(cause.message);})
+      .catch(cause=>{if (!controller.signal.aborted) setError(errorMessage(cause));})
       .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return ()=>controller.abort();
   },[request,revision]);

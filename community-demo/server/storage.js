@@ -4,6 +4,11 @@ export { seed };
 const initialized = new WeakMap();
 export const circleNameKey = name => name.normalize("NFKC").toLowerCase().replace(/[\s\p{Cf}]/gu, "");
 
+// #226 帖子所在圈子对当前账号可见：不属于圈子、公开圈，或本人是私密圈成员。需要绑定一个参数：账号 owner。
+export const circleVisible = alias => `(${alias}.circle IS NULL OR EXISTS (SELECT 1 FROM circles vc
+  WHERE vc.id=${alias}.circle AND (vc.visibility='public' OR EXISTS
+    (SELECT 1 FROM circle_members vm WHERE vm.circle=vc.id AND vm.owner=?))))`;
+
 export function circleView(circle, examples = false) {
   const preset = (examples ? seed.previewCircles : seed.circles).find(item=>item.id===circle.id);
   return {...circle,symbol:preset?.symbol ?? Array.from(circle.name)[0],tone:preset?.tone ?? "teal",example:examples && Boolean(preset)};
@@ -103,15 +108,19 @@ export async function snapshot(db, actor, access, authMode, limit = postPage.fir
   session.user = {...session.user,name:profile.name,profile};
 
   const feedReads = compact ? [] : [
-    activityPage(db,limit),
+    activityPage(db,actor,limit),
     // 置顶帖和最新一封宗主通讯总在第一页里，首页重点和置顶不受窗口大小影响。
     db.prepare(`SELECT id FROM posts WHERE decision='allow' AND (pinned=1 OR id IN (
       SELECT id FROM posts WHERE type='letter' AND author='mentor' AND decision='allow'
       ORDER BY owner IS NULL,COALESCE(published,date) DESC LIMIT 1))`),
   ];
   const reads = [
-    db.prepare("SELECT id,name,description FROM circles ORDER BY owner IS NOT NULL,id"),
-    db.prepare("SELECT s.post FROM saves s JOIN posts p ON p.id=s.post WHERE s.owner=? AND p.decision='allow'").bind(actor.id),
+    // #226 圈子列表只列公开圈和本人所在的私密圈，并带上本人在圈内的角色。
+    db.prepare(`SELECT c.id,c.name,c.description,c.visibility,m.role FROM circles c
+      LEFT JOIN circle_members m ON m.circle=c.id AND m.owner=?
+      WHERE c.visibility='public' OR m.owner IS NOT NULL ORDER BY c.owner IS NOT NULL,c.id`).bind(actor.id),
+    db.prepare(`SELECT s.post FROM saves s JOIN posts p ON p.id=s.post WHERE s.owner=? AND p.decision='allow'
+      AND ${circleVisible("p")}`).bind(actor.id,actor.id),
     db.prepare(`${publicReplies}
       SELECT id,id AS post,title,body,type,circle,resource,policy,NULL AS parent,decision,reason,date FROM posts
       WHERE owner=?
@@ -144,14 +153,14 @@ const activity = `activity AS (
     SELECT post,MAX(COALESCE(published,date)) AS latest FROM replies
     WHERE id IN (SELECT id FROM public_replies) GROUP BY post
   ) r ON r.post=p.id
-  WHERE p.decision='allow'
+  WHERE p.decision='allow' AND ${circleVisible("p")}
 )`;
 
-function activityPage(db, limit, cursor = null) {
+function activityPage(db, actor, limit, cursor = null) {
   const filter = cursor ? "WHERE active<? OR (active=? AND id<?)" : "";
   const keys = cursor ? [cursor[0],cursor[0],cursor[1]] : [];
   return db.prepare(`${publicReplies}, ${activity}
-    SELECT id,active FROM activity ${filter} ORDER BY active DESC,id DESC LIMIT ${limit+1}`).bind(...keys);
+    SELECT id,active FROM activity ${filter} ORDER BY active DESC,id DESC LIMIT ${limit+1}`).bind(actor.id,...keys);
 }
 
 function pageResult(rows, limit) {
@@ -171,7 +180,7 @@ export function readCursor(value) {
 
 // 取一页更早的帖子（带全部公开回复），供「加载更早的帖子」和按需拉全量使用。
 export async function postsAfter(db, actor, cursor, limit) {
-  const [{results}] = await db.batch([activityPage(db,limit,cursor)]);
+  const [{results}] = await db.batch([activityPage(db,actor,limit,cursor)]);
   const {ids,cursor:next} = pageResult(results,limit);
   return {posts:await loadPosts(db,actor,ids),cursor:next};
 }
@@ -185,24 +194,30 @@ export async function readThread(db, actor, id) {
 
 export async function linkedWorkPosts(db,actor,resource) {
   const [page] = await db.batch([db.prepare(`${publicReplies}
-    SELECT p.id FROM posts p WHERE p.decision='allow' AND (p.resource=? OR EXISTS (
+    SELECT p.id FROM posts p WHERE p.decision='allow' AND ${circleVisible("p")} AND (p.resource=? OR EXISTS (
       SELECT 1 FROM replies r JOIN public_replies visible ON visible.id=r.id AND visible.post=r.post
       WHERE r.post=p.id AND r.resource=?
-    )) ORDER BY COALESCE(p.published,p.date) DESC,p.id DESC LIMIT 20`).bind(resource,resource)]);
+    )) ORDER BY COALESCE(p.published,p.date) DESC,p.id DESC LIMIT 20`).bind(actor.id,resource,resource)]);
   return loadPosts(db,actor,page.results.map(row=>row.id));
 }
 
 export async function loadPosts(db, actor, ids) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
-  const [{results:posts},{results:replies}] = await db.batch([
+  const [{results:posts},{results:replies},{results:helpful}] = await db.batch([
     db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.locked,p.pinned,p.attachment
       FROM posts p LEFT JOIN community_profiles a ON a.owner=p.owner
-      WHERE p.decision='allow' AND p.id IN (${marks})`).bind(...ids),
+      WHERE p.decision='allow' AND ${circleVisible("p")} AND p.id IN (${marks})`).bind(actor.id,...ids),
     db.prepare(`${publicReplies} SELECT ${visibleFields("r")},r.post,r.parent,r.attachment
       FROM replies r LEFT JOIN community_profiles a ON a.owner=r.owner
       WHERE r.id IN (SELECT id FROM public_replies) AND r.post IN (${marks}) ORDER BY r.date,r.id`).bind(...ids),
+    // #305 首层回答的「有用」数和本人是否已点。撤回或下架的回答不计入。
+    db.prepare(`SELECT h.reply,COUNT(*) AS count,MAX(CASE WHEN h.owner=? THEN 1 ELSE 0 END) AS mine
+      FROM answer_helpful h JOIN replies r ON r.id=h.reply JOIN posts p ON p.id=r.post
+      WHERE r.post IN (${marks}) AND r.parent IS NULL AND r.decision='allow' AND p.decision='allow'
+      GROUP BY h.reply`).bind(actor?.id ?? "",...ids),
   ]);
+  const votes = new Map(helpful.map(row=>[row.reply,row]));
   const byId = new Map(), answerIds = new Set();
   const now = Date.now(), cutoff = now - 7 * 86400000;
   const participants = new Map();
@@ -220,7 +235,12 @@ export async function loadPosts(db, actor, ids) {
       if (!participants.has(post.id)) participants.set(post.id,new Set());
       participants.get(post.id).add(reply.owner ?? "seed:"+reply.author);
     }
-    if (!reply.parent) answerIds.add(reply.id);
+    if (!reply.parent) {
+      answerIds.add(reply.id);
+      const vote = votes.get(reply.id);
+      reply.helpfulCount = Number(vote?.count ?? 0);
+      reply.markedHelpful = Number(vote?.mine ?? 0) === 1;
+    }
     delete reply.post;
     reply.attachment=parseStoredJson(reply.attachment);
     post.replies.push(publicItem(reply,actor));
@@ -250,8 +270,10 @@ export function reference(value, items) {
   return value;
 }
 
-export async function getPost(db,id) {
-  const post=await db.prepare("SELECT id,type,owner,locked FROM posts WHERE id=? AND decision='allow'").bind(id).first();
+// #226 非成员读不到私密圈的帖子，按不存在处理，不暴露帖子是否存在。
+export async function getPost(db,id,actor) {
+  const post=await db.prepare(`SELECT p.id,p.type,p.owner,p.locked,p.circle FROM posts p
+    WHERE p.id=? AND p.decision='allow' AND ${circleVisible("p")}`).bind(id,actor.id).first();
   if (!post) throw new Problem(404,"帖子暂时不可查看。");
   return post;
 }

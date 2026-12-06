@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { navigationAccountSettings } from "../shared/routes.js";
 import { Button, Dialog, FormStatus, StatePanel } from "./CommunityUI.jsx";
 import { pageUrl } from "./pageUrl.js";
+import { errorMessage } from "./error-message.js";
 
 const root="/api/community/activities";
 const time=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",dateStyle:"medium",timeStyle:"short"});
@@ -33,7 +34,7 @@ function NewActivity({ close, publish }) {
       token.current ||= crypto.randomUUID();
       await publish(fields,token.current);
       close();
-    } catch (cause) {setError(cause.message);}
+    } catch (cause) {setError(errorMessage(cause));}
     finally {running.current=false;setBusy(false);}
   }
   return <Dialog title="发布活动" close={close} busy={busy}>
@@ -66,7 +67,7 @@ export function ActivityBoard({ request, openPost, publish, back }) {
     setError("");
     request(root,undefined,controller.signal)
       .then(data=>{if (!controller.signal.aborted) setBoard(data);})
-      .catch(cause=>{if (!controller.signal.aborted) setError(cause.message);});
+      .catch(cause=>{if (!controller.signal.aborted) setError(errorMessage(cause));});
     return ()=>controller.abort();
   },[request,revision]);
   async function more() {
@@ -75,7 +76,7 @@ export function ActivityBoard({ request, openPost, publish, back }) {
     try {
       const result=await request(root+"?cursor="+encodeURIComponent(board.cursor));
       setBoard(previous=>({...result,items:[...previous.items,...result.items]}));
-    } catch (cause) {setError(cause.message);}
+    } catch (cause) {setError(errorMessage(cause));}
     finally {setLoading(false);}
   }
   return <main className="ym-co-page-stack">
@@ -112,7 +113,7 @@ export function ActivityRegistration({ id, request }) {
     const controller=new AbortController();
     request(path,undefined,controller.signal)
       .then(data=>{if (!controller.signal.aborted) setItem(data);})
-      .catch(cause=>{if (!controller.signal.aborted) setError(cause.message);});
+      .catch(cause=>{if (!controller.signal.aborted) setError(errorMessage(cause));});
     return ()=>controller.abort();
   },[path,request,revision]);
   async function register(registered) {
@@ -120,7 +121,7 @@ export function ActivityRegistration({ id, request }) {
     setError("");
     try {setItem(await request(path+"/registration",{registered}));}
     catch (cause) {
-      setError(cause.message);
+      setError(errorMessage(cause));
       refresh(value=>value+1);
     } finally {setBusy(false);}
   }

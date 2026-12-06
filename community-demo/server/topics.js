@@ -1,6 +1,6 @@
 import { activeMember, memberBindings } from "./membership.js";
 import { moderate } from "./moderate.js";
-import { Problem, publicReplies, textField } from "./storage.js";
+import { circleVisible, Problem, publicReplies, textField } from "./storage.js";
 
 const pageSize = 20;
 const liveTopic = "p.topic_round IS NOT NULL AND p.type='discussion' AND p.decision='allow'";
@@ -24,7 +24,7 @@ function topicRows(db, actor, filter, bindings, pagination = "") {
       a.id AS "answerId",a.title AS "answerTitle"
     FROM posts p JOIN topic_rounds t ON t.id=p.topic_round
     ${visibleAnswer}
-    WHERE ${liveTopic} AND ${filter} ${pagination}`).bind(actor.id,...bindings);
+    WHERE ${liveTopic} AND ${circleVisible("p")} AND ${filter} ${pagination}`).bind(actor.id,actor.id,...bindings);
 }
 
 export async function readTopicBoard(db, actor, params) {
@@ -91,8 +91,8 @@ export async function closeTopicRound(db, actor, id) {
 export async function supportTopic(db, actor, id, data) {
   if (typeof data.supported!=="boolean") throw new Problem(400,"请选择是否支持议题。");
   const eligible = `SELECT p.id FROM posts p JOIN topic_rounds t ON t.id=p.topic_round
-    WHERE p.id=? AND ${liveTopic} AND t.closed=0 AND ${activeMember}`;
-  const keys = [id,...memberBindings(actor)];
+    WHERE p.id=? AND ${liveTopic} AND t.closed=0 AND ${activeMember} AND ${circleVisible("p")}`;
+  const keys = [id,...memberBindings(actor),actor.id];
   const update = data.supported
     ? db.prepare(`INSERT INTO topic_supports(post,owner) SELECT eligible.id,? FROM (${eligible}) eligible
         WHERE 1=1 ON CONFLICT(post,owner) DO NOTHING`).bind(actor.id,...keys)

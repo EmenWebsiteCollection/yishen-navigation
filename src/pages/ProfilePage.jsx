@@ -2,7 +2,7 @@
 // 个人中心：我的作品 / 我的收藏 / 设置（档案 + 分组）
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import {
   getWorksByUser,
@@ -38,12 +38,16 @@ import { ThemeSelect } from '../components/ThemeSelect.jsx';
 import { setMascotStyle } from '../components/YiliMascot.jsx';
 import ActivityCalendar from '../components/ActivityCalendar.jsx';
 import { getPartitions } from '../services/partitions.js';
+import { WorkRequestsInbox } from '../components/WorkRequestsInbox.jsx';
+import { WorkClaimsSection, countClaimsAwaitingOwner } from '../components/WorkClaimsSection.jsx';
+import { listWorkRequests, listWorkClaims, classifyRequest } from '../services/workMaintainers.js';
 import '../styles/global.css';
 
 const TABS = [
   { id: 'works', label: '我的作品' },
   { id: 'favorites', label: '我的收藏' },
   { id: 'ideas', label: '我的想法' },
+  { id: 'maintain', label: '维护与交接' },
   { id: 'settings', label: '设置' },
 ];
 
@@ -150,11 +154,31 @@ export function ProfilePage() {
     }
   }, [user?.id]);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tab, setTab] = useState(() => (searchParams.get('tab') === 'settings' ? 'settings' : 'works'));
+  const [tab, setTab] = useState(() => {
+    const t = searchParams.get('tab');
+    return t === 'settings' || t === 'maintain' ? t : 'works';
+  });
+  // #237-05：等我回应的邀请 / 交接数（主站无通知，用 Tab 角标提醒）
+  const [pendingWorkRequests, setPendingWorkRequests] = useState(0);
+  const [pendingClaims, setPendingClaims] = useState(0);
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    let alive = true;
+    listWorkRequests()
+      .then((list) => {
+        if (alive) setPendingWorkRequests(list.filter((r) => classifyRequest(r, user.id) === 'incoming').length);
+      })
+      .catch(() => {});
+    listWorkClaims()
+      .then((list) => { if (alive) setPendingClaims(countClaimsAwaitingOwner(list, user.id)); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [user?.id]);
+  const maintainBadge = pendingWorkRequests + pendingClaims;
   // 修复：URL 的 ?tab= 变化时同步 tab（否则从「个人中心」点「编辑主页」不刷新，需手动刷新才生效）
   useEffect(() => {
     const urlTab = searchParams.get('tab');
-    if (urlTab === 'settings' || urlTab === 'works' || urlTab === 'favorites' || urlTab === 'ideas') {
+    if (urlTab === 'settings' || urlTab === 'works' || urlTab === 'favorites' || urlTab === 'ideas' || urlTab === 'maintain') {
       setTab(urlTab);
     }
   }, [searchParams]);
@@ -692,6 +716,11 @@ export function ProfilePage() {
               aria-controls={`profile-panel-${t.id}`}
             >
               {t.label}
+              {t.id === 'maintain' && maintainBadge > 0 && (
+                <span aria-label={`${maintainBadge} 条待回应`} style={{ marginLeft: '4px', padding: '0 6px', borderRadius: '10px', fontSize: '11px', backgroundColor: 'var(--ym-accent)', color: 'var(--ym-accent-text-on)' }}>
+                  {maintainBadge}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -877,6 +906,14 @@ export function ProfilePage() {
         )}
 
         {/* Tab4 设置 */}
+
+        {/* #237-05 维护与交接 */}
+        {tab === 'maintain' && user?.id && (
+          <div className="ym-profile-list-slot">
+            <WorkRequestsInbox userId={user.id} onPendingChange={setPendingWorkRequests} />
+            <WorkClaimsSection userId={user.id} isAdmin={isAdminUser} onPendingChange={setPendingClaims} />
+          </div>
+        )}
 
         {tab === 'settings' && (
           <div>

@@ -1,0 +1,53 @@
+# 依赖与 Actions 的定期评估（#249）
+# - Actions 已固定到完整提交 SHA，版本写在行尾注释里；Dependabot 会同时更新 SHA 和注释。
+# - npm 每周只开一个合并 PR，生产依赖和开发依赖分开分组，方便分别评估风险。
+# - 大版本升级不自动提，需要维护者评估后手动处理，延期理由记在 docs/dependency-maintenance.md。
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Shanghai
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(actions)"
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      main-production:
+        dependency-type: production
+      main-development:
+        dependency-type: development
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: npm
+    directory: /community-demo
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      community-production:
+        dependency-type: production
+      community-development:
+        dependency-type: development
+    commit-message:
+      prefix: "chore(community-deps)"

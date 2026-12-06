@@ -1,5 +1,5 @@
 import { matchFeedPost, searchKeywords } from "../shared/feed-search.js";
-import { eventMillis, loadPosts, Problem, publicReplies, seed } from "./storage.js";
+import { circleVisible, eventMillis, loadPosts, Problem, publicReplies, seed } from "./storage.js";
 
 const scopes = {
   all:"1=1",question:"p.type='question'","question-unanswered":"p.type='question'",
@@ -97,8 +97,11 @@ function cursorValues(row, order) {
   return [Number(row.pinned),score,row.active,row.published,row.id];
 }
 
-async function searchContext(db) {
-  const [{results:circles}]=await db.batch([db.prepare("SELECT id,name FROM circles")]);
+async function searchContext(db, actor) {
+  // #226 私密圈的名字也不外泄：只返回公开圈和本人所在的圈。
+  const [{results:circles}]=await db.batch([db.prepare(`SELECT c.id,c.name FROM circles c
+    WHERE c.visibility='public' OR EXISTS (SELECT 1 FROM circle_members m WHERE m.circle=c.id AND m.owner=?)
+    ORDER BY c.owner IS NOT NULL,c.id`).bind(actor.id)]);
   return {types:seed.types,profiles:seed.profiles,circles:new Map(circles.map(item=>[item.id,item.name])),
     resources:new Map(seed.resources.map(item=>[item.id,item.name]))};
 }
@@ -114,7 +117,7 @@ export async function readFeed(db, actor, params) {
 
   // Keep the same NFKC and reply-matching semantics on every database engine.
   // Search a bounded set of ranked candidates per request and return a continuation even when the page is empty.
-  const context=await searchContext(db);
+  const context=await searchContext(db,actor);
   const [{results}]=await db.batch([rankQuery(db,options,now,options.cursor,scanLimit+1)]);
   const eligible=results.slice(0,scanLimit);
   const posts=[], matches={};
@@ -170,8 +173,9 @@ export async function incomingReplies(db, actor, params) {
     LEFT JOIN replies parent ON parent.id=r.parent
     LEFT JOIN community_profiles a ON a.owner=r.owner
     WHERE r.owner IS DISTINCT FROM ? AND ((r.parent IS NULL AND p.owner=?) OR parent.owner=?)
+      AND ${circleVisible("p")}
       ${cursor ? "AND (COALESCE(r.published,r.date),r.id)<(?,?)" : ""}
-    ORDER BY date DESC,r.id DESC LIMIT ?`).bind(actor.id,actor.id,actor.id,...(cursor ?? []),limit+1)]);
+    ORDER BY date DESC,r.id DESC LIMIT ?`).bind(actor.id,actor.id,actor.id,actor.id,...(cursor ?? []),limit+1)]);
   const items=results.slice(0,limit), last=items.at(-1);
   return {items,cursor:results.length>limit ? JSON.stringify([last.date,last.id]) : null};
 }

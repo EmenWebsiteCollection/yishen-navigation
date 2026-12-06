@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { PageHero } from '../components/PageHero.jsx';
 import { IdeaCard } from '../components/IdeaCard.jsx';
 import { Pagination, PAGE_SIZE_MAX } from '../components/Pagination.jsx';

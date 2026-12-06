@@ -5,6 +5,7 @@ import { supabase } from './supabase.js';
 import { normalizeQuery, escapeLike } from './search.js';
 import { getProfile } from './users.js';
 import { isAdmin as isAdminRpc } from './works.js';
+import { canMaintainWork } from './workMaintainers.js';
 import { functionUrl } from './functionsBase.js';
 
 // ========== 常量与纯逻辑（定义见 idea-logic.js，Node 可直测） ==========
@@ -487,8 +488,8 @@ export const linkIdeaToWork = async (ideaId, workId, userId) => {
   if (we) throw we;
   if (!work) throw new Error('作品不存在');
 
-  // 作品侧回写孵化来源（仅作品 owner 或管理员可改，失败不阻断）
-  if (work.user_id === userId || await isAdminRpc(userId)) {
+  // 作品侧回写孵化来源（仅作品作者、共同维护者或管理员可改，失败不阻断）
+  if (work.user_id === userId || await canMaintainWork(workId)) {
     const { error: srcErr } = await supabase
       .from('works')
       .update({ source_idea_id: ideaId })
