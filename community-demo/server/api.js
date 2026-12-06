@@ -1,10 +1,13 @@
 import { attachmentLimit, safeWebUrl } from "../shared/content.js";
 import { feedHighlights, incomingReplies, readFeed } from "./feed.js";
 import { accountNumbersEnabled, ownAccountNumbers } from "./account-numbers.js";
+import { activitiesPage, activityFields, activityPhoneVerified, changeActivityRegistration, readActivity } from "./activities.js";
+import { identityNotifications } from "./identity-notifications.js";
 import { checkTopicPublication, closeTopicRound, openTopicRound, readTopicBoard, readTopicThread, selectTopic, supportTopic } from "./topics.js";
 import { discardAttachment, downloadAttachment, inspectAttachment } from "./attachments.js";
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
+import { identityMailEnabled, requeueIdentityMail, retryIdentityMail, setMailPreference, viewIdentityMail, viewMailPreference } from "./identity-mail-queue.js";
 import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { addPublicWorkLinks, publicationResource, publicNavigationWorks } from "./navigation-works.js";
@@ -13,7 +16,9 @@ import { acceptedNotification, listNotifications, moderationNotification, readNo
 import { screenPublication } from "./publication-screen.js";
 import { avatarLimit, editProfile, readAvatar, readProfile, saveAvatar } from "./profiles.js";
 import { dismissReport, handleContent, ownReports, reviewItem, reviewQueue } from "./review.js";
-import { circleNameKey, circleView, getPost, linkedWorkPosts, ownProfile, parseStoredJson, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
+import { markHelpful } from "./helpful.js";
+import { circleMembers, joinCircle, leaveCircle, manageCircle, moderationScope } from "./circles.js";
+import { circleNameKey, circleView, circleVisible, getPost, linkedWorkPosts, ownProfile, parseStoredJson, postPage, postsAfter, Problem, publicReplies, readCursor, readThread, ready, reference, seed, snapshot, textField } from "./storage.js";
 import { communityWorkId } from "../../shared/community-work.js";
 
 const root = "/api/community";
@@ -114,7 +119,8 @@ function publicationReason(verdict,actor,date) {
     values:[...history,...history,priorityReviewPrefix+"近 24 小时多次待复核；"+verdict.reason.slice(riskReviewPrefix.length),verdict.reason]};
 }
 
-async function write(db,actor,data,post,file,env) {
+// 附件存储随环境下发（env.ATTACHMENTS）；手机核验只在发布活动时需要，缺省视为未核验。
+async function write(db,actor,data,post,file,env,phoneVerified=false) {
   const store = env.ATTACHMENTS;
   const token=textField(data,"token",128);
   const previous=post
@@ -132,7 +138,15 @@ async function write(db,actor,data,post,file,env) {
     title,body,metadata:[attachment?.name ?? "",...Object.values(policy ?? {})],
   });
   if (verdict.decision==="revise") throw new Problem(422,verdict.reason);
-  const id=(post?"r-":"p-")+crypto.randomUUID(), date=new Date().toISOString();
+  const id=(post?"r-":"p-")+crypto.randomUUID();
+  // 回复的时间戳按毫秒生成，同一毫秒内连发两条会让「按时间」排序退化成按随机 id；
+  // 这里保证同一帖子的回复时间严格递增，创建顺序即展示顺序。
+  let date=new Date().toISOString();
+  if (post) {
+    const previous=await db.prepare("SELECT MAX(date) AS last FROM replies WHERE post=?").bind(post.id).first();
+    const last=previous?.last ? Date.parse(previous.last) : NaN;
+    if (Number.isFinite(last) && last >= Date.parse(date)) date=new Date(last+1).toISOString();
+  }
   const author=await ownProfile(db,actor);
   const considerHistory=verdict.decision==="review" && !verdict.priority;
   const reasonSql=considerHistory ? `CASE WHEN (${recentRisk}) >= 2 THEN ? ELSE ? END` : "?";
@@ -145,20 +159,26 @@ async function write(db,actor,data,post,file,env) {
   const publishedAt=verdict.decision==="allow" ? date : null;
   const material=attachment ? JSON.stringify(attachment) : null;
   const access=memberBindings(actor);
-  let insert, topic;
+  let insert, activity, topic;
   if (post) {
     const parent=data.parent == null ? null : textField(data,"parent",128);
     insert=db.prepare(`${publicReplies} INSERT INTO replies(id,author,author_name,owner,date,body,resource,token,decision,reason,post,parent,attachment,published)
       SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?
-      WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts WHERE id=? AND decision='allow' AND locked IS NULL)
+      WHERE ${activeMember} AND EXISTS (SELECT 1 FROM posts p WHERE p.id=? AND p.decision='allow' AND p.locked IS NULL
+          AND ${circleVisible("p")})
         AND (CAST(? AS text) IS NULL OR ? IN (SELECT id FROM public_replies WHERE post=?))
-      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,publishedAt,...access,post.id,parent,parent,post.id);
+      ON CONFLICT(owner,post,token) DO NOTHING`).bind(...base,post.id,parent,material,publishedAt,...access,post.id,actor.id,parent,parent,post.id);
   } else {
     const type=textField(data,"type",32);
     if (!Object.hasOwn(seed.types,type)) throw new Problem(400,"请选择内容类型。");
     if (seed.types[type].role && actor.role!==seed.types[type].role) throw new Problem(403,"当前账号不能发布此类型。");
+    if (type==="activity") activity=activityFields(data,phoneVerified);
     const circle = data.circle == null || data.circle === "" ? null : textField(data,"circle",64);
-    if (circle && !await db.prepare("SELECT id FROM circles WHERE id=?").bind(circle).first()) {
+    // #226 公开圈所有试点成员都能发帖（与改动前一致）；私密圈只有成员能发帖，非成员按圈子不存在处理。
+    const visibleCircle=`(CAST(? AS text) IS NULL OR EXISTS (SELECT 1 FROM circles c WHERE c.id=? AND (c.visibility='public'
+      OR EXISTS (SELECT 1 FROM circle_members m WHERE m.circle=c.id AND m.owner=?))))`;
+    const circleKeys=[circle,circle,actor.id];
+    if (circle && !await db.prepare(`SELECT 1 AS ok WHERE ${visibleCircle}`).bind(...circleKeys).first()) {
       throw new Problem(400,"请选择已有圈子。");
     }
     topic=checkTopicPublication(actor,data,type);
@@ -172,8 +192,8 @@ async function write(db,actor,data,post,file,env) {
     insert=db.prepare(`INSERT INTO posts(id,author,author_name,owner,date,body,resource,token,decision,reason,title,type,circle,policy,attachment,published
         ${topic ? ",topic_round,answers_topic" : ""})
       SELECT ?,?,?,?,?,?,?,?,?,${reasonSql},?,?,?,?,?,?${topic ? ",?,?" : ""}
-      WHERE ${activeMember} ${condition} ON CONFLICT(owner,token) DO NOTHING`)
-      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...extra,...access,...targets);
+      WHERE ${activeMember} AND ${visibleCircle} ${condition} ON CONFLICT(owner,token) DO NOTHING`)
+      .bind(...base,title,type,circle,policy ? JSON.stringify(policy) : null,material,publishedAt,...extra,...access,...circleKeys,...targets);
   }
   if (attachment) {
     if (!store) throw new Problem(503,"附件存储暂未连接。");
@@ -189,9 +209,11 @@ async function write(db,actor,data,post,file,env) {
     // #303 直接公开的回复在同一事务里通知对方；重复提交时插入被跳过，新编号查不到回复，也就不会重复通知。
     const notify=post && verdict.decision==="allow" ? [replyNotification(db,id,date)] : [];
     const statements=verdict.decision==="review"
-      ? [db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),insert,previous]
-      : [insert,...notify,previous];
-    const result=(await db.batch(statements)).at(-1);
+      ? [db.prepare("UPDATE limits SET count=count WHERE owner=?").bind(actor.id),insert]
+      : [insert,...notify];
+    if (activity) statements.push(db.prepare(`INSERT INTO activities(post,starts_at,capacity)
+      SELECT id,?,? FROM posts WHERE id=?`).bind(activity.startsAt,activity.capacity,id));
+    const result=(await db.batch([...statements,previous])).at(-1);
     published=result.results[0];
   } catch (error) {
     if (!attachment) throw error;
@@ -251,16 +273,25 @@ async function createCircle(db,actor,data) {
   const verdict = moderate(name,description);
   if (verdict.decision !== "allow") throw new Problem(422,verdict.reason);
 
+  const visibility = data.visibility == null ? "public" : data.visibility;
+  if (!["public","private"].includes(visibility)) throw new Problem(400,"请选择公开或私密。");
+
   const id = "c-" + crypto.randomUUID();
-  const created = await db.prepare(`INSERT INTO circles(id,name,name_key,description,owner)
-    SELECT ?,?,?,?,? WHERE ${activeMember}
-    ON CONFLICT(name_key) DO NOTHING RETURNING id,name,description`)
-    .bind(id,name,key,description,actor.id,...memberBindings(actor)).first();
+  // #226 建圈人同时成为圈主，写在同一个事务里。
+  const [inserted] = await db.batch([
+    db.prepare(`INSERT INTO circles(id,name,name_key,description,owner,visibility)
+      SELECT ?,?,?,?,?,? WHERE ${activeMember}
+      ON CONFLICT(name_key) DO NOTHING RETURNING id,name,description,visibility`)
+      .bind(id,name,key,description,actor.id,visibility,...memberBindings(actor)),
+    db.prepare(`INSERT INTO circle_members(circle,owner,role,joined_at)
+      SELECT id,owner,'owner',? FROM circles WHERE id=?`).bind(new Date().toISOString(),id),
+  ]);
+  const created = inserted.results[0];
   if (!created) {
     await requireMember(db,actor);
     throw new Problem(409,"已有同名圈子，可以直接进入讨论。");
   }
-  return circleView(created);
+  return circleView({...created,role:"owner"});
 }
 
 const lockNotice = {author:"作者已关闭回复。", reviewer:"版务已关闭回复。"};
@@ -269,7 +300,8 @@ const lockNotice = {author:"作者已关闭回复。", reviewer:"版务已关闭
 // 审核员的开关和流水在同一个条件和事务里写入，重复点击不会写出多余流水。
 async function lockPost(db, actor, post, data) {
   if (typeof data.locked!=="boolean") throw new Problem(400,"请选择是否关闭回复。");
-  const reviewer=Boolean(actor.reviewer);
+  // #226 全站审核员可处置任何帖子；圈主和版主只能处置本圈帖子。
+  const reviewer=Boolean(await moderationScope(db,actor,post));
   if (!reviewer && post.owner!==actor.id) throw new Problem(403,"只有作者或版务能关闭回复。");
   if (!reviewer && !data.locked && post.locked==="reviewer") throw new Problem(403,"版务关闭的帖子只有版务能重新开放。");
   const next=data.locked ? (reviewer ? "reviewer" : "author") : null;
@@ -297,9 +329,19 @@ async function lockPost(db, actor, post, data) {
 }
 
 async function postAction(db, actor, id, action, data, store = null) {
-  if (["withdraw","hide","restore","report"].includes(action)) return json(await handleContent(db,actor,id,action,data,store));
+  if (["withdraw","hide","restore"].includes(action)) {
+    if (action==="hide" && !actor.reviewer) {
+      // #226 圈主和版主下架本圈内容；跨圈或不属于圈子的帖子一律拒绝。
+      const target=await getPost(db,id,actor);
+      if (!await moderationScope(db,actor,target)) throw new Problem(403,"只能处置本圈内容。");
+      return json(await handleContent(db,actor,id,action,data,store,{circle:target.circle}));
+    }
+    return json(await handleContent(db,actor,id,action,data,store));
+  }
   if (action === "edit") return json(await editPost(db,actor,id,data));
-  const post=await getPost(db,id);
+  const post=await getPost(db,id,actor);
+  // 举报同样要先确认帖子对本人可见，否则私密圈内容会以 200 回应非成员。
+  if (action==="report") return json(await handleContent(db,actor,post.id,action,data,store));
   if (action==="lock") return json(await lockPost(db,actor,post,data));
   if (action==="save") {
     if (typeof data.saved!=="boolean") throw new Problem(400,"请选择收藏状态。");
@@ -326,7 +368,7 @@ async function postAction(db, actor, id, action, data, store = null) {
   return json({accepted:answer});
 }
 
-export async function api(request,env) {
+export async function api(request,env,previewUser) {
   try {
     const path=new URL(request.url).pathname, db=env.DB;
     const usesNavigation = env.COMMUNITY_AUTH === "supabase";
@@ -340,13 +382,15 @@ export async function api(request,env) {
     }
     const readingSnapshot = request.method==="GET" && path===root;
     const session = usesNavigation ? await navigationSession(request,env,readingSnapshot) : null;
-    const actor=await identity(request,env,session?.user);
+    const actor=await identity(env,session?.user,previewUser);
     const groups=identityGroups(env);
     if (readingSnapshot) {
       const access = actor && await membership(db,actor);
       if (access && !usesNavigation) await ready(db,examples);
       const authMode = usesNavigation ? "supabase" : examples ? "preview" : "sites";
-      const data=await snapshot(db,actor,access,authMode,undefined,{compact:new URL(request.url).searchParams.get("compact")==="1"});
+      const compact = new URL(request.url).searchParams.get("compact") === "1";
+      const data=await snapshot(db,actor,access,authMode,undefined,{compact});
+      // 快照只带会话信息时（compact=1），帖子改由 /posts?view= 服务端查询。
       if (access) data.feedQueryAvailable=true;
       if (access) data.unreadNotifications=await unreadNotifications(db,actor);
       data.canManageTopics=Boolean(access && actor.pilotMentor);
@@ -358,11 +402,38 @@ export async function api(request,env) {
       if (usesNavigation) data.navigationOtpUrl=navigationOtpUrl(env);
       return withNavigationCookies(json(await addPublicWorkLinks(env,data)),session?.cookies ?? []);
     }
+    if (request.method==="GET" && path===root+"/notifications") {
+      if (!groups.length) throw new Problem(404,"站内通知暂未开放。");
+      if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
+      return json(await identityNotifications(db,actor));
+    }
+    // 可选提醒邮件开关：只读当前账号的设置（写操作在下面的 POST 分支）。
+    // 收件人既可能是普通成员，也可能是审核员，所以不强制先入会。
+    if (request.method==="GET" && path===root+"/profile/mail") {
+      if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
+      if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
+      if (!actor.reviewer) await requireMember(db,actor);
+      return json(await viewMailPreference(db,actor));
+    }
     const identityPath=root+"/identity";
     if (path===identityPath || path.startsWith(identityPath+"/")) {
       if (!groups.length) throw new Problem(404,"身份核验暂未开放。");
       if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
       const route=path.slice(identityPath.length);
+      const mail=/^\/applications\/([a-f0-9-]{36})\/mail$/.exec(route);
+      if (mail) {
+        if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"事务邮件暂未开放。");
+        if (request.method==="GET") return json(await viewIdentityMail(db,actor,mail[1]));
+        if (request.method==="POST") {
+          const fields=await payload(request);
+          await allowance(db,actor.id);
+          // 「发送结果不明」没有自动重试出口，管理员核对服务商结果后用 requeue-unknown 重新入队。
+          return json(await (fields.action==="requeue-unknown"
+            ? requeueIdentityMail(db,actor,mail[1],fields)
+            : retryIdentityMail(db,actor,mail[1],fields)));
+        }
+        throw new Problem(404,"邮件操作不存在。");
+      }
       const application=/^\/applications\/([a-f0-9-]{36})(?:\/evidence\/([01]))?$/.exec(route);
       const invitation=/^\/invitations\/([a-f0-9-]{36})\/(accept|renew)$/.exec(route);
       if (request.method==="GET") {
@@ -389,6 +460,22 @@ export async function api(request,env) {
       }
       throw new Problem(404,"身份核验接口不存在。");
     }
+    const activity=/^\/api\/community\/activities(?:\/([\w-]+)(?:\/(registration))?)?$/.exec(path);
+    if (activity) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      const verified=activityPhoneVerified(env,actor,session?.user);
+      if (request.method==="GET" && !activity[2]) {
+        return json(activity[1] ? await readActivity(db,actor,activity[1],verified)
+          : await activitiesPage(db,actor,verified,new URL(request.url).searchParams.get("cursor")));
+      }
+      if (request.method==="POST" && activity[2]) {
+        const data=await payload(request);
+        await allowance(db,actor.id);
+        return json(await changeActivityRegistration(db,actor,activity[1],data,verified));
+      }
+      throw new Problem(404,"活动接口不存在。");
+    }
     const topicPath=root+"/topics";
     if (path===topicPath || path.startsWith(topicPath+"/")) {
       if (!actor) throw new Problem(401,"请先登录社区。");
@@ -412,7 +499,8 @@ export async function api(request,env) {
     }
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);
-      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env)});
+      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env),
+        identityMailEnabled:usesNavigation && identityMailEnabled(env)});
     }
     // #303 社区站内通知。和身份审核通知（#268）的 /notifications 分开，合并后可在同一个面板里显示。
     if (request.method==="GET" && path===root+"/inbox") {
@@ -451,6 +539,13 @@ export async function api(request,env) {
       if (!Number.isInteger(limit) || limit<1 || limit>postPage.max) throw new Problem(400,"每页帖子数量超出范围。");
       return json(await addPublicWorkLinks(env,await postsAfter(db,actor,readCursor(params.get("cursor")),limit)));
     }
+    const members = /^\/api\/community\/circles\/([\w-]+)\/members$/.exec(path);
+    if (request.method==="GET" && members) {
+      if (!actor) throw new Problem(401,"请先登录社区。");
+      await requireMember(db,actor);
+      if (!usesNavigation) await ready(db,examples);
+      return json(await circleMembers(db,actor,members[1]));
+    }
     if (request.method==="GET" && path===root+"/review/page") {
       const params = new URL(request.url).searchParams;
       return json(await reviewQueue(db,actor,{kind:params.get("queue") ?? "",rawCursor:params.get("cursor")}));
@@ -465,7 +560,10 @@ export async function api(request,env) {
     if (request.method==="GET" && (profile || avatar || attachment)) {
       if (!actor) throw new Problem(401,"请先登录社区。");
       await requireMember(db,actor);
-      if (attachment) return await downloadAttachment(db,env.ATTACHMENTS,attachment[1],attachment[2]);
+      if (attachment) {
+        await getPost(db,attachment[1],actor);
+        return await downloadAttachment(db,env.ATTACHMENTS,attachment[1],attachment[2]);
+      }
       return profile ? json(await readProfile(db,profile[1])) : await readAvatar(db,env.AVATARS,avatar[1]);
     }
     if (request.method!=="POST") throw new Problem(404,"接口不存在。");
@@ -486,7 +584,18 @@ export async function api(request,env) {
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
     const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
-    if (!review && !report && !match && !["posts","verify","invite","circles","profile","inbox/read"].some(route=>path===root+"/"+route)) {
+    const circleAction=/^\/api\/community\/circles\/([\w-]+)\/(join|leave|manage)$/.exec(path);
+    const helpful=/^\/api\/community\/posts\/([\w-]+)\/replies\/([\w-]+)\/helpful$/.exec(path);
+    if (helpful) {
+      // #305 「有用」只给有效成员；依门匿名（游客）会话即使拿到加入资格也不能投。
+      if (session?.user?.is_anonymous) throw new Problem(403,"请登录依门账号后再标记有用。");
+      const data=await payload(request);
+      await allowance(db,actor.id);
+      await requireMember(db,actor);
+      if (!usesNavigation) await ready(db,examples);
+      return json(await markHelpful(db,actor,helpful[1],helpful[2],data));
+    }
+    if (!review && !report && !match && !helpful && !circleAction && !["posts","verify","invite","circles","profile","profile/mail","inbox/read"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
     const publishing=path===root+"/posts" || match?.[2]==="replies";
@@ -505,13 +614,22 @@ export async function api(request,env) {
     if (report) return json(await dismissReport(db,actor,report[1]));
     // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
     const moderating = ["hide","restore"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
-    if (!withFile && !moderating) await requireMember(db,actor);
+    if (!withFile && !moderating && path!==root+"/profile/mail") await requireMember(db,actor);
+    if (path===root+"/profile/mail") {
+      if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
+      if (!actor.reviewer) await requireMember(db,actor);
+      return json(await setMailPreference(db,actor,data));
+    }
     if (path===root+"/profile") return json(await editProfile(db,actor,data));
     if (path===root+"/inbox/read") return json(await readNotifications(db,actor,data));
     if (path===root+"/circles") return json(await createCircle(db,actor,data),201);
+    if (circleAction?.[2]==="join") return json(await joinCircle(db,actor,circleAction[1]));
+    if (circleAction?.[2]==="leave") return json(await leaveCircle(db,actor,circleAction[1]));
+    if (circleAction) return json(await manageCircle(db,actor,circleAction[1],data));
     if (publishing) {
-      const post=match ? await getPost(db,match[1]) : null;
-      return json(await write(db,actor,data,post,file,env),201);
+      const post=match ? await getPost(db,match[1],actor) : null;
+      const verified=data.type==="activity" && activityPhoneVerified(env,actor,session?.user);
+      return json(await write(db,actor,data,post,file,env,verified),201);
     }
     return await postAction(db,actor,match[1],match[2],data,env.ATTACHMENTS);
   } catch (error) {

@@ -138,8 +138,10 @@ export async function reviewItem(db, actor, id, data) {
     "id=? AND decision='review' AND owner IS DISTINCT FROM ?" + guard,[id,actor.id],data.verdict,reason,{notify});
 }
 
-export async function handleContent(db, actor, post, action, data, store = null) {
-  if (action === "hide" || action === "restore") requireReviewer(actor);
+// scope.circle：圈主或版主下架本圈内容时由 api.js 传入。写入条件里再核对一次角色，
+// 处置与角色变动并发时，被撤销的版主不会写入成功。
+export async function handleContent(db, actor, post, action, data, store = null, scope = {}) {
+  if ((action === "hide" && !scope.circle) || action === "restore") requireReviewer(actor);
   if (action === "report") await requireMember(db,actor);
   const reply = data.replyId == null || data.replyId === "" ? "" : textField(data,"replyId",128);
   const table = reply ? "replies" : "posts";
@@ -162,7 +164,10 @@ export async function handleContent(db, actor, post, action, data, store = null)
     // 下载接口已按 decision='allow' 拒绝访问（返回 404）；
     // 同时自动关闭指向该帖（或其下全部回复）/ 该回复的未处理举报，避免陈旧举报残留（#237-15）。
     const reason = textField(data,"reason",180);
-    return changeDecision(db,actor,table,match + " AND " + visibility,keys,"hidden",reason,{post,reply,
+    const circleGuard = scope.circle ? ` AND EXISTS (SELECT 1 FROM posts sp JOIN circle_members sm ON sm.circle=sp.circle
+      WHERE sp.id=? AND sp.circle=? AND sm.owner=? AND sm.role IN ('owner','moderator'))` : "";
+    const guardKeys = scope.circle ? [post,scope.circle,actor.id] : [];
+    return changeDecision(db,actor,table,match + " AND " + visibility + circleGuard,[...keys,...guardKeys],"hidden",reason,{post,reply,
       notify:event => moderationNotification(db,event,"hidden",table,post,reply)});
   }
   if (action === "restore") {

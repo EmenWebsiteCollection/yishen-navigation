@@ -1,6 +1,6 @@
 // src/pages/ForgotPasswordPage.jsx
 import React, { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { accountOtpEnabled } from '../services/accountOtp.js';
 import { requestResetCode, verifyResetCode } from '../services/passwordReset.js';
 import '../styles/global.css';

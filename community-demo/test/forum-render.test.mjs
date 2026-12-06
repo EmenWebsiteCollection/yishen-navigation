@@ -18,13 +18,11 @@ let ui, state, discussion, directory;
 function client(env,name) {
   return async (path=root,body)=>{
     const headers=new Headers({Origin:"https://community.test"});
-    if (name) {
-      headers.set("oai-authenticated-user-id",name);
-      headers.set("oai-authenticated-user-email",name+"@example.test");
-    }
     if (body !== undefined) headers.set("Content-Type","application/json");
+    // #288 起身份只认显式预览标记；平台注入头不再生效。
+    const preview=name ? {id:name,email:name+"@example.test",preview:true} : undefined;
     const response=await api(new Request("https://community.test"+path,{method:body ? "POST" : "GET",headers,
-      body:body === undefined ? undefined : JSON.stringify(body)}),env);
+      body:body === undefined ? undefined : JSON.stringify(body)}),env,preview);
     return {status:response.status,data:await response.json()};
   };
 }
@@ -78,9 +76,11 @@ const threadProps=extra=>({state,post:discussion,onBack:noop,onPost:noop,onSave:
 test("帖子页可以渲染，并显示话题征集面板",()=>{
   const plain=renderToStaticMarkup(React.createElement(ui.CommunityThread,threadProps()));
   assert.match(plain,/渲染测试讨论/);
-  const panel=React.createElement("aside",{id:"topic-panel-marker"},"话题征集面板");
-  const html=renderToStaticMarkup(React.createElement(ui.CommunityThread,threadProps({topicPanel:panel})));
-  assert.match(html,/topic-panel-marker/);
+  // #316 之后话题征集面板由 TopicThread 自己按 request 拉取，SSR 不执行 effect 时不占位。
+  // 这里保证「传不传 request」都不会抛（此前 topicPanel 丢失导致整页白屏）。
+  const withRequest=renderToStaticMarkup(React.createElement(ui.CommunityThread,
+    threadProps({request:noop,compose:noop,canManageTopics:false})));
+  assert.match(withRequest,/渲染测试讨论/);
 });
 
 test("发帖窗口可以渲染，议题和答疑入口显示各自标题",()=>{
@@ -91,4 +91,25 @@ test("发帖窗口可以渲染，议题和答疑入口显示各自标题",()=>{
   assert.match(round,/提交议题/);
   assert.match(round,/本轮议题征集说明/);
   assert.match(render({postType:"letter",topicPublication:{answersTopic:discussion.id}}),/发布答疑/);
+});
+
+test("#305 问答帖页显示「有用」按钮和排序切换，已采纳回答在最前",()=>{
+  const reply=(id,extra)=>({id,author:"member",authorName:"同学",date:"12月5日",body:"回答 "+id,resource:null,
+    owner:null,parent:null,attachment:null,example:false,avatarUrl:null,helpfulCount:0,markedHelpful:false,...extra});
+  const question={...discussion,id:"p-render-question",type:"question",title:"渲染测试问答",accepted:"r-accepted",replies:[
+    reply("r-early"),
+    reply("r-accepted",{helpfulCount:1}),
+    reply("r-popular",{helpfulCount:3,markedHelpful:true}),
+    reply("r-mine",{owner:state.user.id,helpfulCount:2}),
+    reply("r-followup",{parent:"r-early"}),
+  ]};
+  const html=renderToStaticMarkup(React.createElement(ui.CommunityThread,threadProps({post:question,onHelpful:noop})));
+  const order=[...html.matchAll(/id="reply-(r-[a-z]+)"/g)].map(match=>match[1]);
+  assert.deepEqual(order,["r-accepted","r-popular","r-mine","r-early","r-followup"]);
+  assert.match(html,/aria-pressed="true"[^>]*>已觉得有用 · 3</);
+  assert.match(html,/2 人觉得有用/);
+  assert.match(html,/role="group" aria-label="回答排序"/);
+  // 追问不显示「有用」。
+  const followup=html.slice(html.indexOf('id="reply-r-followup"'));
+  assert.doesNotMatch(followup.slice(0,followup.indexOf("</article>")),/有用/);
 });

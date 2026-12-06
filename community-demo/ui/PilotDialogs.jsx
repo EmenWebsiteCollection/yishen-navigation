@@ -6,7 +6,10 @@ import { formatJoinCode, formatUid, invitationTarget } from "../../shared/accoun
 import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { PendingQueue, ProcessedReports, ReportsQueue } from "./ReviewQueues.jsx";
 import { IdentityReviewQueue } from "./IdentityApplications.jsx";
+import { IdentityMailRequest } from "./IdentityMailStatus.jsx";
+import { ServerRepliesToMe } from "./ServerFeed.jsx";
 import { BatchInvitations } from "./BatchInvitations.jsx";
+import { errorMessage } from "./error-message.js";
 
 export function ResourceLink({ resource, label = "打开官网 ↗" }) {
   const href = safeWebUrl(resource?.url);
@@ -44,7 +47,7 @@ export function NavigationLogin({ signIn, otpUrl }) {
         if (!response.ok) throw new Error(data.error||otpUnavailable);
         setNotice(data.message||otpSent);setSent(true);setCode("");setSeconds(60);setUntil(Date.now()+60_000);
       }
-    } catch (cause) {setError(cause.message||otpUnavailable);}
+    } catch (cause) {setError(errorMessage(cause));}
     finally {setBusy(false);}
   }
   return <>
@@ -90,7 +93,7 @@ function Form({ run, label, inviteActions, disabled, children }) {
     setBusy(true);
     setError("");
     try { await run(fields); }
-    catch (cause) { setError(cause.message); }
+    catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
   return <form className="ym-co-form" onSubmit={submit} aria-busy={busy}>
@@ -212,7 +215,7 @@ function MyReports({ request }) {
     const controller = new AbortController();
     request("/api/community/reports/mine",undefined,controller.signal)
       .then(data => { if (!controller.signal.aborted) setRecords(data.reports); })
-      .catch(cause => { if (!controller.signal.aborted) setError(cause.message); });
+      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
   }, [attempt,request]);
   if (error) return <><FormStatus error={error}/><Button onClick={() => {
@@ -228,7 +231,7 @@ function MyReports({ request }) {
   </section>)}</div>;
 }
 
-export function ActivityDialog({ state, close, openPost, revise, withdraw, request }) {
+export function ActivityDialog({ state, close, openPost, revise, withdraw, request, readFeed }) {
   const [view, setView] = useState("replies");
   return <Dialog title="我的动态" close={close}>
     <div className="ym-co-activity-switch" role="group" aria-label="动态类型">
@@ -237,7 +240,8 @@ export function ActivityDialog({ state, close, openPost, revise, withdraw, reque
       <button type="button" className="ym-co-secondary" aria-pressed={view === "reports"} onClick={() => setView("reports")}>我的举报</button>
     </div>
     <div className="ym-co-activity-content">
-      {view === "replies" && <RepliesToMe state={state} openPost={openPost} request={request}/>}
+      {view === "replies" && (readFeed ? <ServerRepliesToMe request={readFeed} openPost={openPost}/>
+        : <RepliesToMe state={state} openPost={openPost}/>)}
       {view === "posts" && <MyPosts notices={state.notices} openPost={openPost} revise={revise} withdraw={withdraw}/>}
       {view === "reports" && <MyReports request={request}/>}
     </div>
@@ -344,7 +348,7 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, restore, err
       setCopyStatus("点邀请链接输入框可选中并复制。");
     }
   }
-  const [current, setCurrent] = useState("invites");
+  const [current, setCurrent] = useState(identity?.applicationId ? "identity" : "invites");
   const { refresh, refreshing, loadPage, decide } = review;
   const sections = [["invites","邀请与成员"],["pending","风险审核"],["reports","举报队列"],["processed","已处理举报"]];
   if (identity) sections.splice(1,0,["identity","身份核验"]);
@@ -382,7 +386,9 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, restore, err
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
       {items.accountNumbersEnabled && <BatchInvitations invite={invite}/>}
     </section>
-    {current==="identity" && identity && <IdentityReviewQueue {...identity}/>}
+    {current==="identity" && identity && <IdentityMailRequest.Provider value={items.identityMailEnabled ? identity.request : null}>
+      <IdentityReviewQueue {...identity}/>
+    </IdentityMailRequest.Provider>}
     {current==="pending" && <PendingQueue items={items.pending} review={decide}
       cursor={items.cursors?.pending} load={cursor => loadPage("pending",cursor)} refreshing={refreshing}/>}
     {current==="reports" && <ReportsQueue items={items.reports} dismiss={dismiss} hide={hide}

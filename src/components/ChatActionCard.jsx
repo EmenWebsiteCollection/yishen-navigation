@@ -5,7 +5,7 @@
 //   guide_card → 入口按钮（兼容旧 {label, to}）
 // 样式走站点 --ym-* 变量，保持与网站 UI 一致（不贴干巴巴超链接）。
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 
 const WORK_TYPE_ICON = {
   website: '🌐',

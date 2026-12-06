@@ -18,7 +18,7 @@ async function digest(value) {
   return hex(new Uint8Array(result));
 }
 
-const memberKey = (id, navigation) => digest((navigation ? "yimen-campus/supabase/" : "yimen-campus/") + id);
+export const memberKey = (id, navigation) => digest((navigation ? "yimen-campus/supabase/" : "yimen-campus/") + id);
 
 function dedicatedMentorId(env) {
   if (env.COMMUNITY_AUTH !== "supabase") {
@@ -33,10 +33,17 @@ async function pilotMentorOwner(env) {
   return id ? memberKey(id, env.COMMUNITY_AUTH === "supabase") : null;
 }
 
-export async function identity(request, env, navigationUser) {
+// 预览身份只接受本机预览代码显式构造、并带 preview:true 标记的对象。
+// 没有标记的对象一律当访客：请求头、请求体或会话派生的对象误传到第三个参数时不会静默变成成员或审核员。
+const isMarkedPreview = value => value != null && typeof value === "object" && value.preview === true;
+
+export async function identity(env, navigationUser, previewUser) {
   const navigation = env.COMMUNITY_AUTH === "supabase";
-  const id = navigation ? navigationUser?.id?.toLowerCase() : request.headers.get("oai-authenticated-user-id");
-  const staffKey = navigation ? id : request.headers.get("oai-authenticated-user-email")?.trim().toLowerCase();
+  if (!navigation && !isMarkedPreview(previewUser)) return null;
+  const user = navigation ? navigationUser : previewUser;
+  if (!user || typeof user.id!=="string" || navigation && (user.is_anonymous || !uuid.test(user.id.toLowerCase()))) return null;
+  const id = navigation ? user.id.toLowerCase() : user.id;
+  const staffKey = navigation ? id : typeof user.email==="string" ? user.email.trim().toLowerCase() : "";
   if (!id || !staffKey) return null;
   const key = await memberKey(id, navigation);
   const listed = group => {

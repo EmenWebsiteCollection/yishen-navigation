@@ -1,0 +1,45 @@
+name: Dependency audit
+
+# 每周一次，按锁文件分别列出主站和社区的生产依赖、开发依赖审计结果（#249）。
+# 只写进运行摘要，不自动升级、不让主线变红；处理结论记在 docs/dependency-maintenance.md。
+on:
+  schedule:
+    - cron: '17 1 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: ['.', 'community-demo']
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Audit lockfile
+        run: |
+          {
+            echo "### ${{ matrix.dir }} 依赖审计（提交 \`$GITHUB_SHA\`）"
+            echo
+            echo "注意：这是锁文件里的版本报告，不等于线上实际部署的库存，也不代表应用一定走到受影响的代码路径。"
+            for scope in prod dev; do
+              if [ "$scope" = prod ]; then flag="--omit=dev"; title="生产依赖"; else flag="--include=dev"; title="全部依赖（含开发）"; fi
+              echo
+              echo "#### $title"
+              echo
+              echo '```'
+              npm audit $flag --package-lock-only || true
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

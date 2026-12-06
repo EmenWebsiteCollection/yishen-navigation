@@ -650,6 +650,9 @@ body { margin: 0; }
   justify-self: end;
 }
 .ym-co-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.ym-co-question-suggestions { padding: 10px 12px; border: 1px solid var(--ym-border); border-radius: 10px; }
+.ym-co-question-suggestions ul { margin-block: 4px 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+.ym-co-question-suggestions span { color: var(--ym-text-secondary); font-size: 13px; }
 .ym-co-form-row {
   display: grid;
   gap: 9px;

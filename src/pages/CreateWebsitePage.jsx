@@ -1,7 +1,7 @@
 // src/pages/CreateWebsitePage.jsx
 // 新建作品：类型选择（网站需 URL + 自动截图；其他类型可传图）、公开/私密、状态、分组、更新日志
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { createWork, listGroups, WORK_TYPES, WORK_STATUS, CREATIVE_TYPES, AI_DEGREES, AUDIENCES, CONTENT_WARNINGS, workTypeLabel, sanitizeHttpUrl, hasLinkType } from '../services/works.js';
 import { getPartitions } from '../services/partitions.js';

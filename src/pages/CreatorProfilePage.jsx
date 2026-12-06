@@ -1,7 +1,7 @@
 // src/pages/CreatorProfilePage.jsx
 // 创作者主页（公开）：品牌展示 + 统计 + 作品集 + 创作时间线
 import React, { useEffect, useState, useCallback } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { getProfile, getCreatorStats } from '../services/users.js';
 import { getWorksByUser, workTypeLabel } from '../services/works.js';

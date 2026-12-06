@@ -9,13 +9,11 @@ const posts = root + "/posts";
 function client(env, name) {
   return async (path = root, body) => {
     const headers = new Headers({Origin:"https://community.test"});
-    if (name) {
-      headers.set("oai-authenticated-user-id",name);
-      headers.set("oai-authenticated-user-email",name+"@example.test");
-    }
+    // #288 起身份只认显式预览标记；平台注入头不再生效。
+    const preview = name ? {id:name, email:name+"@example.test", preview:true} : undefined;
     if (body !== undefined) headers.set("Content-Type","application/json");
     const response = await api(new Request("https://community.test"+path,{method:body ? "POST" : "GET",headers,
-      body:body === undefined ? undefined : JSON.stringify(body)}),env);
+      body:body === undefined ? undefined : JSON.stringify(body)}),env, preview);
     return {status:response.status,data:await response.json()};
   };
 }

@@ -57,10 +57,28 @@ export const replies = sqliteTable("replies", {
   index("reply_visibility").on(table.post, table.parent, table.decision),
 ]);
 
+// #305 回答「有用」：一人对一条回答最多一票，取消即删除。计数只统计仍公开的回答。
+export const answerHelpful = sqliteTable("answer_helpful", {
+  reply: text("reply").notNull().references(() => replies.id),
+  owner: text("owner").notNull(),
+  createdAt: text("created_at").notNull(),
+}, table => [primaryKey({columns: [table.reply, table.owner]})]);
+
 export const saves = sqliteTable("saves", {
   owner: text("owner").notNull(),
   post: text("post").notNull().references(() => posts.id),
 }, table => [primaryKey({columns: [table.owner, table.post]})]);
+
+export const activities = sqliteTable("activities", {
+  post: text("post").primaryKey().notNull().references(() => posts.id),
+  startsAt: text("starts_at").notNull(),
+  capacity: integer("capacity").notNull(),
+}, table => [index("activity_schedule").on(table.startsAt,table.post)]);
+
+export const activityRegistrations = sqliteTable("activity_registrations", {
+  activity: text("activity").notNull().references(() => activities.post),
+  owner: text("owner").notNull(),
+}, table => [primaryKey({columns: [table.activity,table.owner]})]);
 
 export const limits = sqliteTable("limits", {
   owner: text("owner").primaryKey(),
@@ -106,7 +124,19 @@ export const circles = sqliteTable("circles", {
   nameKey: text("name_key").notNull().unique(),
   description: text("description").notNull().default(""),
   owner: text("owner"),
+  visibility: text("visibility").notNull().default("public"),
 });
+
+// #226 圈子成员：role 为 owner / moderator / member。私密圈只对成员可见，版主只能处置本圈内容。
+export const circleMembers = sqliteTable("circle_members", {
+  circle: text("circle").notNull().references(() => circles.id),
+  owner: text("owner").notNull(),
+  role: text("role").notNull().default("member"),
+  joinedAt: text("joined_at").notNull(),
+}, table => [
+  primaryKey({columns: [table.circle,table.owner]}),
+  index("circle_member_owner").on(table.owner),
+]);
 
 export const communityProfiles = sqliteTable("community_profiles", {
   owner: text("owner").primaryKey().notNull(),

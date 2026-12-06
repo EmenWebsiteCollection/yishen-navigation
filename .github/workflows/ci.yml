@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
 
+# 来自 fork 的 PR 也会跑这里，所以只给只读权限，不读任何 Secrets；
+# 发布权限只在 deploy-pages.yml 的 deploy job 里单独授予（#249）。
 permissions:
   contents: read
 
@@ -13,9 +15,11 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -34,9 +38,11 @@ jobs:
       run:
         working-directory: community-demo
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -47,3 +53,64 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+
+  # PR 引入或升级依赖时，列出新增依赖的已知漏洞和许可证；
+  # high 及以上直接失败，其余写进检查结果供维护者判断（#249）。
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # 仓库未开启 Dependency graph 时依赖评估接口返回 403/404，action 会直接失败。
+      # 这里先探测一次：未开启就写警告并跳过，等维护者在 Settings → Code security
+      # 打开 Dependency graph 后自动生效；其他错误照常失败。
+      - name: Check dependency graph availability
+        id: depgraph
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPARE: repos/${{ github.repository }}/dependency-graph/compare/${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
+        run: |
+          status=$(curl -sS -o /tmp/depgraph.json -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/$COMPARE")
+          if [ "$status" = 200 ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = 403 ] || [ "$status" = 404 ]; then
+            echo "::warning title=Dependency review skipped::Dependency graph 未开启（HTTP $status），本次跳过依赖评估。请维护者在 Settings → Code security 打开 Dependency graph。"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::依赖评估接口返回 HTTP $status"; cat /tmp/depgraph.json; exit 1
+          fi
+      - if: steps.depgraph.outputs.enabled == 'true'
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
+
+  db-migrations:
+    # 空库回放 sql/ 与 supabase/migrations 两条迁移链（#225 后续），见 scripts/db/check-migrations.sh
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # 带 pgvector（007_yili_ai_v3 需要 vector 扩展），主版本与 Supabase 新项目一致
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay migrations on an empty database
+        run: bash scripts/db/check-migrations.sh

@@ -41,6 +41,19 @@ left join public.profiles p on p.id = w.user_id;
 
 -- 3. 浏览量计数函数（SECURITY DEFINER：任何角色可调，只做 +1，
 --    绕过「非作者不能 UPDATE」的 RLS——浏览量是公开写入场景）
+-- 已是 returns integer 的新版（20260824 / sql/014 已执行过）时跳过本段，
+-- 否则 create or replace 会因返回类型不同报错（也避免把新版降级回 void）。
+do $mig$
+begin
+  if exists (
+    select 1 from pg_proc
+    where oid = to_regprocedure('public.rpc_increment_view(uuid)')
+      and prorettype <> 'void'::regtype
+  ) then
+    raise notice 'rpc_increment_view 已是新版返回类型，跳过';
+    return;
+  end if;
+
 create or replace function public.rpc_increment_view(p_work_id uuid)
 returns void
 language sql
@@ -49,6 +62,8 @@ set search_path = public
 as $$
   update public.works set view_count = view_count + 1 where id = p_work_id;
 $$;
+end $mig$;
+
 
 -- 4. 授权（匿名/登录用户都可调用）
 grant execute on function public.rpc_increment_view(uuid) to anon, authenticated;
