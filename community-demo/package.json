@@ -18,8 +18,8 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.1",
-    "drizzle-kit": "0.31.10",
-    "drizzle-orm": "0.45.2",
-    "esbuild": "0.21.5"
+    "drizzle-kit": "0.31.11",
+    "drizzle-orm": "0.45.4",
+    "esbuild": "0.28.2"
   }
 }
