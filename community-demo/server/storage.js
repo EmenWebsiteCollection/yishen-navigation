@@ -205,7 +205,7 @@ export async function loadPosts(db, actor, ids) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
   const [{results:posts},{results:replies},{results:helpful}] = await db.batch([
-    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.locked,p.pinned,p.attachment
+    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.locked,p.pinned,p.featured,p.featured_at,p.attachment
       FROM posts p LEFT JOIN community_profiles a ON a.owner=p.owner
       WHERE p.decision='allow' AND ${circleVisible("p")} AND p.id IN (${marks})`).bind(actor.id,...ids),
     db.prepare(`${publicReplies} SELECT ${visibleFields("r")},r.post,r.parent,r.attachment
@@ -224,7 +224,7 @@ export async function loadPosts(db, actor, ids) {
   for (const p of posts) {
     p.publishedAt=eventMillis(p.date); p.lastActivityAt=p.publishedAt;
     publicItem(p,actor); p.policy=parseStoredJson(p.policy); p.attachment=parseStoredJson(p.attachment);
-    p.pinned=Boolean(p.pinned); p.replies=[]; byId.set(p.id,p);
+    p.pinned=Boolean(p.pinned); p.featured=Boolean(p.featured); p.replies=[]; byId.set(p.id,p);
   }
   for (const reply of replies) {
     const post = byId.get(reply.post);

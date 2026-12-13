@@ -310,6 +310,7 @@ function PostCard({ post, matchedReply, state, onPost, onSave, onResource, onPro
       {showType && <span className="ym-co-badge" data-tone={type?.tone}>{type?.label || "话题征集"}</span>}
       {post.example && <span className="ym-co-badge">示例</span>}
       {post.pinned && <span>置顶</span>}
+      {post.featured && <span>精选</span>}
       {post.accepted && <span className="ym-co-badge" data-tone="teal">已采纳</span>}
       {circle && <span>{circle.name}</span>}
     </div>

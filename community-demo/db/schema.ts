@@ -28,6 +28,9 @@ export const posts = sqliteTable("posts", {
   type: text("type").notNull(),
   title: text("title").notNull(),
   pinned: integer("pinned").notNull().default(0),
+  // #306 板块精选帖：与 pinned（置顶排序）区分，每个板块最多 3 篇。
+  featured: integer("featured").notNull().default(0),
+  featuredAt: text("featured_at"),
   circle: text("circle"),
   accepted: text("accepted"),
   locked: text("locked"),

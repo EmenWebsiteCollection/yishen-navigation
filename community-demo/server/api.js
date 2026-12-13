@@ -339,6 +339,30 @@ async function postAction(db, actor, id, action, data, store = null) {
     return json(await handleContent(db,actor,id,action,data,store));
   }
   if (action === "edit") return json(await editPost(db,actor,id,data));
+  if (action === "feature") {
+    // #306 板块精选帖：审核员或宗主可设置；圈主/版主只能在本圈内设置。
+    const target=await getPost(db,id,actor);
+    const on = data.featured !== false;
+    const state = await db.prepare("SELECT decision FROM posts WHERE id=?").bind(target.id).first();
+    if (on && state?.decision !== "allow") throw new Problem(409,"只能精选已经公开的帖子。");
+    if (!(actor.reviewer || actor.pilotMentor) && !await moderationScope(db,actor,target)) {
+      throw new Problem(403,"只有审核员、宗主或本圈版主可以设置精选。");
+    }
+    if (on) {
+      const board = target.circle ? "circle" : "type";
+      const key = target.circle || target.type;
+      const used = await db.prepare(`SELECT COUNT(*) AS n FROM posts
+        WHERE featured=1 AND decision='allow' AND ${board}=? AND id<>?`).bind(key,target.id).first();
+      if (Number(used.n) >= 3) throw new Problem(409,"每个板块最多 3 篇精选帖，请先取消一篇再设置。");
+    }
+    const now = new Date().toISOString();
+    await db.batch([
+      db.prepare("UPDATE posts SET featured=?,featured_at=? WHERE id=?").bind(on?1:0,on?now:null,target.id),
+      db.prepare(`INSERT INTO moderation_events(id,target,actor,action,reason,date) VALUES (?,?,?,?,?,?)`)
+        .bind("ft-"+crypto.randomUUID(),target.id,actor.id,on?"featured":"unfeatured","",now),
+    ]);
+    return json({featured:on});
+  }
   const post=await getPost(db,id,actor);
   // 举报同样要先确认帖子对本人可见，否则私密圈内容会以 200 回应非成员。
   if (action==="report") return json(await handleContent(db,actor,post.id,action,data,store));
@@ -399,6 +423,8 @@ export async function api(request,env,previewUser) {
       }
       if (access) data.unreadNotifications=await unreadNotifications(db,actor);
       data.canManageTopics=Boolean(access && actor.pilotMentor);
+      // #306 精选：审核员与宗主可设置板块精选帖（圈主/版主在接口侧按圈子范围放行）。
+      data.canFeature=Boolean(actor && (actor.reviewer || actor.pilotMentor));
       if (actor && !session?.user?.is_anonymous && groups.length) data.identityGroups=groups;
       if (actor && accountNumbersEnabled(env) && !session?.user?.is_anonymous) {
         try { Object.assign(data.user,await ownAccountNumbers(db,env,actor,session?.user)); }
@@ -590,7 +616,7 @@ export async function api(request,env,previewUser) {
     const renewal=/^\/api\/community\/review\/membership\/([a-f0-9]{64})$/.exec(path);
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
-    const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
+    const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report|feature)$/.exec(path);
     const circleAction=/^\/api\/community\/circles\/([\w-]+)\/(join|leave|manage)$/.exec(path);
     const helpful=/^\/api\/community\/posts\/([\w-]+)\/replies\/([\w-]+)\/helpful$/.exec(path);
     if (helpful) {
@@ -628,7 +654,8 @@ export async function api(request,env,previewUser) {
     if (review) return json(await reviewItem(db,actor,review[1],data));
     if (report) return json(await dismissReport(db,actor,report[1]));
     // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
-    const moderating = ["hide","restore"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
+    // #306 精选由审核员/宗主/本圈版主判定，不需要先成为有效成员。
+    const moderating = ["hide","restore","feature"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
     if (!withFile && !moderating && path!==root+"/profile/mail" && path!==root+"/membership/renew") await requireMember(db,actor);
     if (path===root+"/profile/mail") {
       if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");

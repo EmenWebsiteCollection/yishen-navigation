@@ -523,6 +523,14 @@ function App() {
     await refreshReview();
     setNotice(action === 'extend' ? '已为成员延长 30 天。' : '已拒绝这条续期申请。');
   }
+
+  // #306 板块精选帖：审核员或宗主在帖子详情里设置/取消。
+  async function featurePost(id, featured) {
+    await request('/api/community/posts/' + encodeURIComponent(id) + '/feature', {featured});
+    await sync();
+    invalidateFeed();
+    setNotice(featured ? '已设为精选。' : '已取消精选。');
+  }
   function compose(postType,topicPublication) {
     const intent={kind:'compose',postType,topicPublication};
     if (!state.user) return signIn(intent);
@@ -787,6 +795,7 @@ function App() {
         <TopicThread key={current.id} postId={current.id} request={request} canManage={state.canManageTopics}
           compose={compose} openPost={openPost}/>}
       onContent={contentAction} onEdit={post => setOverlay({kind:'compose',initial:post,editing:true})}
+      onFeature={featurePost}
       onVerify={openVerification} onProfile={openProfile}
       onLogin={target => signIn({kind:'reply',target})}
       activityRegistration={current.type==='activity' && <ActivityRegistration key={current.id} id={current.id} request={request}/>}

@@ -120,6 +120,13 @@
       "when": 1796600000000,
       "tag": "0016_membership_renewals",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796700000000,
+      "tag": "0017_featured_posts",
+      "breakpoints": true
     }
   ]
 }
