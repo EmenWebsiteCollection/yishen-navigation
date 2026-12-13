@@ -25,6 +25,7 @@ const circleMembersMigration = new URL("../../supabase/migrations/20261206000400
 const helpfulMigration = new URL("../../supabase/migrations/20261206000500_community_answer_helpful.sql",import.meta.url);
 const renewalMigration = new URL("../../supabase/migrations/20261206000800_community_membership_renewals.sql",import.meta.url);
 const featuredMigration = new URL("../../supabase/migrations/20261206000900_community_featured_posts.sql",import.meta.url);
+const schoolMigration = new URL("../../supabase/migrations/20261206001000_community_school.sql",import.meta.url);
 const anonymousUid = "00000000-0000-4000-8000-000000000005";
 const users = {
   operator:{id:"00000000-0000-4000-8000-000000000001",email:"operator@nav.local"},
@@ -145,6 +146,7 @@ test("依门账号和 PostgreSQL 社区库支持邀请、受控附件与恢复",
   await pg.exec(await readFile(helpfulMigration,"utf8"));
   await pg.exec(await readFile(renewalMigration,"utf8"));
   await pg.exec(await readFile(featuredMigration,"utf8"));
+  await pg.exec(await readFile(schoolMigration,"utf8"));
   const lockChecks = await pg.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
     WHERE conrelid='yimen_community.posts'::regclass AND contype='c'`);
   assert.ok(lockChecks.rows.some(({rule})=>rule.includes("locked") && rule.includes("author") && rule.includes("reviewer")));

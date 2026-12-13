@@ -148,6 +148,9 @@ export const communityProfiles = sqliteTable("community_profiles", {
   displayName: text("display_name").notNull(),
   avatarKey: text("avatar_key").unique(),
   bio: text("bio").notNull().default(""),
+  // #195 学校必填（界面强制）、院系选填；学校用于搜索与筛选。
+  school: text("school"),
+  department: text("department"),
 });
 
 export const reports = sqliteTable("reports", {

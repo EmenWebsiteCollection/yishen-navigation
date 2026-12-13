@@ -51,13 +51,14 @@ export const publicReplies = `WITH RECURSIVE public_replies(id,post) AS (
   SELECT r.id,r.post FROM public_replies v JOIN replies r ON r.post=v.post AND r.parent=v.id
     WHERE r.decision='allow'
 )`;
-export const profileColumns = 'public_id AS id,handle,display_name AS name,avatar_key AS "avatarKey",bio';
+export const profileColumns = 'public_id AS id,handle,display_name AS name,avatar_key AS "avatarKey",bio,school,department';
 
 const avatarPath = key => key ? "/api/community/avatars/" + key : null;
 
 export function profileView(record) {
-  const {id,handle,name,avatarKey,bio} = record;
-  return {id,handle,name,avatarUrl:avatarPath(avatarKey),bio:bio ?? ""};
+  const {id,handle,name,avatarKey,bio,school,department} = record;
+  return {id,handle,name,avatarUrl:avatarPath(avatarKey),bio:bio ?? "",
+    school:school ?? "", department:department ?? ""};
 }
 
 export async function ownProfile(db,actor) {
@@ -205,7 +206,7 @@ export async function loadPosts(db, actor, ids) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
   const [{results:posts},{results:replies},{results:helpful}] = await db.batch([
-    db.prepare(`SELECT ${visibleFields("p")},p.type,p.title,p.circle,p.policy,p.accepted,p.locked,p.pinned,p.featured,p.featured_at,p.attachment
+    db.prepare(`SELECT ${visibleFields("p")},a.school AS "authorSchool",a.department AS "authorDepartment",p.type,p.title,p.circle,p.policy,p.accepted,p.locked,p.pinned,p.featured,p.featured_at,p.attachment
       FROM posts p LEFT JOIN community_profiles a ON a.owner=p.owner
       WHERE p.decision='allow' AND ${circleVisible("p")} AND p.id IN (${marks})`).bind(actor.id,...ids),
     db.prepare(`${publicReplies} SELECT ${visibleFields("r")},r.post,r.parent,r.attachment

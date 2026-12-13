@@ -35,9 +35,11 @@ function parseFeed(params, actor) {
   const circle=params.get("circle") ?? "";
   const resource=params.get("resource") ?? "";
   const query=params.get("q") ?? "";
+  const school=params.get("school") ?? "";
   const limit=Number(params.get("limit") ?? 20);
   if (!Object.hasOwn(scopes,view) || !Object.hasOwn(scores,order) || [...query].length>100
       || !Number.isInteger(limit) || limit<1 || limit>maxPage || circle && !/^[\w-]{1,64}$/.test(circle)
+      || school && ([...school].length>60 || /[\p{Cc}\p{Cf}]/u.test(school))
       || resource && !seed.resources.some(item=>item.id===resource)) {
     throw new Problem(400,"请检查帖子列表的筛选、排序和每页数量。");
   }
@@ -53,6 +55,11 @@ function parseFeed(params, actor) {
       SELECT 1 FROM public_replies visible JOIN replies r ON r.id=visible.id WHERE r.post=p.id AND r.resource=?
     ))`);
     keys.push(resource,resource);
+  }
+  if (school.trim()) {
+    // #195 按作者学校筛选：学校在个人资料里，只匹配已公开的帖子。
+    where.push("EXISTS (SELECT 1 FROM community_profiles sp WHERE sp.owner=p.owner AND sp.school=?)");
+    keys.push(school.trim());
   }
   return {where:where.join(" AND "),keys,unanswered:view==="question-unanswered",
     order,limit,keywords:searchKeywords(query),cursor:feedCursor(params.get("cursor"),order)};
