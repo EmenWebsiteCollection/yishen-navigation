@@ -8,7 +8,7 @@ import { discardAttachment, downloadAttachment, inspectAttachment } from "./atta
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
 import { identityMailEnabled, requeueIdentityMail, retryIdentityMail, setMailPreference, viewIdentityMail, viewMailPreference } from "./identity-mail-queue.js";
-import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, membership, mentorPilotStatus, requireMember } from "./membership.js";
+import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, membership, membershipStatus, mentorPilotStatus, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { addPublicWorkLinks, publicationResource, publicNavigationWorks } from "./navigation-works.js";
 import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
@@ -392,6 +392,8 @@ export async function api(request,env,previewUser) {
       const data=await snapshot(db,actor,access,authMode,undefined,{compact});
       // 快照只带会话信息时（compact=1），帖子改由 /posts?view= 服务端查询。
       if (access) data.feedQueryAvailable=true;
+      // #304 资格状态：给界面显示到期日与续期提示；已到期/停用也返回，便于给出明确原因。
+      if (actor && !session?.user?.is_anonymous) data.membership=await membershipStatus(db,actor);
       if (access) data.unreadNotifications=await unreadNotifications(db,actor);
       data.canManageTopics=Boolean(access && actor.pilotMentor);
       if (actor && !session?.user?.is_anonymous && groups.length) data.identityGroups=groups;

@@ -2,8 +2,22 @@ import { Problem, textField } from "./storage.js";
 import { accountNumbersEnabled, resolveInvitationAccount } from "./account-numbers.js";
 
 export const codeDuration = 7 * 86400_000;
-const membershipDuration = 30 * 86400_000;
+export const membershipDuration = 30 * 86400_000;
 export const membershipCutoff = () => Date.now() - membershipDuration;
+// 资格状态：只给界面显示到期日与续期提示用，不参与权限判定（判定仍走 membershipWindow / activeMember）。
+// 返回 {state, expiresAt?, daysLeft?}，state 取值 none / suspended / mentor / expired / active。
+export async function membershipStatus(db, actor, now = Date.now()) {
+  if (!actor) return {state:"none"};
+  const row = await db.prepare(`SELECT verified_at AS "verifiedAt", mentor_granted AS "mentorGranted"
+    FROM pilot_members WHERE owner=?`).bind(actor.id).first();
+  if (!row) return {state:"none"};
+  if (row.verifiedAt == null) return {state:"suspended"};
+  if (Number(row.mentorGranted) === 1) return {state:"mentor"};
+  const verifiedAt = Number(row.verifiedAt);
+  const expiresAt = verifiedAt + membershipDuration;
+  if (expiresAt <= now) return {state:"expired", expiresAt, daysLeft:0};
+  return {state:"active", expiresAt, daysLeft:Math.max(1, Math.ceil((expiresAt - now) / 86400_000))};
+}
 const membershipWindow = `pilot_members.verified_at IS NOT NULL AND
   (CASE WHEN pilot_members.mentor_granted=1 THEN ?=1 ELSE pilot_members.verified_at>? END)`;
 export const activeMember = `EXISTS (SELECT 1 FROM pilot_members WHERE owner=? AND ${membershipWindow})`;

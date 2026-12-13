@@ -5,6 +5,7 @@ import { navigationSite } from "../shared/routes.js";
 import { AttachmentField } from "./AttachmentField.jsx";
 import { Badge, Button, Dialog, FormStatus, StatePanel } from "./CommunityUI.jsx";
 import { feedOrders, orderPosts, replyCount } from "./feedSort.js";
+import { expiryLabel, membershipLabel } from "./membership-label.js";
 import { ResourceLink } from "./PilotDialogs.jsx";
 import { Avatar, ProfileLink } from "./ProfilePage.jsx";
 import { pageUrl } from "./pageUrl.js";
@@ -193,7 +194,7 @@ export function CommunityShell({
           <h2 id="ym-co-identity-title">社区身份</h2>
           <div className="ym-co-profile">
             <Avatar name={name} tone={profile.tone} src={user.profile?.avatarUrl}/>
-            <div><strong>{name}</strong><small>{profile.label}</small><small>已加入试点</small></div>
+            <div><strong>{name}</strong><small>{profile.label}</small><small>{membershipLabel(state.membership)}</small></div>
           </div>
         </section>
         <nav className="ym-co-panel ym-co-nav ym-co-circles" aria-label="圈子">
@@ -232,6 +233,11 @@ export function CommunityShell({
               {view === materialsView ? "分享资料" : section?.action ?? "发布内容"}
             </button>}
           </header>}
+          {home && state.membership?.state === "active" && state.membership.daysLeft <= 7 &&
+            <section className="ym-co-panel ym-co-expiry" role="status">
+              <p><strong>社区资格还有 {state.membership.daysLeft} 天到期</strong>（{expiryLabel(state.membership.expiresAt)}）。
+                到期前请联系邀请人确认续期，避免读帖和发言中断。</p>
+            </section>}
           {home && <HomeHighlights posts={highlights} onPost={onPost}/>}
           {topicBoard}
           <div id="ym-co-results" tabIndex={-1} className="ym-co-tools" role="group" aria-label="帖子列表选项">
@@ -261,7 +267,11 @@ export function CommunityShell({
       </header>
       <section className="ym-co-panel ym-co-aside">
         <h2>加入内部试点</h2>
-        <p>{user ? "当前账号暂无有效社区资格。打开邀请链接或填写邀请码，已过期或停用时请联系邀请人。" :
+        <p>{user ? (state.membership?.state === "expired"
+          ? `社区资格已于 ${expiryLabel(state.membership.expiresAt)} 到期。续期请联系邀请人，或由审核员在「邀请与成员」里延长；已停用的账号无法通过续期恢复。`
+          : state.membership?.state === "suspended"
+            ? "该账号的社区资格已被停用，需要审核员恢复后才能继续使用。"
+            : "当前账号暂无有效社区资格。打开邀请链接或填写邀请码，已过期或停用时请联系邀请人。") :
           "用依门账号登录，再打开收到的邀请链接或填写邀请码。没收到邀请，请联系邀请人。"}</p>
         <div className="ym-co-hero-actions">
           <button type="button" className="ym-co-primary" onClick={user ? onVerify : onLogin}>{user ? "填写邀请码" : "登录加入"}</button>
