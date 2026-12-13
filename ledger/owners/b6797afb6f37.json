@@ -2,7 +2,7 @@
   "identity": {"uuid": "6dcc9b68-d25b-4ccd-9bc9-17f9fa1aab3d"},
   "tasks": {
     "20261206-0810-fd5e-盐火参赛作品补齐与路演材料": {"category": "应用开发", "created": "2026-12-06 08:10:24", "creator": "6dcc9b68-d25b-4ccd-9bc9-17f9fa1aab3d", "creator_name": "Raicco", "finished": null, "owner": "6dcc9b68-d25b-4ccd-9bc9-17f9fa1aab3d", "owner_name": "Raicco", "started": "2026-12-06 08:10:24", "status": "doing", "tags": ["参赛方案", "视频剪辑", "盐之晟", "FFmpeg"], "title": "盐火参赛作品补齐与路演材料", "updated": "2026-12-06 10:12:18", "worklog": "worklog/202612/06-0810-fd5e-盐火参赛作品补齐与路演材料.md"},
-    "20261213-1135-e608-依门社区上线与功能推进": {"category": "建设", "created": "2026-12-13 11:35:17", "creator": "6dcc9b68-d25b-4ccd-9bc9-17f9fa1aab3d", "creator_name": "Raicco", "finished": null, "owner": "6dcc9b68-d25b-4ccd-9bc9-17f9fa1aab3d", "owner_name": "Raicco", "started": "2026-12-13 11:35:17", "status": "doing", "tags": ["社区", "上线", "迁移", "功能补齐"], "title": "依门社区上线与功能推进", "updated": "2026-12-13 12:26:48", "worklog": "worklog/202612/13-1135-e608-依门社区上线与功能推进.md"}
+    "20261213-1135-e608-依门社区上线与功能推进": {"category": "建设", "created": "2026-12-13 11:35:17", "creator": "6dcc9b68-d25b-4ccd-9bc9-17f9fa1aab3d", "creator_name": "Raicco", "finished": null, "owner": "6dcc9b68-d25b-4ccd-9bc9-17f9fa1aab3d", "owner_name": "Raicco", "started": "2026-12-13 11:35:17", "status": "doing", "tags": ["社区", "上线", "迁移", "功能补齐"], "title": "依门社区上线与功能推进", "updated": "2026-12-13 12:30:48", "worklog": "worklog/202612/13-1135-e608-依门社区上线与功能推进.md"}
   },
   "version": "20261022000000"
 }
