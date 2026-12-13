@@ -82,7 +82,8 @@ function ProfileEditor({ profile, saveProfile, uploadAvatar }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const filePicker = useRef(null);
-  const fields = draft ?? {name:profile.name,handle:profile.handle,bio:profile.bio ?? ""};
+  const fields = draft ?? {name:profile.name,handle:profile.handle,bio:profile.bio ?? "",
+    school:profile.school ?? "",department:profile.department ?? ""};
 
   async function run(action, change, success) {
     if (pending) return;
@@ -125,6 +126,11 @@ function ProfileEditor({ profile, saveProfile, uploadAvatar }) {
           autoCapitalize="none" autoComplete="off" aria-describedby="ym-profile-id-help"
           onChange={event => setDraft({...fields,handle:event.target.value})}/></label>
         <small id="ym-profile-id-help">3–24 个字母、数字、下划线或短横线，以字母或数字开头。</small>
+        <label>学校<input name="school" value={fields.school} maxLength={60} required
+          placeholder="例如：依门大学" onChange={event => setDraft({...fields,school:event.target.value})}/></label>
+        <label>院系（选填）<input name="department" value={fields.department} maxLength={60}
+          placeholder="例如：计算机学院" onChange={event => setDraft({...fields,department:event.target.value})}/></label>
+        <small>学校会显示在你的帖子上，并用于「同校」筛选；院系可留空。</small>
         <label>个人简介<textarea name="bio" rows={3} maxLength={300} placeholder="介绍一下你的创作方向或关注话题（最多 300 字）"
           value={fields.bio}
           onChange={event => setDraft({...fields,bio:event.target.value})}/></label>

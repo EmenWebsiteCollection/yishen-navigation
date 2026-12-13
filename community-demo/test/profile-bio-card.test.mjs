@@ -60,6 +60,8 @@ test("成员可编辑并读取个人简介，同时保留现有 handle 与公开
     name: "Alice 同学",
     avatarUrl: null,
     bio: "正在做跨站导航与社区联调。",
+    school: "",
+    department: "",
   });
   assert.equal("uid" in fetched, false);
   assert.equal("joinCode" in fetched, false);

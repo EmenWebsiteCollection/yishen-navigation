@@ -312,6 +312,7 @@ function PostCard({ post, matchedReply, state, onPost, onSave, onResource, onPro
       {post.pinned && <span>置顶</span>}
       {post.featured && <span>精选</span>}
       {post.accepted && <span className="ym-co-badge" data-tone="teal">已采纳</span>}
+      {post.authorSchool && <span className="ym-co-muted">{post.authorSchool}</span>}
       {circle && <span>{circle.name}</span>}
     </div>
     <h3><PostLink post={post} anchor={anchor} onPost={onPost}/></h3>
@@ -381,6 +382,9 @@ function Materials({ state, posts, keywords, topic, onTopic, onPost, onResource,
 }
 
 export function CommunityFeed({ state, view, query, topic, order, highlights, older, serverPage, onTopic, onPost, onSave, onResource, onProfile, onSearchAll }) {
+  // #195 同校筛选：按作者资料里的学校过滤当前已加载的帖子。
+  const mySchool = state.user?.profile?.school ?? "";
+  const [sameSchool, setSameSchool] = useState(false);
   const unanswered = view === "question-unanswered";
   const postType = currentSection(view)?.postType;
   const materials = view === materialsView;
@@ -393,6 +397,7 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
     circles: new Map(state.circles.map(item => [item.id,item.name]))};
   const highlightedIds = new Set(highlights.map(post => post.id));
   const posts = state.posts.filter(post => {
+    if (sameSchool && mySchool && post.authorSchool !== mySchool) return false;
     if (highlightedIds.has(post.id)) return false;
     if (serverPage) {
       if (view==="saved" && !state.saved.includes(post.id)) return false;
@@ -414,13 +419,17 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
     return true;
   });
   const ordered = serverPage ? posts : orderPosts(posts, order);
-  if (materials) return <Materials state={state} posts={ordered} keywords={keywords} topic={selectedTopic} replyMatches={replyMatches}
-    onTopic={onTopic} onPost={onPost} onResource={onResource} onSearchAll={onSearchAll} serverPage={serverPage}/>;
+  if (materials) return <>{schoolToggle}<Materials state={state} posts={ordered} keywords={keywords} topic={selectedTopic} replyMatches={replyMatches}
+    onTopic={onTopic} onPost={onPost} onResource={onResource} onSearchAll={onSearchAll} serverPage={serverPage}/></>;
+  const schoolToggle = mySchool ? <div className="ym-co-hero-actions" role="group" aria-label="同校筛选">
+    <button type="button" className="ym-co-quiet" aria-pressed={sameSchool}
+      onClick={() => setSameSchool(value => !value)}>只看同校（{mySchool}）</button>
+  </div> : null;
   const renderCard = (post, showType = true) => <PostCard key={post.id} post={post}
     matchedReply={replyMatches.get(post.id)} state={state} showType={showType}
     onPost={onPost} onSave={onSave} onResource={onResource} onProfile={onProfile}/>;
 
-  if (view === "official" && (ordered.length || !keywords.length)) return officialTypes.map(key => {
+  if (view === "official" && (ordered.length || !keywords.length)) return <>{schoolToggle}{officialTypes.map(key => {
     const type = state.types[key];
     const group = ordered.filter(post => post.type === key);
     const titleId = `ym-co-official-${key}`;
@@ -431,12 +440,11 @@ export function CommunityFeed({ state, view, query, topic, order, highlights, ol
       </header>
       {group.length ? group.map(post => renderCard(post, false)) : <p className="ym-co-muted">暂无{type.label}。</p>}
     </section>;
-  });
-
+  })}</>;
   const listKey = JSON.stringify([view, query, order]);
-  if (serverPage && ordered.length) return ordered.map(post=>renderCard(post));
+  if (serverPage && ordered.length) return <>{schoolToggle}{ordered.map(post=>renderCard(post))}</>;
   if (serverPage?.more) return <StatePanel title="当前页没有匹配的帖子"/>;
-  if (ordered.length) return <PostResults key={listKey} listKey={listKey} posts={ordered} renderCard={renderCard} older={older}/>;
+  if (ordered.length) return <>{schoolToggle}<PostResults key={listKey} listKey={listKey} posts={ordered} renderCard={renderCard} older={older}/></>;
   if (highlights.length) return null;
   return <StatePanel title={keywords.length ? "未找到匹配的帖子" : "暂无帖子"}
     message={keywords.length ? "试试更短的关键词。" : unanswered ? "当前没有待回答的问题。" : undefined}>

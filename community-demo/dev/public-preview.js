@@ -10,6 +10,7 @@ import notificationsMigration from "../../supabase/migrations/20261205000200_com
 import helpfulMigration from "../../supabase/migrations/20261206000500_community_answer_helpful.sql";
 import renewalMigration from "../../supabase/migrations/20261206000800_community_membership_renewals.sql";
 import featuredMigration from "../../supabase/migrations/20261206000900_community_featured_posts.sql";
+import schoolMigration from "../../supabase/migrations/20261206001000_community_school.sql";
 import { api } from "../server/api.js";
 import { identity } from "../server/membership.js";
 import { createPostgresDatabase } from "../server/postgres-db.js";
@@ -61,6 +62,7 @@ async function start() {
   await engine.exec(helpfulMigration);
   await engine.exec(renewalMigration);
   await engine.exec(featuredMigration);
+  await engine.exec(schoolMigration);
   // 示例帖子和回复使用独立的浏览器数据库。
   await engine.exec(`
     ALTER TABLE yimen_community.posts ALTER COLUMN owner DROP NOT NULL;

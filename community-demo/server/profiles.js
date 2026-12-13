@@ -35,11 +35,22 @@ export async function editProfile(db,actor,data) {
   }
   const verdict = moderate(name,handle,bio);
   if (verdict.decision !== "allow") throw new Problem(422,verdict.reason);
-  const saved = await db.prepare(`UPDATE community_profiles SET display_name=?,handle=?,bio=?
+  // #195 学校必填、院系选填：界面强制必填；服务端只校验格式，空值按未填写处理，避免历史资料无法保存。
+  const text60 = (value, label) => {
+    if (typeof value !== "string") throw new Problem(400,label + "格式有误。");
+    const normalized = value.normalize("NFC").trim();
+    if ([...normalized].length > 60 || /[\p{Cc}\p{Cf}]/u.test(normalized)) {
+      throw new Problem(400,label + "请控制在 60 个字以内，且不要包含特殊控制字符。");
+    }
+    return normalized || null;
+  };
+  const school = data.school === undefined ? (current.school ?? null) : text60(data.school,"学校");
+  const department = data.department === undefined ? (current.department ?? null) : text60(data.department,"院系");
+  const saved = await db.prepare(`UPDATE community_profiles SET display_name=?,handle=?,bio=?,school=?,department=?
     WHERE owner=? AND ${activeMember}
       AND NOT EXISTS (SELECT 1 FROM community_profiles WHERE handle=? AND owner<>?)
     RETURNING ${profileColumns}`)
-    .bind(name,handle,bio,actor.id,...memberBindings(actor),handle,actor.id).first();
+    .bind(name,handle,bio,school,department,actor.id,...memberBindings(actor),handle,actor.id).first();
   if (!saved) {
     await requireMember(db,actor);
     throw new Problem(409,"这个社区 ID 已被使用，请换一个。");
