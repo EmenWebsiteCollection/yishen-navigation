@@ -3,6 +3,7 @@ import { Button, Dialog, FormStatus } from "./CommunityUI.jsx";
 import { pageUrl } from "./pageUrl.js";
 
 // #303 社区站内通知：回答、追问、采纳和版务处理。点通知回到对应回复并标为已读。
+// #315 之后与身份审核通知共用「通知」弹窗；embedded 时只渲染内容，外壳由 NotificationCenter 提供。
 const time = new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Shanghai"});
 const inbox = "/api/community/inbox";
 
@@ -10,7 +11,7 @@ function threadPath(item) {
   return "/forum/" + encodeURIComponent(item.post) + (item.anchor ? "#" + encodeURIComponent(item.anchor) : "");
 }
 
-export function ForumNotifications({ request, close, openPost, openActivity, updateUnread: update }) {
+export function ForumNotifications({ request, close, openPost, openActivity, updateUnread: update, embedded = false }) {
   const [items,setItems] = useState(null);
   const [cursor,setCursor] = useState(null);
   const [error,setError] = useState("");
@@ -69,7 +70,7 @@ export function ForumNotifications({ request, close, openPost, openActivity, upd
   }
 
   const unread = items?.some(item => !item.read);
-  return <Dialog title="通知" close={close}>
+  const content = <>
     {unread && <div className="ym-co-hero-actions">
       <Button onClick={readAll}>全部标为已读</Button>
     </div>}
@@ -86,5 +87,6 @@ export function ForumNotifications({ request, close, openPost, openActivity, upd
       </li>)}
     </ul>}
     {cursor && <Button disabled={loading} onClick={more}>{loading ? "正在读取…" : "查看更早的通知"}</Button>}
-  </Dialog>;
+  </>;
+  return embedded ? content : <Dialog title="通知" close={close}>{content}</Dialog>;
 }
