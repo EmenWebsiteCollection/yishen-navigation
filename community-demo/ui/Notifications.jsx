@@ -16,7 +16,8 @@ function NoticeList({ items, navigate }) {
   </article>)}</div>;
 }
 
-export function Notifications({ request, close, navigate }) {
+// 身份审核通知。#315 之后与社区通知共用一个「通知」弹窗，embedded 时只渲染内容，由 NotificationCenter 提供外壳。
+export function Notifications({ request, close, navigate, embedded = false }) {
   const [data,setData]=useState(null);
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
@@ -30,7 +31,7 @@ export function Notifications({ request, close, navigate }) {
       .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return ()=>controller.abort();
   },[request,revision]);
-  return <Dialog title="站内通知" close={close}>
+  const content = <>
     <div className="ym-co-hero-actions">
       <Button disabled={loading} onClick={()=>reload(value=>value+1)}>刷新通知</Button>
     </div>
@@ -41,5 +42,6 @@ export function Notifications({ request, close, navigate }) {
       <h2>审核待办</h2>
       <NoticeList items={data.pending} navigate={navigate}/>
     </>}
-  </Dialog>;
+  </>;
+  return embedded ? content : <Dialog title="站内通知" close={close}>{content}</Dialog>;
 }

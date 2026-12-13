@@ -12,9 +12,8 @@ import { AccountSecurity, ProfileCard, ProfilePage, profilePath } from './Profil
 import { isPublicPreview, pageUrl } from './pageUrl.js';
 import { pageTitle } from './document-title.js';
 import { IdentityApplication } from './IdentityApplications.jsx';
-import { Notifications } from './Notifications.jsx';
+import { NotificationCenter } from './NotificationCenter.jsx';
 import { TopicBoard, TopicThread } from './TopicCollection.jsx';
-import { ForumNotifications } from './ForumNotifications.jsx';
 import { ActivityBoard, ActivityRegistration } from './Activities.jsx';
 import { RelatedResourcePosts, ServerFeed } from './ServerFeed.jsx';
 import { communityWorkId } from '../../shared/community-work.js';
@@ -824,8 +823,7 @@ function App() {
       onCompose={compose} onPost={openPost}
       onLogin={() => signIn()} onAccount={() => openProfile()} onActivity={showActivity}
       unreadNotifications={state.unreadNotifications ?? 0}
-      onForumNotifications={() => setOverlay({kind:'forum-notifications'})}
-      onNotifications={state.identityGroups ? ()=>setOverlay({kind:'notifications'}) : undefined}
+      onNotifications={(signedIn && (admitted || state.identityGroups)) ? () => setOverlay({kind:'notifications'}) : undefined}
       onCreateCircle={() => setOverlay({kind:'create-circle'})}
       onVerify={() => go('/join',{})} onReview={showReview}>
       {state.canReview && route.screen === 'home' && <div className="ym-co-hero-actions">
@@ -849,11 +847,11 @@ function App() {
     {overlay?.kind === 'activity' && admitted && <ActivityDialog state={state} close={close} openPost={openPost} request={request}
       readFeed={pagedFeed ? request : undefined}
       revise={revise} withdraw={item => contentAction('withdraw',{post:item.post,replyId:item.type==='reply' ? item.id : null})}/>}
-    {overlay?.kind === 'notifications' && signedIn && state.identityGroups &&
-      <Notifications key={viewerId} request={request} close={close} navigate={(path,id)=>go(path,{identityNotification:id})}/>}
-    {overlay?.kind === 'forum-notifications' && admitted &&
-      <ForumNotifications request={request} close={close}
-        openPost={openPost} openActivity={showActivity} updateUnread={updateUnread}/>}
+    {overlay?.kind === 'notifications' && (admitted || state.identityGroups) &&
+      <NotificationCenter key={viewerId} request={request} close={close}
+        navigate={(path,id)=>go(path,{identityNotification:id})}
+        openPost={openPost} openActivity={showActivity} updateUnread={updateUnread}
+        showForum={admitted} showIdentity={Boolean(state.identityGroups)}/>}
     {overlay?.kind === 'create-circle' && admitted && <CircleDialog close={close} create={createCircle}/>}
     {overlay?.kind === 'verify' && signedIn && !admitted && <Dialog title="加入试点" close={close}>
       {state.identityGroups && <Button variant="primary" onClick={openJoinApplication}>
