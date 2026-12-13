@@ -248,3 +248,62 @@ export async function confirmCode(db, actor, data) {
   }
   return {verified:true};
 }
+
+// #304 续期：到期前 7 天开放申请，审核员在审核台一键延长 30 天或拒绝。
+export const renewalWindowDays = 7;
+
+export async function renewalStatus(db, owner) {
+  const row = await db.prepare(`SELECT result, requested_at AS "requestedAt" FROM membership_renewals WHERE owner=?`)
+    .bind(owner).first();
+  return row ? {state: row.result ?? "pending", requestedAt: row.requestedAt} : null;
+}
+
+export async function requestRenewal(db, actor, data = {}) {
+  const row = await db.prepare(`SELECT verified_at AS "verifiedAt", mentor_granted AS "mentorGranted"
+    FROM pilot_members WHERE owner=?`).bind(actor.id).first();
+  if (!row) throw new Problem(403, "当前账号没有试点记录，无法申请续期。");
+  if (row.verifiedAt == null) throw new Problem(403, "资格已停用，无法通过续期恢复，请联系站务。");
+  if (Number(row.mentorGranted) === 1) throw new Problem(400, "宗主资格长期有效，不需要续期。");
+  const expiresAt = Number(row.verifiedAt) + membershipDuration;
+  if (expiresAt > Date.now() + renewalWindowDays * 86400_000) {
+    throw new Problem(400, "还没进入续期窗口，到期前 7 天内才能申请。");
+  }
+  const reason = typeof data.reason === "string" ? data.reason.trim().slice(0, 200) : "";
+  const now = new Date().toISOString();
+  await db.prepare(`INSERT INTO membership_renewals(owner,reason,requested_at,result,handled_at,handled_by)
+    VALUES (?,?,?,NULL,NULL,NULL)
+    ON CONFLICT(owner) DO UPDATE SET reason=excluded.reason, requested_at=excluded.requested_at,
+      result=NULL, handled_at=NULL, handled_by=NULL`).bind(actor.id, reason, now).run();
+  return {renewal: {state: "pending", requestedAt: now}};
+}
+
+export async function renewalQueue(db) {
+  const [{results}] = await db.batch([db.prepare(`SELECT r.owner, r.reason, r.requested_at AS "requestedAt",
+    p.verified_at AS "verifiedAt", c.display_name AS "name"
+    FROM membership_renewals r
+    LEFT JOIN pilot_members p ON p.owner=r.owner
+    LEFT JOIN community_profiles c ON c.owner=r.owner
+    WHERE r.result IS NULL ORDER BY r.requested_at`).bind()]);
+  return {items: results.map(item => ({...item,
+    expiresAt: item.verifiedAt == null ? null : Number(item.verifiedAt) + membershipDuration}))};
+}
+
+export async function decideRenewal(db, actor, owner, data = {}) {
+  const extend = data.action !== "reject";
+  const pending = await db.prepare("SELECT owner FROM membership_renewals WHERE owner=? AND result IS NULL").bind(owner).first();
+  if (!pending) throw new Problem(409, "这条续期申请已经处理过了。");
+  const row = await db.prepare(`SELECT verified_at AS "verifiedAt" FROM pilot_members WHERE owner=?`).bind(owner).first();
+  if (!row || row.verifiedAt == null) throw new Problem(409, "该账号已停用，无法续期。");
+  const now = new Date().toISOString();
+  const statements = [];
+  if (extend) {
+    statements.push(db.prepare("UPDATE pilot_members SET verified_at=? WHERE owner=? AND verified_at IS NOT NULL")
+      .bind(Date.now(), owner));
+  }
+  statements.push(db.prepare("UPDATE membership_renewals SET result=?, handled_at=?, handled_by=? WHERE owner=?")
+    .bind(extend ? "extended" : "rejected", now, actor.id, owner));
+  statements.push(db.prepare(`INSERT INTO moderation_events(id,target,actor,action,reason,date) VALUES (?,?,?,?,?,?)`)
+    .bind("rn-" + crypto.randomUUID(), "renewal:" + owner, actor.id, extend ? "renewal_extended" : "renewal_rejected", "", now));
+  await db.batch(statements);
+  return {result: extend ? "extended" : "rejected"};
+}

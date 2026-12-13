@@ -91,6 +91,71 @@ test("#304 快照带出 membership，到期后仍返回原因且收回权限", a
   assert.ok(expired.membership.expiresAt < Date.now());
 });
 
+test("#304 续期申请：窗口内可提交，重复提交幂等，停用与宗主被拒", async () => {
+  const {env, member, owner} = await setup();
+
+  // 还没进入窗口（剩 30 天）→ 400。
+  const early = await member(root + "/membership/renew", {});
+  assert.equal(early.status, 400);
+  assert.match(early.data.error, /续期窗口/);
+
+  // 进入 7 天窗口。
+  await setMember(env, owner, {verifiedAt: Date.now() - 24 * day});
+  const first = await member(root + "/membership/renew", {reason: "要继续参加组会"});
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  assert.equal(first.data.renewal.state, "pending");
+
+  const again = await member(root + "/membership/renew", {reason: "补充理由"});
+  assert.equal(again.status, 200);
+  const snapshot = (await member()).data;
+  assert.equal(snapshot.membership.renewal.state, "pending");
+
+  // 宗主资格与停用账号不能申请。
+  await setMember(env, owner, {verifiedAt: Date.now(), mentorGranted: 1});
+  assert.equal((await member(root + "/membership/renew", {})).status, 400);
+  await setMember(env, owner, {verifiedAt: null});
+  assert.equal((await member(root + "/membership/renew", {})).status, 403);
+});
+
+test("#304 审核台：续期队列可见，延长 30 天，拒绝留痕，已停用不可续期", async () => {
+  const {env, reviewer, member, owner} = await setup();
+  await setMember(env, owner, {verifiedAt: Date.now() - 25 * day});
+  assert.equal((await member(root + "/membership/renew", {reason: "换课题组"})).status, 200);
+
+  const queue = (await reviewer("/api/community/review")).data;
+  assert.equal(queue.renewals.length, 1);
+  assert.equal(queue.renewals[0].owner, owner);
+  assert.equal(queue.renewals[0].reason, "换课题组");
+
+  // 非审核员不能处理。
+  assert.equal((await member(root + "/review/membership/" + owner, {action: "extend"})).status, 403);
+
+  const extended = await reviewer(root + "/review/membership/" + owner, {action: "extend"});
+  assert.equal(extended.status, 200, JSON.stringify(extended.data));
+  assert.equal(extended.data.result, "extended");
+
+  const after = (await member()).data;
+  assert.equal(after.user.admitted, true);
+  assert.equal(after.membership.state, "active");
+  assert.equal(after.membership.daysLeft, 30);
+  assert.equal(after.membership.renewal.state, "extended");
+
+  // 同一条申请不能重复处理。
+  assert.equal((await reviewer(root + "/review/membership/" + owner, {action: "extend"})).status, 409);
+
+  // 拒绝路径。
+  await setMember(env, owner, {verifiedAt: Date.now() - 26 * day});
+  assert.equal((await member(root + "/membership/renew", {})).status, 200);
+  const rejected = await reviewer(root + "/review/membership/" + owner, {action: "reject"});
+  assert.equal(rejected.data.result, "rejected");
+  assert.equal((await member()).data.membership.renewal.state, "rejected");
+
+  // 停用的账号即使有申请也不能续期。
+  assert.equal((await member(root + "/membership/renew", {})).status, 200);
+  await setMember(env, owner, {verifiedAt: null});
+  assert.equal((await reviewer(root + "/review/membership/" + owner, {action: "extend"})).status, 409);
+});
+
 test("#304 展示文案：到期日与剩余天数", () => {
   assert.equal(expiryLabel("not-a-date"), "");
   const date = new Date(2026, 11, 31, 12).getTime();

@@ -8,7 +8,7 @@ import { discardAttachment, downloadAttachment, inspectAttachment } from "./atta
 import { evidenceLimit, findIdentity, identityEvidence, identityGroups, identityQueue, identityStatus, lookupIdentity,
   reviewIdentity, submitIdentity, useIdentityInvitation } from "./identity-applications.js";
 import { identityMailEnabled, requeueIdentityMail, retryIdentityMail, setMailPreference, viewIdentityMail, viewMailPreference } from "./identity-mail-queue.js";
-import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, membership, membershipStatus, mentorPilotStatus, requireMember } from "./membership.js";
+import { activeMember, batchInvitations, confirmCode, identity, issueCode, memberBindings, decideRenewal, membership, membershipStatus, mentorPilotStatus, renewalQueue, renewalStatus, requestRenewal, requireMember } from "./membership.js";
 import { navigationOtpUrl, navigationSession, signInWithNavigation, signOutOfNavigation, verifyNavigationOtp, withNavigationCookies } from "./navigation-auth.js";
 import { addPublicWorkLinks, publicationResource, publicNavigationWorks } from "./navigation-works.js";
 import { moderate, priorityReviewPrefix, riskReviewPrefix } from "./moderate.js";
@@ -393,7 +393,10 @@ export async function api(request,env,previewUser) {
       // 快照只带会话信息时（compact=1），帖子改由 /posts?view= 服务端查询。
       if (access) data.feedQueryAvailable=true;
       // #304 资格状态：给界面显示到期日与续期提示；已到期/停用也返回，便于给出明确原因。
-      if (actor && !session?.user?.is_anonymous) data.membership=await membershipStatus(db,actor);
+      if (actor && !session?.user?.is_anonymous) {
+        data.membership=await membershipStatus(db,actor);
+        data.membership.renewal=await renewalStatus(db,actor.id);
+      }
       if (access) data.unreadNotifications=await unreadNotifications(db,actor);
       data.canManageTopics=Boolean(access && actor.pilotMentor);
       if (actor && !session?.user?.is_anonymous && groups.length) data.identityGroups=groups;
@@ -501,7 +504,8 @@ export async function api(request,env,previewUser) {
     }
     if (request.method==="GET" && path==="/api/community/review") {
       const queue = await reviewQueue(db,actor);
-      return json({...queue,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env),
+      const renewals = await renewalQueue(db);
+      return json({...queue,renewals:renewals.items,mentorAccess:await mentorPilotStatus(db,env),accountNumbersEnabled:accountNumbersEnabled(env),
         identityMailEnabled:usesNavigation && identityMailEnabled(env)});
     }
     // #303 社区站内通知。和身份审核通知（#268）的 /notifications 分开，合并后可在同一个面板里显示。
@@ -583,6 +587,7 @@ export async function api(request,env,previewUser) {
       const bytes = new Uint8Array(await (await bodyBlob(request,avatarLimit)).arrayBuffer());
       return json(await saveAvatar(db,env.AVATARS,actor,bytes));
     }
+    const renewal=/^\/api\/community\/review\/membership\/([a-f0-9]{64})$/.exec(path);
     const review=/^\/api\/community\/review\/([pr]-[\w-]+)$/.exec(path);
     const report=/^\/api\/community\/reports\/([\w-]+)\/dismiss$/.exec(path);
     const match=/^\/api\/community\/posts\/([\w-]+)\/(replies|save|accept|lock|edit|withdraw|hide|restore|report)$/.exec(path);
@@ -597,7 +602,7 @@ export async function api(request,env,previewUser) {
       if (!usesNavigation) await ready(db,examples);
       return json(await markHelpful(db,actor,helpful[1],helpful[2],data));
     }
-    if (!review && !report && !match && !helpful && !circleAction && !["posts","verify","invite","circles","profile","profile/mail","inbox/read"].some(route=>path===root+"/"+route)) {
+    if (!review && !renewal && !report && !match && !helpful && !circleAction && !["posts","verify","invite","circles","profile","profile/mail","inbox/read","membership/renew"].some(route=>path===root+"/"+route)) {
       throw new Problem(404,"接口不存在。");
     }
     const publishing=path===root+"/posts" || match?.[2]==="replies";
@@ -610,13 +615,21 @@ export async function api(request,env,previewUser) {
     const {data,file}=withFile ? await attachmentPayload(request) : {data:await payload(request)};
     if (!withFile) await allowance(db,actor.id);
     if (!usesNavigation) await ready(db,examples);
+    if (path===root+"/membership/renew") {
+      if (!actor || session?.user?.is_anonymous) throw new Problem(401,"请先登录依门账号。");
+      return json(await requestRenewal(db,actor,data));
+    }
     if (path===root+"/verify") return json(await confirmCode(db,actor,data));
     if (path===root+"/invite") return json(await issueCode(db,actor,data,env));
+    if (renewal) {
+      if (!actor?.reviewer) throw new Problem(403,"只有审核员可以处理续期申请。");
+      return json(await decideRenewal(db,actor,renewal[1],data));
+    }
     if (review) return json(await reviewItem(db,actor,review[1],data));
     if (report) return json(await dismissReport(db,actor,report[1]));
     // 下架和审核员关闭回复属于版务操作，审核员不必先加入试点。
     const moderating = ["hide","restore"].includes(match?.[2]) || (match?.[2] === "lock" && actor.reviewer);
-    if (!withFile && !moderating && path!==root+"/profile/mail") await requireMember(db,actor);
+    if (!withFile && !moderating && path!==root+"/profile/mail" && path!==root+"/membership/renew") await requireMember(db,actor);
     if (path===root+"/profile/mail") {
       if (!usesNavigation || !identityMailEnabled(env)) throw new Problem(404,"邮件设置暂未开放。");
       if (!actor.reviewer) await requireMember(db,actor);
