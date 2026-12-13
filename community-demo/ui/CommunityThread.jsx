@@ -98,7 +98,7 @@ export function CommunityThread(props) {
   return <Thread key={JSON.stringify([post.id,state.user?.id,state.role,revision?.key])} {...props}/>;
 }
 
-function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onHelpful, onLock, onContent, onEdit, onProfile,
+function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onReply, onAccept, onHelpful, onLock, onContent, onEdit, onProfile, onFeature,
   onDownload, anchor, originLabel, revision, request, compose, canManageTopics, readFeed, activityRegistration }) {
   const { user, profiles, types, resources, circles } = state;
   const draftKey = "ym-community-draft:" + JSON.stringify([post.id, user?.id || null, state.role]);
@@ -367,6 +367,7 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
         {post.example && <span className="ym-co-badge">示例</span>}
         {circle && <span>{circle.name}</span>}
         {post.pinned && <span>置顶</span>}
+        {post.featured && <span>精选</span>}
       </div>
       <h1 id="community-thread-title">{post.title}</h1>
       <Byline item={post} profiles={profiles} onProfile={onProfile}/>
@@ -380,6 +381,8 @@ function Thread({ state, post, onBack, onPost, onSave, onLogin, onVerify, onRepl
       {owns(post) && <button type="button" className="ym-co-quiet" onClick={() => onEdit(post)}>编辑帖子</button>}
       {!locked && canLock && <button type="button" className="ym-co-quiet" onClick={() => action(onLock, true)}>关闭回复</button>}
       {locked && canReopen && <button type="button" className="ym-co-quiet" onClick={() => action(onLock, false)}>重新开放</button>}
+      {state.canFeature && <button type="button" className="ym-co-quiet" aria-pressed={Boolean(post.featured)}
+        onClick={() => onFeature(post.id, !post.featured)}>{post.featured ? "取消精选" : "设为精选"}</button>}
       {contentActions(post)}
       {linkNotice && <small role="status" className="ym-co-muted">{linkNotice}</small>}
       {/* 征集议题面板：帖子若某轮议题的来源或答疑帖，显示支持数与选题操作（此前这里引用了未定义的 topicPanel）。 */}

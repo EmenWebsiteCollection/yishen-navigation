@@ -14,6 +14,8 @@ export function orderPosts(posts, order, pinnedFirst = true) {
   const { score } = feedOrders[Object.hasOwn(feedOrders, order) ? order : "active"];
   return posts.map(post => ({post, rank:score(post) ?? 0})).sort((a,b) =>
     (pinnedFirst ? Number(Boolean(b.post.pinned)) - Number(Boolean(a.post.pinned)) : 0) ||
+    // #306 精选帖排在普通帖子之前（置顶仍然最高）。
+    Number(Boolean(b.post.featured)) - Number(Boolean(a.post.featured)) ||
     b.rank - a.rank || b.post.lastActivityAt - a.post.lastActivityAt ||
     b.post.publishedAt - a.post.publishedAt
   ).map(item => item.post);
