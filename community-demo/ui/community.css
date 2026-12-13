@@ -890,6 +890,15 @@ body { margin: 0; }
     padding: 17px 12px;
   }
   .ym-profile-heading,.ym-profile-settings { padding-inline: 12px; }
+  /* #308 手机端首屏：介绍卡压缩，「重点帖子」轮播移到列表之后，先看到帖子 */
+  .ym-co-content { display: flex; flex-direction: column; }
+  .ym-co-content > * { order: 4; }
+  .ym-co-content > .ym-co-hero { order: 0; }
+  .ym-co-content > .ym-co-tools { order: 1; }
+  .ym-co-content > .ym-co-feed { order: 2; }
+  .ym-co-content > .ym-co-highlights { order: 3; margin-top: 14px; }
+  .ym-co-home.ym-co-hero { min-height: 0; padding: 12px 11px; gap: 8px; }
+  .ym-co-home .ym-co-home-intro p + p { display: none; }
 }
 
 .ym-co .ym-co-brand-home {
