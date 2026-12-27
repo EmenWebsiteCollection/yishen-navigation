@@ -252,7 +252,7 @@ export function CommunityShell({
             </select>
           </div>
         </>}
-        {children}
+        <div className="ym-co-feed">{children}</div>
       </section>
     </div> : <main className="ym-co-admission">
       <header className="ym-co-hero">
