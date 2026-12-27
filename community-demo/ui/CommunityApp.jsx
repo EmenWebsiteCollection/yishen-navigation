@@ -127,6 +127,12 @@ function ProfileCardDialog({ id, read, onClose, onOpenFull }) {
   </Dialog>;
 }
 
+// 只在快照就绪后挂载；不改变 App 从加载态进入内容页时的 Hook 顺序。
+function DocumentTitle({ title }) {
+  useEffect(() => { document.title = title; }, [title]);
+  return null;
+}
+
 function App() {
   const [route,setRoute] = useState(locationState);
   const [snapshot,setSnapshot] = useState(null), [connection,setConnection] = useState('');
@@ -427,9 +433,6 @@ function App() {
 
   // #309：标签页标题跟随当前页面；拿不到内容（未入会、无权限、已撤回）时只用站点名，不泄露标题。
   const pageName = route.screen === 'member' ? state.profiles?.[route.profileId]?.name : undefined;
-  useEffect(() => {
-    document.title = pageTitle(route, {post: current, profileName: pageName, viewLabel});
-  }, [route, current?.title, pageName, viewLabel]);
 
   function go(url, info, replace = false) {
     url = pageUrl(url);
@@ -810,6 +813,7 @@ function App() {
   }
 
   return <>
+    <DocumentTitle title={pageTitle(route, {post: current, profileName: pageName, viewLabel})}/>
     {demo && <div className="ym-co ym-co-demo-bar">
       <span><strong>内部测试</strong>　使用模拟身份，刷新恢复示例。</span>
       <button className="ym-co-secondary" type="button" onClick={() => signIn()}>切换模拟身份</button>
