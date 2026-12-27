@@ -20,7 +20,7 @@ const ContactCard = ({ icon, title, content, href, to, cta }) => {
       <div style={{ fontSize: '13px', lineHeight: 1.7, color: 'var(--ym-text-secondary)', marginBottom: '12px', wordBreak: 'break-all' }}>
         {content}
       </div>
-      {cta && (
+      {cta && (to || href) && (
         <span style={{
           fontSize: '13px',
           fontWeight: '500',
@@ -106,8 +106,7 @@ export function ContactPage() {
             <ContactCard
               icon="💬"
               title="社区交流群"
-              content="加入社区交流群 👥，和其他用户一起分享优质网站 🌐、交流使用心得 ☕。"
-              cta="联系管理员获取群号"
+              content="本页暂未提供公开入群链接。网站问题或建议可通过本页列出的渠道反馈。"
             />
           </div>
         </div>
