@@ -23,6 +23,7 @@ Vite + React 18 SPA (Simplified-Chinese UI), deployed to **GitHub Pages** (stati
 ## Conventions
 
 - **AI 生成代码审查（硬性规定）**：经由 Claude / Gemini 完成的代码，必须经过一轮完整审查（逐行核对 diff、跑测试、检查边界与安全）后才能合并或发布，不得未经审查直接合入。
+- **AI 辅助代码署名（硬性规定）**：AI 辅助生成的代码必须在提交信息或 PR 描述中标注一级来源（如 `Claude`、`ChatGPT Work` / `Codex`、`Gemini`、`dsh` 等）；若由 agent（如 `hermes` / `OpenClaw`）产出，则备注其使用的模型。
 
 - All UI text, code comments, and user-facing error messages are Simplified Chinese — keep new strings in Chinese.
 - Named exports throughout (`export const` in services/hooks, `export function` for components). Pages in `src/pages/*.jsx`; data access in `src/services/*.js`; auth session state in `src/hooks/useAuth.js`.
