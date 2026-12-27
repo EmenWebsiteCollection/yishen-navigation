@@ -22,6 +22,8 @@ Vite + React 18 SPA (Simplified-Chinese UI), deployed to **GitHub Pages** (stati
 
 ## Conventions
 
+- **AI 生成代码审查（硬性规定）**：经由 Claude / Gemini 完成的代码，必须经过一轮完整审查（逐行核对 diff、跑测试、检查边界与安全）后才能合并或发布，不得未经审查直接合入。
+
 - All UI text, code comments, and user-facing error messages are Simplified Chinese — keep new strings in Chinese.
 - Named exports throughout (`export const` in services/hooks, `export function` for components). Pages in `src/pages/*.jsx`; data access in `src/services/*.js`; auth session state in `src/hooks/useAuth.js`.
 - Styling is plain global CSS in `src/styles/`: `tokens.css` (design tokens), `global.css`, `animations.css` (classes prefixed `ym-`). Not CSS Modules/Styled Components despite the README claim.
