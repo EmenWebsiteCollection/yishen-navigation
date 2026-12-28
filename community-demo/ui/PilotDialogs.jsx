@@ -329,7 +329,7 @@ function InviteLookup({ invite, update }) {
   </>;
 }
 
-export function ReviewPanel({ items, invite, review, dismiss, hide, restore, error, identity }) {
+export function ReviewPanel({ items, invite, review, renew, dismiss, hide, restore, error, identity }) {
   const [issued, setIssued] = useState(null);
   const [copyStatus, setCopyStatus] = useState("");
   function updateInvitation(result) {
@@ -350,7 +350,7 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, restore, err
   }
   const [current, setCurrent] = useState(identity?.applicationId ? "identity" : "invites");
   const { refresh, refreshing, loadPage, decide } = review;
-  const sections = [["invites","邀请与成员"],["pending","风险审核"],["reports","举报队列"],["processed","已处理举报"]];
+  const sections = [["invites","邀请与成员"],["renewals","续期申请"],["pending","风险审核"],["reports","举报队列"],["processed","已处理举报"]];
   if (identity) sections.splice(1,0,["identity","身份核验"]);
   return <section className="ym-co-panel ym-co-aside ym-co-review" aria-labelledby="ym-co-review-title">
     <div className="ym-review-row-head">
@@ -385,6 +385,23 @@ export function ReviewPanel({ items, invite, review, dismiss, hide, restore, err
       {issued?.revoked && <p role="status">未用邀请已撤销。</p>}
       {issued?.suspended && <p role="status">已停用该成员的试点资格。</p>}
       {items.accountNumbersEnabled && <BatchInvitations invite={invite}/>}
+    </section>
+    <section className="ym-co-panel" aria-label="续期申请" hidden={current!=="renewals"}>
+      {(items.renewals ?? []).length === 0 ? <p className="ym-co-muted">没有待处理的续期申请。</p> :
+        <ul className="ym-co-notifications">
+          {(items.renewals ?? []).map(item => <li key={item.owner}>
+            <div className="ym-co-review-decision">
+              <p><strong>{item.name || "未命名成员"}</strong>
+                {item.expiresAt ? ` · 当前到期 ${new Date(Number(item.expiresAt)).getMonth() + 1} 月 ${new Date(Number(item.expiresAt)).getDate()} 日` : " · 无有效资格"}
+                {item.requestedAt ? ` · 申请于 ${String(item.requestedAt).slice(0, 10)}` : ""}</p>
+              {item.reason && <p className="ym-co-muted">理由：{item.reason}</p>}
+              {!renew ? null : <div className="ym-co-hero-actions">
+                <Button onClick={() => renew(item.owner, "extend")}>延长 30 天</Button>
+                <Button onClick={() => renew(item.owner, "reject")}>拒绝</Button>
+              </div>}
+            </div>
+          </li>)}
+        </ul>}
     </section>
     {current==="identity" && identity && <IdentityMailRequest.Provider value={items.identityMailEnabled ? identity.request : null}>
       <IdentityReviewQueue {...identity}/>

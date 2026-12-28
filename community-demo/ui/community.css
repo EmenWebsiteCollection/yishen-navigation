@@ -990,6 +990,10 @@ body { margin: 0; }
   .ym-review-report-table td:last-child { grid-column: 2; padding-top: 0; }
   .ym-review-workspace button,.ym-co-review nav button { min-height: 40px; }
 }
+/* #304 资格到期提醒 */
+.ym-co-expiry { margin: 0 0 12px; border-color: var(--co-accent); background: var(--co-tint); }
+.ym-co-expiry p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--ym-text-secondary); }
+.ym-co-expiry strong { color: var(--ym-text-primary); }
 /* #303 社区站内通知 */
 .ym-co-count {
   display: inline-block;

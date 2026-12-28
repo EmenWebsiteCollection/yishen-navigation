@@ -507,6 +507,22 @@ function App() {
   }
   function close() {setOverlay(null);}
   function perform(action) {action().catch(err => setNotice(errorMessage(err)));}
+
+  // #304 申请续期：提交后刷新快照，让提醒条显示「已提交」。
+  function renew() {
+    perform(async () => {
+      await request('/api/community/membership/renew', {});
+      await sync();
+      setNotice('续期申请已提交，审核员处理后会显示新的到期日。');
+    });
+  }
+
+  // 审核员处理续期：延长 30 天或拒绝，处理完刷新审核队列。
+  async function decideRenewal(owner, action) {
+    await request('/api/community/review/membership/' + encodeURIComponent(owner), {action});
+    await refreshReview();
+    setNotice(action === 'extend' ? '已为成员延长 30 天。' : '已拒绝这条续期申请。');
+  }
   function compose(postType,topicPublication) {
     const intent={kind:'compose',postType,topicPublication};
     if (!state.user) return signIn(intent);
@@ -739,7 +755,7 @@ function App() {
         <Button variant="quiet" className="ym-profile-back" onClick={backToSource}>← 返回社区</Button>
         {queue?.items ? <ReviewPanel key={reviewer+route.identityApplication+(route.entry?.identityNotification || '')} items={queue.items} error={queue.error}
           identity={state.identityGroups ? {request,readEvidence:readIdentityEvidence,applicationId:route.identityApplication} : null}
-          invite={manageInvitation} dismiss={dismiss}
+          invite={manageInvitation} renew={decideRenewal} dismiss={dismiss}
           review={{decide:reviewItem,refresh:() => refreshReview(),loadPage:loadReviewPage,refreshing:queue.loading}}
           hide={item => contentAction('hide',{post:item.post,replyId:item.reply || null},true)}
           restore={item => contentAction('restore',{post:item.post,replyId:item.reply || null},true)}/> :
@@ -825,6 +841,7 @@ function App() {
       onLogin={() => signIn()} onAccount={() => openProfile()} onActivity={showActivity}
       unreadNotifications={state.unreadNotifications ?? 0}
       onForumNotifications={() => setOverlay({kind:'forum-notifications'})}
+      onRenew={renew}
       onNotifications={state.identityGroups ? ()=>setOverlay({kind:'notifications'}) : undefined}
       onCreateCircle={() => setOverlay({kind:'create-circle'})}
       onVerify={() => go('/join',{})} onReview={showReview}>
